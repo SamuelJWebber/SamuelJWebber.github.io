@@ -21,6 +21,11 @@ OWNED_PATHS = (
     REPO_ROOT / "tools" / "check_freshness.py",
     REPO_ROOT / "tests" / "test_freshness.py",
     REPO_ROOT / "tests" / "test_no_leaks.py",
+    REPO_ROOT / "tests" / "test_size_budget.py",
+    REPO_ROOT / "tests" / "fixtures" / "portfolio_status_2026-11-22.json",
+    REPO_ROOT / "CLAUDE.md",
+    REPO_ROOT / "AGENTS.md",
+    REPO_ROOT / "HANDOFF.md",
 )
 
 LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
