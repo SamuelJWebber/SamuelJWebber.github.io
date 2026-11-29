@@ -18,5 +18,21 @@
    "high": 0.02839770247322063
   }
  ],
- "note": "2026 rows: the same frozen fits applied after the 2026 midterms, pre-registered in studies/stage2-2026/PROTOCOL.md. The fits date from 2026-11-05, after Election Day, so this is a held-out test, not a prospective one. Unofficial CNN counts. Five redrawn states are excluded from the House rows. Senate strength again does not improve either forecast."
+ "note": "2026 rows: the same frozen fits applied after the 2026 midterms, under a protocol committed before scoring, in the project's private repository. The fits date from 2026-11-05, after Election Day, so this is a held-out test, not a prospective one. Unofficial CNN counts. Five redrawn states are excluded from the House rows. Senate strength does not improve either forecast. With and without Senate strength the 2026 forecasts differ by 0.10 points on average for governor (largest 0.22) and 0.32 for House (largest 0.62, unweighted), so this comparison could not show an improvement whatever the coattail, and no 2026 nominee met the strong-candidate cutoff (star_D and star_R are 0 in all 20 governor and 147 House rows). 2026 is uninformative here, not a second null.",
+ "informativeness": {
+  "house": {
+   "races": 136,
+   "mean_gap_pp": 0.319917,
+   "max_gap_pp": 0.62141,
+   "rows_checked": 147,
+   "rows_with_strong_nominee": 0
+  },
+  "governor": {
+   "races": 20,
+   "mean_gap_pp": 0.095384,
+   "max_gap_pp": 0.221666,
+   "rows_checked": 20,
+   "rows_with_strong_nominee": 0
+  }
+ }
 }

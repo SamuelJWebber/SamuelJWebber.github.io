@@ -9,7 +9,7 @@
   "title": "Held out from fitting · 2026 midterms",
   "sample": "29 Senate races · unofficial counts",
   "period": "2026 · counts retrieved 2026-11-09",
-  "errorLabel": "Mean absolute error (points)",
+  "errorLabel": "Mean absolute error (points of two-party vote share)",
   "models": [
    {
     "label": "Baseline",
@@ -31,8 +31,8 @@
     "baseline": false
    }
   ],
-  "reading": "The frozen model beats its baseline by 0.27 points (+0.97 in 2016–22, +0.91 in 2024), and the 95% interval (-0.46 to +1.00) includes zero. Both models under-predicted Democrats (average signed error -2.4 and -1.2 points). Both missed the same six winners (IA, KS, ME, MS, SC, TX). Counts are unofficial in all 29 states; uncalled: MS.",
-  "method": "Pre-registered before scoring (studies/senate-2026/PROTOCOL.md). Same features, eligibility and code as the earlier stages; fitted on every eligible race through 2024 and never on 2026. The model was fixed on 2026-11-05, two days after Election Day, so this is a held-out test, not a forecast issued before the election. Without any refit (the stored 2022 model) the gain is +0.33. Dropping every 2026 nominee's earlier races from training (the study's new-candidates rule) gives +0.29. Incumbency is each senator's actual pre-election status, including appointees. Excluded from the ballot rules: AK (Top-four nonpartisan system: no party nominees (frozen source coded Alaska 2022 with none)); ID (0 Democratic and 1 Republican candidates on the general-election ballot); NE (0 Democratic and 1 Republican candidates on the general-election ballot); SD (0 Democratic and 1 Republican candidates on the general-election ballot); the Florida and Ohio specials are excluded as all specials are. Votes: CNN results API, checked against the North Carolina, Colorado, Iowa and South Carolina state feeds. Rerun after certification.",
+  "reading": "The frozen model beats its baseline by 0.27 points (+0.97 in 2016–22, +0.91 in 2024), and the 95% interval (-0.46 to +1.00) includes zero. Both models under-predicted Democrats (average signed error -2.4 and -1.2 points). With the incumbency coding the frozen code infers on its own (the protocol instead uses each senator's verified status), the gain is +0.00 (95% -0.71 to +0.76; MAE 4.83 against a baseline of 4.83). Both missed the same six winners (IA, KS, ME, MS, SC, TX). Counts are unofficial in all 29 states; uncalled: MS.",
+  "method": "Protocol committed before scoring, in the project's private repository. Features and eligibility as in the earlier stages; fitted on every eligible race through 2024 and never on 2026. The model was fixed on 2026-11-05, two days after Election Day, so this is a held-out test, not a forecast issued before the election. Without any refit (the stored 2022 model) the gain is +0.33. Dropping every 2026 nominee's earlier races from training (the study's new-candidates rule) gives +0.29. Incumbency is each senator's actual pre-election status, including appointees. Excluded from the ballot rules: AK (Top-four nonpartisan system: no party nominees (frozen source coded Alaska 2022 with none)); ID (0 Democratic and 1 Republican candidates on the general-election ballot); NE (0 Democratic and 1 Republican candidates on the general-election ballot); SD (0 Democratic and 1 Republican candidates on the general-election ballot); the Florida and Ohio specials are excluded as all specials are. Votes: CNN results API, checked against the North Carolina, Colorado, Iowa and South Carolina state feeds. Rerun after certification.",
   "predictions": [
    {
     "state": "AL",
