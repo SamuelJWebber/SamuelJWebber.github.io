@@ -155,14 +155,15 @@
     $('empty').textContent=s?'Only '+formatInt(s[1])+' distinct events qualified at this horizon. A few outcomes can move these rates substantially.':
       'No qualifying price for '+from+' · '+topic().name+' at '+formatInt(state.day)+' days. Choose another horizon on the trend chart below.';
     const cards=[
-      ['Brier score',exists(s?.[2])?s[2].toFixed(3):'—','Lower is better · 0 is perfect'],
+      ['Brier score',exists(s?.[2])?s[2].toFixed(3):'—','One vote per contract · lower is better'],
       ['Actual favorite win rate',formatPct(s?.[3]),s?'Odds implied '+formatPct(s[3]-s[4])+' wins':'Among favorites priced at 51% or higher'],
-      ['Signed bias',formatGap(s?.[4]),'Actual win rate minus mean forecast'],
+      ['Signed favorite bias',formatGap(s?.[4]),'Win rate minus forecast · one vote per contract'],
       ['Contracts',formatInt(s?s[0]:0),formatInt(s?s[1]:0)+(state.venue==='all'?' venue-specific events':' distinct parent events')]
     ];
     $('kpis').innerHTML=cards.map(([title,v,detail])=>'<div class="kpi"><label>'+title+'</label><strong>'+v+'</strong><small>'+detail+'</small></div>').join('');
     if(window.AtlasElectionCaveat)window.AtlasElectionCaveat.render(context(),record);
 
+    window.AtlasWindows.renderScoreWeights(context(), s);
     modesTable(record);renderTrend();
   }
   // The topics PairedBars.renderCategories draws (paired-bars.js), plus the pooled row its summary line describes.

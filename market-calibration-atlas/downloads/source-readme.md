@@ -1,6 +1,7 @@
 # Market Calibration Atlas
 
-Public dashboard: <https://market-calibration-atlas.smartgoldfish.chatgpt.site>
+Public dashboard: <https://samueljwebber.github.io/market-calibration-atlas/> (moved from ChatGPT Sites on 2026-11-10; the older copy at
+<https://market-calibration-atlas.smartgoldfish.chatgpt.site> is no longer updated).
 
 Created by [Samuel Webber](https://www.linkedin.com/in/samuelwebber).
 This is a versioned research snapshot of prediction-market prices, outcomes,
@@ -23,7 +24,7 @@ website; no live trading or account connection is required.
 - `CONTRIBUTING.md` and `REPORT_TEMPLATE.md`: how to challenge a finding,
   reproduce it and share a proposed change.
 
-The existing [reproduction bundle](https://market-calibration-atlas.smartgoldfish.chatgpt.site/downloads/reproduce.zip)
+The existing [reproduction bundle](https://samueljwebber.github.io/market-calibration-atlas/downloads/reproduce.zip)
 also contains selected frozen inputs and compact results, including weather
 cache files and sports observations. The two bundles serve different purposes:
 this source snapshot provides the complete current code; that research bundle

@@ -112,6 +112,85 @@
     return formatRows(buckets);
   }
 
+  // Window shards retain listed-side prices, counts and wins. A null event ID
+  // represents n separate one-contract events, even when n identical prices were compacted.
+  function sums() {
+    return {n:0, brier:0, gap:0, benchmark:0};
+  }
+
+  function add(total, n, brier, gap, benchmark) {
+    total.n += n;
+    total.brier += brier;
+    total.gap += gap;
+    total.benchmark += benchmark;
+  }
+
+  function averages(total) {
+    if (!total.n) return null;
+    return {n:total.n, brier:total.brier/total.n, gap:total.gap/total.n, benchmark:total.benchmark/total.n};
+  }
+
+  async function scoreWeights(ctx) {
+    const contracts = sums(), events = sums(), repeated = new Map();
+    let listedCount = 0, listedGap = 0;
+    await scan(ctx, ctx.venue, ctx.topic, ctx.day, 'listed', (event, listed, n, yesWins) => {
+      listedCount += n;
+      listedGap += yesWins - listed*n;
+      const p = Math.max(listed, 1-listed);
+      if (stablePct(100*p) < 51) return;
+      const wins = listed >= 0.5 ? yesWins : n-yesWins;
+      const brier = wins*(1-p)**2 + (n-wins)*p**2;
+      const gap = wins - n*p;
+      const benchmark = n*p*(1-p);
+      add(contracts, n, brier, gap, benchmark);
+      if (event === null) {
+        add(events, n, brier, gap, benchmark);
+      } else {
+        if (!repeated.has(event)) repeated.set(event, sums());
+        add(repeated.get(event), n, brier, gap, benchmark);
+      }
+    });
+    for (const group of repeated.values()) {
+      const mean = averages(group);
+      add(events, 1, mean.brier, mean.gap, mean.benchmark);
+    }
+    return {contracts:averages(contracts), events:averages(events),
+      listed:listedCount ? {n:listedCount, gap:listedGap/listedCount} : null};
+  }
+
+  let weightRequest = 0;
+  async function renderScoreWeights(ctx, summary) {
+    const request = ++weightRequest;
+    const panel = $('score-weights'), output = $('score-weights-result');
+    panel.hidden = !summary;
+    output.replaceChildren();
+    if (!summary) return;
+    output.textContent = 'Calculating from archived prices…';
+    try {
+      const {contracts, events, listed} = await scoreWeights(ctx);
+      if (request !== weightRequest) return;
+      if (contracts?.n !== summary[0] || events?.n !== summary[1]) {
+        output.textContent = 'The archived price counts differ from the headline counts. A like-for-like comparison is unavailable.';
+        return;
+      }
+      const row = (label, values) => '<tr><th scope="row">' + label + '</th><td>' + ctx.formatInt(values.n) +
+        '</td><td>' + values.brier.toFixed(4) + '</td><td>' + values.benchmark.toFixed(4) +
+        '</td><td>' + ctx.formatGap(values.gap) + '</td></tr>';
+      output.innerHTML = '<div class="scroll"><table><thead><tr><th>Weight</th><th>Units</th><th>Observed Brier</th>' +
+        '<th>Calibrated benchmark</th><th>Favorite win rate minus price</th></tr></thead><tbody>' +
+        row('Equal contract', contracts) + row('Equal parent event', events) + '</tbody></table></div>';
+      if (ctx.venue === 'kalshi') {
+        const note = document.createElement('p');
+        note.className = 'hint';
+        note.textContent = 'Kalshi YES win rate minus YES price: ' + ctx.formatGap(listed.gap) + ' across ' +
+          ctx.formatInt(listed.n) + ' contracts. This uses every listed YES price, including quotes near 50%.';
+        output.append(note);
+      }
+    } catch (_) {
+      if (request === weightRequest) output.textContent = 'Could not load the archived prices for this comparison.';
+    }
+  }
+
   function attach() {
     const panel = document.createElement('section');
     panel.className = 'panel price-window';
@@ -123,7 +202,7 @@
       '<label id="window-width-label" hidden>Within ± (points) <input id="window-radius" type="number" min="0" max="100" step="any" value="1"></label></div>'+
       '<div id="window-result" class="window-result" aria-live="polite"></div>'+
       '<p class="hint window-foot">Each contract contributes its higher-priced side at 51% or above. Exact prices retain fractional cents. Ranges include both endpoints. These historical forecast prices include no adjustment for spreads or fees. <a href="#spreads">See the historical quote comparison →</a></p>';
-    $('kpis').after(panel);
+    $('score-weights').after(panel);
     const params = new URLSearchParams(location.search);
     const target = Number(params.get('target'));
     if (validPct(target) && target >= 51) $('window-center').value = String(target);
@@ -191,5 +270,5 @@
       if (generation === token) output.textContent = 'Could not load this probability window. Reload to retry.';
     }
   }
-  window.AtlasWindows = {query,bins,exactRows,render};
+  window.AtlasWindows = {query,bins,exactRows,render,scoreWeights,renderScoreWeights};
 })();
