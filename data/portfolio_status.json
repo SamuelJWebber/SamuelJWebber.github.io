@@ -139,10 +139,10 @@
       "drift_note": "9 Nov 2026 snapshot (not maintained); first quoted refund cutoff is 10 Dec 2026 — recheck live listings before booking."
     },
     {
-      "id": "curb-report",
-      "name": "Curb Report NYC",
-      "href": "curb-report/",
-      "live_url": "https://samueljwebber.github.io/curb-report/",
+      "id": "tattletale",
+      "name": "TattleTale NYC",
+      "href": "tattletale/",
+      "live_url": "https://samueljwebber.github.io/tattletale/",
       "source_repo": "SamuelJWebber/SamuelJWebber.github.io",
       "publish_mode": "hub-direct",
       "hub_listed": true,
@@ -150,12 +150,12 @@
       "status_mode": "snapshot",
       "max_age_days": null,
       "sync_due_after": null,
-      "snapshot_date": "2026-11-22",
-      "latest_commit_date": "2026-11-22",
-      "latest_commit_sha": "7edb053",
+      "snapshot_date": "2026-11-23",
+      "latest_commit_date": "2026-11-23",
+      "latest_commit_sha": "3948c24",
       "data_through": "Live 311",
       "next_watch_date": null,
-      "drift_note": "Published 2026-11-22 (7edb053); offline street tiles bundled and NYC 311 queried live in-browser."
+      "drift_note": "Renamed from Curb Report on 2026-11-23 (b16634b; curb-report/ forwards here). Static PWA; NYC 311 data queried live in the browser."
     },
     {
       "id": "sale-shortlist",
