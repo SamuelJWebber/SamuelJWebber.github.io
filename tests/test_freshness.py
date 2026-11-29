@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+FIXTURE = REPO_ROOT / "tests" / "fixtures" / "portfolio_status_2026-11-22.json"
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 
 import check_freshness as cf  # noqa: E402
@@ -111,8 +112,9 @@ class TestPortfolioFreshness(unittest.TestCase):
         self.assertEqual(card_hrefs, manifest_hub_hrefs)
 
     def test_freshness_math_at_verified_date_and_future_dates(self) -> None:
+        manifest = cf.load_manifest(FIXTURE)
         with mock.patch("socket.socket", side_effect=AssertionError("No network calls")):
-            verified = cf.evaluate_portfolio(self.manifest, as_of=dt.date(2026, 11, 22))
+            verified = cf.evaluate_portfolio(manifest, as_of=dt.date(2026, 11, 22))
             self.assertTrue(verified["healthy"])
             self.assertEqual(verified["stale_ids"], [])
 
@@ -132,16 +134,16 @@ class TestPortfolioFreshness(unittest.TestCase):
 
             # After 3 days without refresh, 2-day nightly/hourly repos become stale,
             # while 7-day abs-risk, 40-day citibike, and static/frozen snapshots stay non-stale.
-            day3 = cf.evaluate_portfolio(self.manifest, as_of=dt.date(2026, 11, 25))
+            day3 = cf.evaluate_portfolio(manifest, as_of=dt.date(2026, 11, 25))
             self.assertFalse(day3["healthy"])
             self.assertEqual(day3["stale_ids"], ["credit-card-data", "sale-shortlist"])
 
             # On 2026-12-14 citibike sync is not overdue yet; on 2026-12-15 it becomes stale.
-            on_14th = cf.evaluate_portfolio(self.manifest, as_of=dt.date(2026, 12, 14))
+            on_14th = cf.evaluate_portfolio(manifest, as_of=dt.date(2026, 12, 14))
             on_14th_cb = next(d for d in on_14th["dashboards"] if d["id"] == "citibike-dashboard")
             self.assertEqual(on_14th_cb["state"], "current")
 
-            after_14th = cf.evaluate_portfolio(self.manifest, as_of=dt.date(2026, 12, 15))
+            after_14th = cf.evaluate_portfolio(manifest, as_of=dt.date(2026, 12, 15))
             after_14th_cb = next(
                 d for d in after_14th["dashboards"] if d["id"] == "citibike-dashboard"
             )
@@ -209,7 +211,7 @@ class TestPortfolioFreshness(unittest.TestCase):
         with mock.patch("socket.socket", side_effect=AssertionError("No network calls")):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                code = cf.main(["--format", "markdown", "--as-of", "2026-11-22"])
+                code = cf.main(["--format", "markdown", "--as-of", "2026-11-22", "--manifest", str(FIXTURE)])
             self.assertEqual(code, 0)
             md = buf.getvalue()
             self.assertIn("## Portfolio Drift & Upcoming Deadlines", md)
@@ -220,7 +222,7 @@ class TestPortfolioFreshness(unittest.TestCase):
 
             buf_json = io.StringIO()
             with contextlib.redirect_stdout(buf_json):
-                code_stale = cf.main(["--format", "json", "--as-of", "2026-12-15"])
+                code_stale = cf.main(["--format", "json", "--as-of", "2026-12-15", "--manifest", str(FIXTURE)])
             self.assertEqual(code_stale, 1)
             parsed = json.loads(buf_json.getvalue())
             self.assertFalse(parsed["healthy"])
@@ -229,7 +231,7 @@ class TestPortfolioFreshness(unittest.TestCase):
             buf_nofail = io.StringIO()
             with contextlib.redirect_stdout(buf_nofail):
                 code_nofail = cf.main(
-                    ["--format", "html", "--as-of", "2026-12-15", "--no-fail"]
+                    ["--format", "html", "--as-of", "2026-12-15", "--no-fail", "--manifest", str(FIXTURE)]
                 )
             self.assertEqual(code_nofail, 0)
             self.assertIn("badge-stale", buf_nofail.getvalue())
