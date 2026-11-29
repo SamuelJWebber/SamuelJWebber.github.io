@@ -94,8 +94,8 @@
       "max_age_days": null,
       "sync_due_after": null,
       "snapshot_date": "2026-11-05",
-      "latest_commit_date": "2026-11-09",
-      "latest_commit_sha": "dc954ce",
+      "latest_commit_date": "2026-11-29",
+      "latest_commit_sha": "1aa5176",
       "data_through": "2026-11-04",
       "next_watch_date": null,
       "drift_note": "Out-of-sample protocol frozen 2026-11-05 on preliminary Nov 4 returns (published 2026-11-09); refresh on final certification."
