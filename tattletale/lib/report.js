@@ -1,0 +1,183 @@
+/* TattleTale NYC: what a report says, when it may go out without review, and what 311 filed.
+   Pure functions only (no DOM, no network). A classic script: sets window.TTReport in the browser,
+   module.exports under Node, so tools/tests can check every rule without a phone. */
+(function (root) {
+  'use strict';
+
+  const VIOLATIONS = [
+    { key: 'bike_lane', btn: 'Blocking bike lane', label: 'Blocked bike lane', detail: 'Blocked Bike Lane', phrase: 'parked in the bike lane' },
+    { key: 'double_traffic', btn: 'Double parked', label: 'Double parked, blocking traffic', detail: 'Double Parked Blocking Traffic', phrase: 'double parked, blocking traffic' },
+    { key: 'hydrant', btn: 'Hydrant', label: 'Blocking a hydrant', detail: 'Blocked Hydrant', phrase: 'parked at a fire hydrant' },
+    { key: 'crosswalk', btn: 'Crosswalk', label: 'Blocking a crosswalk', detail: 'Blocked Crosswalk', phrase: 'parked in the crosswalk' },
+    { key: 'sidewalk', btn: 'On the sidewalk', label: 'Parked on the sidewalk', detail: 'Blocked Sidewalk', phrase: 'parked on the sidewalk' },
+    { key: 'bus', btn: 'Bus stop or bus lane', label: 'In a bus stop or bus lane', detail: 'Posted Parking Sign Violation', phrase: 'parked in a bus stop or bus lane' },
+    { key: 'double_vehicle', btn: 'Double parked, boxing a car in', label: 'Double parked, blocking a car', detail: 'Double Parked Blocking Vehicle', phrase: 'double parked, blocking in a parked car' },
+    { key: 'permit', btn: 'Placard abuse', label: 'Placard or permit misuse', detail: 'Parking Permit Improper Use', phrase: 'parked illegally while displaying a placard or permit' },
+    { key: 'posted_sign', btn: 'Other sign violation', label: 'Other posted sign violation', detail: 'Posted Parking Sign Violation', phrase: 'parked against the posted parking sign' },
+  ];
+  const VMAP = Object.fromEntries(VIOLATIONS.map(v => [v.key, v]));
+
+  // ---------- New York time ----------
+  function nyParts(d) { return Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); }
+  function toLocalInput(d) { if (!d || isNaN(d)) return ''; const p = nyParts(d); return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`; }
+  function fromLocalInput(s) {
+    if (!s) return null; const [date, time = '00:00:00'] = String(s).split('T'); const [y, m, d] = date.split('-').map(Number); const [hh, mm, ss = 0] = time.split(':').map(Number);
+    const guess = new Date(Date.UTC(y, m - 1, d, hh, mm, ss));
+    for (let i = 0; i < 2; i++) { const p = nyParts(guess); guess.setTime(guess.getTime() - (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Date.UTC(y, m - 1, d, hh, mm, ss))); }
+    return guess;
+  }
+  const fmtShort = s => { const d = fromLocalInput(s); return d ? d.toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
+  const fmtDate = s => { const d = fromLocalInput(s); return d ? d.toLocaleDateString('en-US', { timeZone: 'America/New_York', month: '2-digit', day: '2-digit', year: 'numeric' }) : ''; };
+  const fmtTime = s => { const d = fromLocalInput(s); return d ? d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', second: '2-digit' }) : ''; };
+  const titleCase = s => String(s || '').toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase());
+  function metersBetween(a, b) { const k = Math.cos(a.lat * Math.PI / 180); return Math.hypot((a.lat - b.lat) * 111320, (a.lon - b.lon) * 111320 * k); }
+  const minsBetween = (a, b) => (fromLocalInput(b) - fromLocalInput(a)) / 60e3;
+
+  // ---------- the message ----------
+  function where(r) {
+    const st = titleCase(r.street), b = titleCase(r.borough);
+    if (!st) return '';
+    if (r.where === 'intersection') return `${st} & ${titleCase(r.crossFrom || r.crossTo)}, ${b}`;
+    const between = r.crossFrom && r.crossTo ? `, between ${titleCase(r.crossFrom)} and ${titleCase(r.crossTo)}` : '';
+    return `${r.houseNumber ? r.houseNumber + ' ' : ''}${st}, ${b}${between}`;
+  }
+  // "I have a photo" only when a full-size photo is actually saved on this phone
+  const photoLine = r => r.photoKept ? 'I have a photo.' : 'Photo not kept.';
+  function smsBody(r) {
+    const v = VMAP[r.violation] || VIOLATIONS[0];
+    const lines = [`311 complaint: Illegal Parking - ${v.detail}`];
+    lines.push(`Where: ${where(r) || '[address]'}`);
+    lines.push(`Vehicle: ${r.plate ? `plate ${r.plate} (${r.plateState})` : 'plate not readable'}, ${v.phrase}`);
+    lines.push(`Seen: ${fmtShort(r.observedAt)}`);
+    lines.push(`Please file this with NYPD. ${photoLine(r)}`);
+    return lines.join('\n');
+  }
+  function webDescription(r) {
+    const v = VMAP[r.violation] || VIOLATIONS[0];
+    let s = `A vehicle${r.plate ? ` with plate ${r.plate} (${r.plateState})` : ''} was ${v.phrase} at ${where(r)} on ${fmtDate(r.observedAt)} at ${fmtTime(r.observedAt)}.`;
+    if (r.violation === 'bike_lane' && r.hasBikeLane) s += ` This block has a ${r.bikeLane} on the city's street map.`;
+    return `${s} ${photoLine(r)}`;
+  }
+  // a message the user typed keeps their words, but never a photo claim that is no longer true
+  function fixPhotoClaim(msg, r) {
+    if (r.photoKept) return msg;
+    return String(msg || '').replace(/I have a photo\./g, 'Photo not kept.');
+  }
+
+  // ---------- the location gate ----------
+  // One tap (or a quick pick from a photo) sends without review only on a fix that is accurate, fresh and on a street.
+  const GATE = { accM: 25, ageMs: 15000, matchM: 40 };
+  // fix: { acc, ts, matchM, source }  source 'live' (the phone's GPS now) or 'photo' (the photo's own EXIF GPS)
+  function sendGate(r, fix, now = Date.now()) {
+    const warn = [];
+    if (!r || !r.street) return { ok: false, warn: ['No block yet: type the address.'] };
+    if (!fix) return { ok: false, warn: ['No GPS fix: check the block.'] };
+    const acc = fix.acc == null || !isFinite(fix.acc) ? null : +fix.acc;
+    if (acc == null) warn.push(fix.source === 'photo' ? "The photo doesn't record how accurate its GPS was: check the block." : "GPS accuracy unknown: check the block.");
+    else if (acc > GATE.accM) warn.push(`GPS is ±${Math.round(acc)} m: check the block.`);
+    if (fix.source !== 'photo') {
+      const age = fix.ts ? now - fix.ts : Infinity;
+      if (!(age <= GATE.ageMs)) warn.push(isFinite(age) ? `GPS fix is ${Math.round(age / 1000)} s old: check the block.` : 'GPS fix time unknown: check the block.');
+    }
+    const m = fix.matchM == null || !isFinite(fix.matchM) ? null : +fix.matchM;
+    if (m == null) warn.push('No street-map match for this point: check the block.');
+    else if (m > GATE.matchM) warn.push(`Nearest street on the map is ${Math.round(m)} m away: check the block.`);
+    return { ok: warn.length === 0, warn };
+  }
+  // the fix a report was located with, rebuilt from what the report stored
+  const fixOf = r => r && r.locSource ? { acc: r.acc, ts: r.locAt ? Date.parse(r.locAt) : 0, matchM: r.locMatchM, source: r.locSource === 'photo' ? 'photo' : 'live' } : null;
+
+  // ---------- status ----------
+  // opened: Messages (or the 311 website) was opened; nobody saw it sent. texted/web: confirmed sent.
+  const SENT = ['texted', 'web'];
+  const isSent = r => SENT.includes(r && r.status);
+  const isTracked = r => isSent(r) || (r && r.status === 'opened');
+  function srDigits(ref) {
+    let d = String(ref || '').trim().replace(/^311\s*[-–]\s*/, '').replace(/\D/g, '');
+    if (/^311\d{8}$/.test(d)) d = d.slice(3);
+    return d.length >= 6 ? d : '';
+  }
+  function confirmSent(r) { if (r.status === 'opened') r.status = r.channel === 'web' ? 'web' : 'texted'; r.confirmedAt = r.confirmedAt || new Date().toISOString(); return r; }
+  // reports saved by the old app: "texted" meant Messages opened, so only a pasted SR number proves a send
+  function migrateReport(r) {
+    const out = { ...r };
+    if (out.status === 'texted' && !srDigits(out.ref)) { out.status = 'opened'; out.channel = 'sms'; }
+    else if (out.status === 'texted') out.channel = 'sms';
+    else if (out.status === 'web') out.channel = 'web';
+    if (out.photoKept == null) out.photoKept = false;
+    return out;
+  }
+
+  // ---------- what 311 actually filed ----------
+  const SODA = 'https://data.cityofnewyork.us/resource/erm2-nwe9.json';
+  const CITY_FIELDS = 'unique_key,created_date,closed_date,status,complaint_type,descriptor,resolution_description,police_precinct,incident_address,cross_street_1,cross_street_2,intersection_street_1,intersection_street_2,latitude,longitude';
+  function bucket(desc, status) {
+    if (!desc) return status === 'Closed' ? 'Closed, no detail' : 'Still open';
+    if (/issued a summons/i.test(desc)) return 'Ticketed';
+    if (/made an arrest/i.test(desc)) return 'Arrest';
+    if (/tow truck to remove/i.test(desc)) return 'Towed';
+    if (/corrected without the need/i.test(desc)) return 'Moved along, no ticket';
+    if (/upon their arrival|no evidence of a criminal violation/i.test(desc)) return 'Gone when police came';
+    if (/police action was not necessary/i.test(desc)) return 'Police said no action needed';
+    if (/does not fall under the jurisdiction/i.test(desc)) return 'Sent to another agency';
+    return 'Other';
+  }
+  // With an SR number: that one row, no descriptor, radius or time filter (a 311 agent may have filed it differently).
+  function srQueryUrl(digits) { return `${SODA}?$select=${CITY_FIELDS}&unique_key=${encodeURIComponent(digits)}`; }
+  // Without one: the nearest complaint in time of the type sent, within 300 m and 6 h. Only ever a possible match.
+  function nearestQueryUrl(r) {
+    const v = VMAP[r.violation]; if (!v || r.lat == null) return '';
+    const sent = new Date(r.sentAt || r.createdAt);
+    const w = `complaint_type='Illegal Parking' AND descriptor='${v.detail}' AND created_date between '${toLocalInput(new Date(+sent - 15 * 60e3))}' and '${toLocalInput(new Date(+sent + 6 * 3600e3))}' AND within_circle(location,${(+r.lat).toFixed(5)},${(+r.lon).toFixed(5)},300)`;
+    return `${SODA}?$select=${CITY_FIELDS}&$where=${encodeURIComponent(w)}&$order=created_date&$limit=20`;
+  }
+  const s19 = x => x ? String(x).slice(0, 19) : '';
+  function cityRecord(row, match) {
+    const lat = row.latitude != null && row.latitude !== '' ? +row.latitude : null, lon = row.longitude != null && row.longitude !== '' ? +row.longitude : null;
+    const address = row.incident_address || (row.intersection_street_1 ? `${row.intersection_street_1} & ${row.intersection_street_2 || ''}`.trim() : '');
+    return {
+      key: row.unique_key, match, created: s19(row.created_date), closed: s19(row.closed_date),
+      result: row.closed_date ? bucket(row.resolution_description, row.status) : 'Still open', precinct: row.police_precinct || '',
+      complaintType: row.complaint_type || '', descriptor: row.descriptor || '', address,
+      cross1: row.cross_street_1 || '', cross2: row.cross_street_2 || '', lat: isFinite(lat) ? lat : null, lon: isFinite(lon) ? lon : null,
+    };
+  }
+  function pickNearest(rows, r) {
+    const sent = new Date(r.sentAt || r.createdAt); let best = null, bd = Infinity;
+    for (const x of rows || []) { const d = Math.abs(fromLocalInput(s19(x.created_date)) - sent); if (d < bd) { bd = d; best = x; } }
+    return best;
+  }
+  // warn lines when what 311 filed differs from what was sent
+  const MISMATCH_M = 150;
+  function cityMismatch(r, c) {
+    if (!c) return [];
+    const v = VMAP[r.violation], out = [];
+    const typeOff = c.complaintType && c.complaintType !== 'Illegal Parking';
+    const descOff = v && c.descriptor && c.descriptor !== v.detail;
+    const far = c.lat != null && r.lat != null ? metersBetween({ lat: +r.lat, lon: +r.lon }, c) : null;
+    const placeOff = far != null && far > MISMATCH_M;
+    const at = [titleCase(c.address), c.cross1 && c.cross2 ? `between ${titleCase(c.cross1)} and ${titleCase(c.cross2)}` : ''].filter(Boolean).join(', ') || 'no address';
+    if (typeOff || descOff || placeOff) out.push(`311 filed this as ${typeOff ? `${c.complaintType} - ` : ''}${c.descriptor || 'no descriptor'} at ${at}.`);
+    if (descOff) out.push(`You sent "${v.detail}".`);
+    if (placeOff) out.push(`The city's point is ${Math.round(far)} m from where you reported it.`);
+    return out;
+  }
+
+  // ---------- CSV ----------
+  const CSV_COLS = ['createdAt', 'sentAt', 'kind', 'violation', 'status', 'channel', 'ref', 'outcome', 'observedAt', 'plate', 'plateState', 'houseNumber', 'street', 'borough', 'zip', 'crossFrom', 'crossTo', 'bikeLane', 'lat', 'lon', 'acc', 'locSource', 'photo', 'company', 'notes', 'city_key', 'match', 'city_descriptor', 'city_address', 'city_logged', 'nypd_closed', 'minutes_to_close', 'nypd_result', 'precinct', 'rechecks', 'ai1_model', 'ai1_violation', 'ai1_p', 'ai1_plate', 'ai1_ms', 'ai2_model', 'ai2_violation', 'ai2_p', 'ai2_plate', 'ai2_ms'];
+  function toCSV(rs) {
+    rs = rs.map(r => ({ ...r, acc: r.acc == null ? '' : Math.round(r.acc), photo: r.photoKept ? 'yes' : 'no',
+      city_key: r.city?.key, match: r.city?.match || (r.city ? 'nearest' : ''), city_descriptor: r.city?.descriptor, city_address: r.city?.address,
+      city_logged: r.city?.created, nypd_closed: r.city?.closed, minutes_to_close: r.city?.closed ? Math.round(minsBetween(r.city.created, r.city.closed)) : '', nypd_result: r.city?.result, precinct: r.city?.precinct,
+      rechecks: (r.rechecks || []).map(k => `${k.at}${k.plate ? ' ' + k.plate : ''}`).join('; '),
+      ...Object.fromEntries((r.aiLog || []).slice(0, 2).flatMap((x, i) => [[`ai${i + 1}_model`, x.model], [`ai${i + 1}_violation`, x.v], [`ai${i + 1}_p`, x.p], [`ai${i + 1}_plate`, x.plate], [`ai${i + 1}_ms`, x.ms]])) }));
+    const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    return [CSV_COLS.join(','), ...rs.map(r => CSV_COLS.map(c => q(r[c])).join(','))].join('\n');
+  }
+
+  const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
+    where, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, isSent, isTracked, srDigits, confirmSent, migrateReport,
+    bucket, srQueryUrl, nearestQueryUrl, cityRecord, pickNearest, cityMismatch, toCSV, CSV_COLS };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.TTReport = api;
+})(typeof self !== 'undefined' ? self : this);

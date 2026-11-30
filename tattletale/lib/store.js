@@ -1,0 +1,120 @@
+/* TattleTale NYC: the report log and its photos, in IndexedDB on this phone, in this browser.
+   Database "tt-tattletale" holds two stores: "tt-reports" (one record per report, keyed by id) and
+   "tt-photos" (full-size JPEG blobs, keyed by report id, re-check photos by "<id>#k<n>").
+   The app reads from an in-memory copy, so store.all() stays synchronous; writes go to IndexedDB.
+   A classic script: window.TTStore in the browser, module.exports under Node (tools/tests). */
+(function (root) {
+  'use strict';
+  const DB = 'tt-tattletale', VER = 1, REPORTS = 'tt-reports', PHOTOS = 'tt-photos', OLD_KEY = 'curb.reports.v1';
+
+  const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  const done = tx => new Promise((ok, no) => { tx.oncomplete = () => ok(); tx.onerror = () => no(tx.error); tx.onabort = () => no(tx.error || new Error('aborted')); });
+  function openDB(idb) {
+    return new Promise((ok, no) => {
+      let r; try { r = idb.open(DB, VER); } catch (e) { no(e); return; }
+      r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains(REPORTS)) db.createObjectStore(REPORTS, { keyPath: 'id' }); if (!db.objectStoreNames.contains(PHOTOS)) db.createObjectStore(PHOTOS); };
+      r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); r.onblocked = () => no(new Error('blocked'));
+    });
+  }
+  const newestFirst = (a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  const isQuota = e => e && (e.name === 'QuotaExceededError' || /quota/i.test(e.message || ''));
+
+  // deps: { indexedDB, localStorage, storage (navigator.storage), migrate (report -> report), onFull () }
+  function create(deps = {}) {
+    const idb = deps.indexedDB, ls = deps.localStorage, st = deps.storage, migrate = deps.migrate || (r => r), onFull = deps.onFull || (() => {});
+    let db = null, cache = [], legacy = false, askedPersist = false;
+    const s = {
+      backend: '', migrated: 0,
+      async init() {
+        try { if (!idb) throw new Error('no IndexedDB'); db = await openDB(idb); s.backend = 'indexeddb'; }
+        catch { legacy = true; s.backend = 'localstorage'; cache = readOld().map(migrate).sort(newestFirst); return cache; }
+        const tx = db.transaction(REPORTS, 'readonly');
+        cache = (await req(tx.objectStore(REPORTS).getAll())).sort(newestFirst);
+        await s.migrateOld();
+        return cache;
+      },
+      // one time: move the old localStorage log in, then delete the old key (only once IndexedDB has it all)
+      async migrateOld() {
+        if (!ls) return 0;
+        let raw; try { raw = ls.getItem(OLD_KEY); } catch { return 0; }
+        if (raw == null) return 0;
+        let list; try { list = JSON.parse(raw); } catch { return 0; } // unreadable: leave it alone, never destroy it
+        if (!Array.isArray(list)) return 0;
+        const have = new Set(cache.map(r => r.id)), add = list.filter(r => r && r.id && !have.has(r.id)).map(migrate);
+        if (add.length) {
+          const tx = db.transaction(REPORTS, 'readwrite'), os = tx.objectStore(REPORTS);
+          for (const r of add) os.put(r);
+          await done(tx);
+          cache = [...cache, ...add].sort(newestFirst);
+        }
+        try { ls.removeItem(OLD_KEY); } catch {}
+        s.migrated = add.length;
+        return add.length;
+      },
+      all() { return cache.map(r => ({ ...r })); },
+      get(id) { const r = cache.find(x => x.id === id); return r ? { ...r } : null; },
+      async save(r) {
+        r.updatedAt = new Date().toISOString();
+        const copy = { ...r }, i = cache.findIndex(x => x.id === r.id);
+        if (i >= 0) cache[i] = copy; else cache.unshift(copy);
+        s.persist();
+        if (legacy) return writeOld();
+        try { const tx = db.transaction(REPORTS, 'readwrite'); tx.objectStore(REPORTS).put(copy); await done(tx); return true; }
+        catch (e) { if (isQuota(e)) onFull(); return false; }
+      },
+      async remove(id) {
+        cache = cache.filter(x => x.id !== id);
+        if (legacy) return writeOld();
+        try {
+          const tx = db.transaction([REPORTS, PHOTOS], 'readwrite');
+          tx.objectStore(REPORTS).delete(id);
+          const ps = tx.objectStore(PHOTOS); ps.delete(id); ps.delete(rangeOf(id));
+          await done(tx); return true;
+        } catch { return false; }
+      },
+      // full-size photo evidence
+      async putPhoto(key, blob) {
+        if (legacy || !db || !blob) return false;
+        s.persist();
+        try { const tx = db.transaction(PHOTOS, 'readwrite'); tx.objectStore(PHOTOS).put(blob, key); await done(tx); return true; }
+        catch (e) { if (isQuota(e)) onFull(); return false; }
+      },
+      async getPhoto(key) {
+        if (legacy || !db) return null;
+        try { const tx = db.transaction(PHOTOS, 'readonly'); return (await req(tx.objectStore(PHOTOS).get(key))) || null; } catch { return null; }
+      },
+      async delPhoto(key) {
+        if (legacy || !db) return;
+        try { const tx = db.transaction(PHOTOS, 'readwrite'); tx.objectStore(PHOTOS).delete(key); await done(tx); } catch {}
+      },
+      // photos whose report is gone (a draft that was never saved, a crash mid-save)
+      async dropOrphanPhotos() {
+        if (legacy || !db) return 0;
+        const ids = new Set(cache.map(r => r.id));
+        const tx = db.transaction(PHOTOS, 'readwrite'), os = tx.objectStore(PHOTOS);
+        const keys = await req(os.getAllKeys()); let n = 0;
+        for (const k of keys) if (!ids.has(String(k).split('#')[0])) { os.delete(k); n++; }
+        await done(tx); return n;
+      },
+      persist() {
+        if (askedPersist || !st || !st.persist) return; askedPersist = true;
+        Promise.resolve().then(() => st.persisted ? st.persisted() : false).then(p => p || st.persist()).catch(() => {});
+      },
+      async estimate() {
+        const out = { backend: s.backend, reports: cache.length, persisted: null, usage: null, quota: null };
+        try { if (st && st.estimate) { const e = await st.estimate(); out.usage = e.usage; out.quota = e.quota; } } catch {}
+        try { if (st && st.persisted) out.persisted = await st.persisted(); } catch {}
+        return out;
+      },
+    };
+    const KR = deps.IDBKeyRange || root.IDBKeyRange;
+    const rangeOf = id => KR.bound(id + '#', id + '#￿');
+    function readOld() { try { const l = JSON.parse((ls && ls.getItem(OLD_KEY)) || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } }
+    function writeOld() { try { ls.setItem(OLD_KEY, JSON.stringify(cache.slice(0, 400))); return true; } catch { onFull(); return false; } }
+    return s;
+  }
+
+  const api = { create, DB, REPORTS, PHOTOS, OLD_KEY };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.TTStore = api;
+})(typeof self !== 'undefined' ? self : this);

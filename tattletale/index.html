@@ -188,6 +188,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
       <p>Open the app, point your camera at the car, and tap the button that matches the problem. TattleTale reads the license plate and works out the block from your GPS, using the city's own street map stored in the app. It then opens a text message to NYC 311's text line (311-692) with the complaint written out. You press Send, and a 311 agent files it with NYPD.</p>
       <p>Photos you took earlier work too. "Choose a photo" reads the time and GPS the camera saved in the photo. On Android it opens the Files picker, because Android's Photo Picker removes the location before a web app sees it. Fastest: install TattleTale (Chrome menu, Install app), then share a photo to it straight from the camera or gallery and tap what's wrong; the text to 311 opens. Sharing keeps the time. If Android removed the location, TattleTale uses where you are now for a photo taken in the last 15 minutes, or reads the street signs in the photo.</p>
       <p>If you prefer the 311 website, turn on "Let me check before texting" and choose the website option. Every report is saved on your phone under My reports so you can track what happened.</p>
+      <p>One tap sends only when the phone's GPS is within 25 m, less than 15 seconds old, and on a mapped street. Otherwise the report stops on the check screen so you can confirm the block. Each report keeps a full-size photo with the plate, block and time printed under it; "Save photo" in My reports shares or downloads it. A report shows as "opened" until you paste the 311 number or tap "I sent it", because the app can't see you press Send.</p>
     </div>
     <div class="card" id="ai-card">
       <h2>AI assist</h2>
@@ -215,6 +216,8 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
       <h3>Privacy</h3>
       <p>Without AI assist, the photo, plate reading and address lookup never leave your phone. The only other outside requests are the text you choose to send and, on the Stats page, a query to NYC Open Data for complaints near a point rounded to about 100 meters.</p>
       <p>AI assist is on by default when this copy of the app has TattleTale's AI. Even then a photo leaves your phone only when the phone can't tell what's wrong or can't read the plate for sure. It goes to the app owner's computer, or to an open model on Cloudflare (Workers AI) if that computer doesn't answer in 10 seconds. The service keeps no photos, and counts daily use without storing IP addresses. Turn AI assist off above.</p>
+      <h3>Where your reports are kept</h3>
+      <p class="small" id="storage-note"></p>
       <h3>Limits</h3>
       <p>311 has no public submission API, so the last step is always yours: pressing Send, or Submit on the 311 website. The plate reader can misread dirty, angled or far-away plates; the text shows the plate so you can fix it before sending. The idling reward needs a DEP account and a time-stamped video, so it cannot be one tap.</p>
       <h3>Credits</h3>
@@ -229,6 +232,8 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
 <script src="lib/mp4meta.js"></script>
 <script src="config.js"></script>
 <script src="lib/ai.js"></script>
+<script src="lib/report.js"></script>
+<script src="lib/store.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

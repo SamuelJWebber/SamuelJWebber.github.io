@@ -2,23 +2,12 @@
 /* TattleTale NYC — photo to 311 complaint, entirely on the phone. */
 
 // ---------- constants ----------
-const VIOLATIONS = [
-  { key: 'bike_lane', btn: 'Blocking bike lane', label: 'Blocked bike lane', detail: 'Blocked Bike Lane', phrase: 'parked in the bike lane' },
-  { key: 'double_traffic', btn: 'Double parked', label: 'Double parked, blocking traffic', detail: 'Double Parked Blocking Traffic', phrase: 'double parked, blocking traffic' },
-  { key: 'hydrant', btn: 'Hydrant', label: 'Blocking a hydrant', detail: 'Blocked Hydrant', phrase: 'parked at a fire hydrant' },
-  { key: 'crosswalk', btn: 'Crosswalk', label: 'Blocking a crosswalk', detail: 'Blocked Crosswalk', phrase: 'parked in the crosswalk' },
-  { key: 'sidewalk', btn: 'On the sidewalk', label: 'Parked on the sidewalk', detail: 'Blocked Sidewalk', phrase: 'parked on the sidewalk' },
-  { key: 'bus', btn: 'Bus stop or bus lane', label: 'In a bus stop or bus lane', detail: 'Posted Parking Sign Violation', phrase: 'parked in a bus stop or bus lane' },
-  { key: 'double_vehicle', btn: 'Double parked, boxing a car in', label: 'Double parked, blocking a car', detail: 'Double Parked Blocking Vehicle', phrase: 'double parked, blocking in a parked car' },
-  { key: 'permit', btn: 'Placard abuse', label: 'Placard or permit misuse', detail: 'Parking Permit Improper Use', phrase: 'parked illegally while displaying a placard or permit' },
-  { key: 'posted_sign', btn: 'Other sign violation', label: 'Other posted sign violation', detail: 'Posted Parking Sign Violation', phrase: 'parked against the posted parking sign' },
-];
-const VMAP = Object.fromEntries(VIOLATIONS.map(v => [v.key, v]));
+// violations, message text, the send gate, status and city matching live in lib/report.js (tested in tools/tests)
+const { VIOLATIONS, VMAP, SODA, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween, where, smsBody, webDescription } = TTReport;
 const PHONE_311 = '311692';
 const LINK_311 = 'https://portal.311.nyc.gov/article/?kanumber=KA-01986';
 const LINK_DEP = 'https://nycidling.azurewebsites.net/';
 const LINK_OATH = 'https://a820-ecbticketfinder.nyc.gov/searchHome.action';
-const SODA = 'https://data.cityofnewyork.us/resource/erm2-nwe9.json';
 const STATES = ['NY', 'NJ', 'PA', 'CT', 'MA', 'FL', 'VA', 'MD', 'DE', 'RI', 'VT', 'NH', 'ME', 'NC', 'SC', 'GA', 'OH', 'MI', 'IL', 'TX', 'CA', 'IN', 'TN', 'AL', 'AZ', 'AR', 'CO', 'DC', 'HI', 'ID', 'IA', 'KS', 'KY', 'LA', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NM', 'ND', 'OK', 'OR', 'SD', 'UT', 'WA', 'WV', 'WI', 'WY', 'AK', 'QC', 'ON'];
 const BOROUGHS = ['MANHATTAN', 'BROOKLYN', 'QUEENS', 'BRONX', 'STATEN ISLAND'];
 const OUTCOMES = ['Waiting', 'Ticketed', 'Moved along, no ticket', 'Gone when police came', 'Police said no action needed', 'Other'];
@@ -31,20 +20,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const isPhone = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2800); }
-function nyParts(d) { return Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); }
-function toLocalInput(d) { if (!d || isNaN(d)) return ''; const p = nyParts(d); return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`; }
-function fromLocalInput(s) {
-  if (!s) return null; const [date, time = '00:00:00'] = s.split('T'); const [y, m, d] = date.split('-').map(Number); const [hh, mm, ss = 0] = time.split(':').map(Number);
-  const guess = new Date(Date.UTC(y, m - 1, d, hh, mm, ss));
-  for (let i = 0; i < 2; i++) { const p = nyParts(guess); guess.setTime(guess.getTime() - (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Date.UTC(y, m - 1, d, hh, mm, ss))); }
-  return guess;
-}
 const fmtWhen = s => { const d = fromLocalInput(s); return d ? d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
-const fmtShort = s => { const d = fromLocalInput(s); return d ? d.toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
-const fmtDate = s => { const d = fromLocalInput(s); return d ? d.toLocaleDateString('en-US', { timeZone: 'America/New_York', month: '2-digit', day: '2-digit', year: 'numeric' }) : ''; };
-const fmtTime = s => { const d = fromLocalInput(s); return d ? d.toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', second: '2-digit' }) : ''; };
 const fmtDur = sec => { if (sec == null || !isFinite(sec)) return '?'; const m = Math.floor(sec / 60), s = Math.floor(sec % 60); return `${m}:${String(s).padStart(2, '0')}`; };
-const titleCase = s => String(s || '').toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase());
 const exifStamp = raw => { const m = String(raw || '').match(/(\d{4})[:\-](\d{2})[:\-](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/); return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6] || '00'}` : ''; };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 async function copyText(text) { try { await navigator.clipboard.writeText(text); toast('Copied'); return true; } catch { showCopyModal(text); return false; } }
@@ -53,7 +30,6 @@ function showCopyModal(text) {
   $('#copy-area').select(); $('#copy-close').onclick = () => { $('#modal-root').innerHTML = ''; };
 }
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
-function metersBetween(a, b) { const k = Math.cos(a.lat * Math.PI / 180); return Math.hypot((a.lat - b.lat) * 111320, (a.lon - b.lon) * 111320 * k); }
 function canvasFrom(src, maxSide) {
   const w0 = src.videoWidth || src.width, h0 = src.videoHeight || src.height, k = Math.min(1, maxSide / Math.max(w0, h0));
   const c = document.createElement('canvas'); c.width = Math.round(w0 * k); c.height = Math.round(h0 * k);
@@ -62,13 +38,9 @@ function canvasFrom(src, maxSide) {
 const toBlob = (c, q = 0.85) => new Promise(r => c.toBlob(r, 'image/jpeg', q));
 
 // ---------- saved reports and settings (on this phone only) ----------
-const KEY = 'curb.reports.v1', SKEY = 'curb.settings.v1';
-const store = {
-  all() { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { return []; } },
-  put(list) { try { localStorage.setItem(KEY, JSON.stringify(list.slice(0, 400))); return true; } catch { toast('Phone storage is full. Delete old reports in My reports.'); return false; } },
-  save(r) { const l = store.all(); const i = l.findIndex(x => x.id === r.id); r.updatedAt = new Date().toISOString(); if (i >= 0) l[i] = r; else l.unshift(r); return store.put(l); },
-  remove(id) { store.put(store.all().filter(x => x.id !== id)); },
-};
+// Reports and their photos live in IndexedDB (lib/store.js); store.init() moves the old localStorage log in once.
+const SKEY = 'curb.settings.v1';
+const store = TTStore.create({ indexedDB: self.indexedDB, localStorage: (() => { try { return localStorage; } catch { return null; } })(), storage: navigator.storage, migrate: TTReport.migrateReport, onFull: () => toast('Phone storage is full. Delete old reports in My reports.') });
 const settings = (() => { try { return JSON.parse(localStorage.getItem(SKEY) || '{}'); } catch { return {}; } })();
 const saveSettings = () => { try { localStorage.setItem(SKEY, JSON.stringify(settings)); } catch {} };
 
@@ -85,29 +57,32 @@ async function reverseGeocode(lat, lon) {
     return r && r.distanceM < 120 ? r : null;
   } catch { return null; }
 }
+// placeAt is the fix (lat, lon, acc, ts) that here.place was looked up from; the send gate judges that fix
 const here = { lat: null, lon: null, acc: null, ts: 0, place: null, placeAt: null, watching: false, denied: false };
+let geoSeq = 0;
 function placeLine(p) { if (!p) return ''; return p.atIntersection ? `${titleCase(p.street)} & ${titleCase(p.nearestCross)}, ${titleCase(p.borough)}` : `${p.houseNumber ? p.houseNumber + ' ' : ''}${titleCase(p.street)}, ${titleCase(p.borough)}`; }
 function startLocation() {
   if (here.watching || !navigator.geolocation) return;
   here.watching = true;
   navigator.geolocation.watchPosition(async pos => {
     const { latitude: lat, longitude: lon, accuracy: acc } = pos.coords;
-    Object.assign(here, { lat, lon, acc, ts: Date.now(), denied: false });
-    if (!here.placeAt || metersBetween(here.placeAt, { lat, lon }) > 12) {
-      here.placeAt = { lat, lon };
-      here.place = await reverseGeocode(lat, lon);
-    }
+    const ts = Math.min(Date.now(), pos.timestamp || Date.now());
+    Object.assign(here, { lat, lon, acc, ts, denied: false });
+    // every newer fix refreshes the block, so the place never lags behind a better or later fix
+    const seq = ++geoSeq, place = await reverseGeocode(lat, lon);
+    if (seq === geoSeq) { here.place = place; here.placeAt = { lat, lon, acc, ts }; }
     updateChips();
   }, err => { here.denied = err.code === 1; here.watching = false; updateChips(); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
 
 function hereNow(ms = 8000) {
   startLocation();
-  if (here.lat != null && Date.now() - here.ts < 60000) return Promise.resolve({ lat: here.lat, lon: here.lon });
+  const cur = () => here.lat != null ? { lat: here.lat, lon: here.lon, acc: here.acc, ts: here.ts } : null;
+  if (here.lat != null && Date.now() - here.ts < 60000) return Promise.resolve(cur());
   if (!navigator.geolocation) return Promise.resolve(null);
   return new Promise(res => {
-    const t = setTimeout(() => res(here.lat != null ? { lat: here.lat, lon: here.lon } : null), ms);
-    navigator.geolocation.getCurrentPosition(p => { clearTimeout(t); res({ lat: p.coords.latitude, lon: p.coords.longitude }); }, () => { clearTimeout(t); res(null); }, { enableHighAccuracy: true, maximumAge: 60000, timeout: ms });
+    const t = setTimeout(() => res(cur()), ms);
+    navigator.geolocation.getCurrentPosition(p => { clearTimeout(t); res({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, ts: Math.min(Date.now(), p.timestamp || Date.now()) }); }, () => { clearTimeout(t); res(null); }, { enableHighAccuracy: true, maximumAge: 60000, timeout: ms });
   });
 }
 
@@ -178,7 +153,7 @@ function livePlate() { return cam.live && Date.now() - cam.live.ts < 8000 ? cam.
 function updateChips() {
   const loc = $('#chip-loc'), pl = $('#chip-plate');
   if (here.denied) { loc.textContent = 'Location off: you will type the address'; loc.className = 'vchip'; }
-  else if (here.place) { loc.textContent = placeLine(here.place) + (here.place.hasBikeLane ? ' · bike lane' : ''); loc.className = 'vchip ok'; }
+  else if (here.place) { const rough = here.placeAt?.acc > TTReport.GATE.accM; loc.textContent = placeLine(here.place) + (here.place.hasBikeLane ? ' · bike lane' : '') + (rough ? ` · GPS ±${Math.round(here.placeAt.acc)} m` : ''); loc.className = rough ? 'vchip' : 'vchip ok'; }
   else if (here.lat) { loc.textContent = 'Not on a NYC street'; loc.className = 'vchip'; }
   else { loc.textContent = 'Finding your block…'; loc.className = 'vchip'; }
   const lp = livePlate();
@@ -197,30 +172,14 @@ function newReport(vkey, opts = {}) {
     id: uid(), kind: 'parking', violation: vkey, createdAt: new Date().toISOString(), observedAt: opts.observedAt || toLocalInput(new Date()),
     plate: opts.plate || '', plateState: opts.state || 'NY', lat: opts.lat ?? null, lon: opts.lon ?? null,
     ...placeFields(p),
-    status: 'draft', ref: '', outcome: 'Waiting', thumb: opts.thumb || '', notes: '', msgTouched: false, message: '',
+    status: 'draft', ref: '', outcome: 'Waiting', thumb: opts.thumb || '', notes: '', msgTouched: false, message: '', photoKept: false,
+    ...fixFields(opts.fix, p),
   };
 }
-function where(r) {
-  const st = titleCase(r.street), b = titleCase(r.borough);
-  if (!st) return '';
-  if (r.where === 'intersection') return `${st} & ${titleCase(r.crossFrom || r.crossTo)}, ${b}`;
-  const between = r.crossFrom && r.crossTo ? `, between ${titleCase(r.crossFrom)} and ${titleCase(r.crossTo)}` : '';
-  return `${r.houseNumber ? r.houseNumber + ' ' : ''}${st}, ${b}${between}`;
-}
-function smsBody(r) {
-  const v = VMAP[r.violation] || VIOLATIONS[0];
-  const lines = [`311 complaint: Illegal Parking - ${v.detail}`];
-  lines.push(`Where: ${where(r) || '[address]'}`);
-  lines.push(`Vehicle: ${r.plate ? `plate ${r.plate} (${r.plateState})` : 'plate not readable'}, ${v.phrase}`);
-  lines.push(`Seen: ${fmtShort(r.observedAt)}`);
-  lines.push('Please file this with NYPD. I have a photo.');
-  return lines.join('\n');
-}
-function webDescription(r) {
-  const v = VMAP[r.violation] || VIOLATIONS[0];
-  let s = `A vehicle${r.plate ? ` with plate ${r.plate} (${r.plateState})` : ''} was ${v.phrase} at ${where(r)} on ${fmtDate(r.observedAt)} at ${fmtTime(r.observedAt)}.`;
-  if (r.violation === 'bike_lane' && r.hasBikeLane) s += ` This block has a ${r.bikeLane} on the city's street map.`;
-  return s + ' I have a photo.';
+// the fix a report was located with, kept on the report so the gate and the CSV can show it
+function fixFields(fix, p) {
+  if (!fix) return {};
+  return { acc: fix.acc ?? null, locAt: fix.ts ? new Date(fix.ts).toISOString() : '', locMatchM: p?.distanceM ?? null, locSource: fix.source || 'current' };
 }
 function smsHref(body) { return `sms:${PHONE_311}${isIOS() ? '&' : '?'}body=${encodeURIComponent(body)}`; }
 function openSms(body) {
@@ -228,19 +187,61 @@ function openSms(body) {
   const a = document.createElement('a'); a.href = smsHref(body); a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
 }
 
+// ---------- photo evidence: the full frame, kept on this phone ----------
+const PHOTO_SIDE = 1920, PHOTO_Q = 0.85;
+const captionOf = r => [r.plate ? `${r.plate} ${r.plateState || ''}`.trim() : 'plate ?', where(r) || 'address ?', `${fmtDate(r.observedAt)} ${fmtTime(r.observedAt)} NY`].join('  ·  ');
+// the photo at up to 1920 px with a caption strip underneath (plate, block, New York time); nothing is drawn over the car
+function captioned(src, text) {
+  const img = canvasFrom(src, PHOTO_SIDE), strip = Math.max(28, Math.round(img.height * 0.045));
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height + strip;
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+  g.fillStyle = '#000'; g.fillRect(0, img.height, c.width, strip);
+  let size = Math.round(strip * 0.55); g.fillStyle = '#fff'; g.textBaseline = 'middle';
+  do { g.font = `${size}px system-ui, sans-serif`; } while (g.measureText(text).width > c.width - 16 && --size > 9);
+  g.fillText(text, 8, img.height + strip / 2);
+  return c;
+}
+// saves the photo under the report id; the text says "I have a photo" only once this has worked
+async function keepPhoto(r, src, key = r.id) {
+  try {
+    const text = captionOf(r), blob = await toBlob(captioned(src, text), PHOTO_Q);
+    if (!blob || !(await store.putPhoto(key, blob))) return false;
+    if (key === r.id) {
+      r.photoKept = true; r.photoCaption = text;
+      const saved = store.get(r.id); if (saved && !saved.photoKept) store.save({ ...saved, photoKept: true, photoCaption: text });
+    }
+    return true;
+  } catch { return false; }
+}
+const within = (p, ms) => Promise.race([p, sleep(ms).then(() => false)]);
+// the plate or block changed after the photo was kept: redraw its caption (the photo itself stays)
+function recaption(r) { if (r.photoKept && lastShot?.canvas && r.photoCaption !== captionOf(r)) keepPhoto(r, lastShot.canvas); }
+async function savePhoto(key, name) {
+  const blob = await store.getPhoto(key);
+  if (!blob) { toast('No photo is saved for this report.'); return; }
+  const file = new File([blob], name, { type: 'image/jpeg' });
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
+  download(blob, name);
+}
+const photoName = (r, k = '') => `tattletale-${r.plate || 'car'}-${String(r.observedAt || '').slice(0, 16).replace(/[^0-9]/g, '')}${k}.jpg`;
+
 // ---------- the one tap ----------
 let lastShot = null, pendingSent = null;
+// the fix behind here.place, as the send gate sees it
+const liveFix = () => here.placeAt ? { ...here.placeAt, source: 'current' } : null;
 async function onViolationTap(vkey) {
   if (!cam.on) { const ok = await startCamera(); if (!ok) return; await sleep(600); }
   const c = canvasFrom(video, 1920);
   const thumb = canvasFrom(c, 360).toDataURL('image/jpeg', 0.7);
   lastShot = { canvas: c, box: null };
-  const lp = livePlate();
-  const r = newReport(vkey, { place: here.place, lat: here.lat, lon: here.lon, plate: lp?.plate, state: lp?.state || 'NY', thumb });
+  const lp = livePlate(), fix = liveFix();
+  const r = newReport(vkey, { place: here.place, lat: fix?.lat ?? here.lat, lon: fix?.lon ?? here.lon, plate: lp?.plate, state: lp?.state || 'NY', thumb, fix });
   r.plateUnsure = !!lp?.unsure;
-  const ready = r.street && r.plate && !r.plateUnsure && isPhone() && !settings.review;
+  const gate = TTReport.sendGate(r, TTReport.fixOf(r), Date.now());
+  const ready = r.street && r.plate && !r.plateUnsure && gate.ok && isPhone() && !settings.review;
+  await within(keepPhoto(r, c), 2500);
   if (ready) {
-    r.message = smsBody(r); r.status = 'texted'; r.sentAt = new Date().toISOString(); store.save(r); pendingSent = r.id;
+    r.message = smsBody(r); r.status = 'opened'; r.channel = 'sms'; r.sentAt = new Date().toISOString(); store.save(r); pendingSent = r.id;
     openSms(r.message);
     showSentBar(r);
     return;
@@ -297,13 +298,19 @@ async function sharedAssist(d, canvas, res) {
 }
 function showSentBar(r) {
   const bar = document.createElement('div'); bar.className = 'card'; bar.id = 'sent-bar';
-  bar.innerHTML = `<div><b>Text to 311 opened</b> for ${esc(r.plate)} at ${esc(where(r))}. Press Send in Messages.</div>
+  bar.innerHTML = `<div><b>Text to 311 opened</b> for ${esc(r.plate)} at ${esc(where(r))}. Press Send in Messages. My reports shows it as opened until you confirm it went.</div>
     <label class="f" for="sent-ref">311 texts back a service request number. Paste it here to track the result<input id="sent-ref" class="mono" placeholder="311-12345678" autocomplete="off"></label>
-    <div class="row"><button class="btn primary small" type="button" id="sent-save">Save number</button><button class="btn small" type="button" id="sent-edit">Fix details and resend</button><button class="btn small" type="button" id="sent-undo">I didn't send it</button></div>`;
+    <div class="row"><button class="btn primary small" type="button" id="sent-save">Save number</button><button class="btn small" type="button" id="sent-yes">I sent it</button>${r.photoKept ? '<button class="btn small" type="button" id="sent-photo">Save photo</button>' : ''}<button class="btn small" type="button" id="sent-edit">Fix details and resend</button><button class="btn small" type="button" id="sent-undo">I didn't send it</button></div>`;
   $('#sent-bar')?.remove(); $('#view-report').prepend(bar);
-  $('#sent-save').onclick = () => { const l = store.all().find(x => x.id === r.id); if (l) { l.ref = $('#sent-ref').value.trim(); store.save(l); } bar.remove(); toast('Saved to My reports'); };
+  $('#sent-save').onclick = () => {
+    const l = store.get(r.id), ref = $('#sent-ref').value.trim();
+    if (l) { l.ref = ref; if (TTReport.srDigits(ref)) TTReport.confirmSent(l); store.save(l); }
+    bar.remove(); toast(TTReport.srDigits(ref) ? 'Saved: marked as sent' : 'Saved to My reports');
+  };
+  $('#sent-yes').onclick = () => { const l = store.get(r.id); if (l) store.save(TTReport.confirmSent(l)); bar.remove(); toast('Marked as sent'); };
+  $('#sent-photo') && ($('#sent-photo').onclick = () => savePhoto(r.id, photoName(r)));
   $('#sent-undo').onclick = () => { store.remove(r.id); bar.remove(); toast('Removed'); };
-  $('#sent-edit').onclick = () => { draft = store.all().find(x => x.id === r.id) || r; bar.remove(); go('result'); };
+  $('#sent-edit').onclick = () => { draft = store.get(r.id) || r; bar.remove(); go('result'); };
 }
 
 // ---------- AI assist: Jev, an open-weights model, or your own computer (lib/ai.js) ----------
@@ -404,11 +411,13 @@ function bindAI() {
 }
 
 // ---------- quick pick (photos shared to the app or chosen from the gallery) ----------
-function solidDraft(r) { return !!(r && r.street && r.plate && !r.plateUnsure && !r._ai && r.locSource !== 'signs' && r.timeSource !== 'file' && !r._reading && !r._locating); }
+const gateOf = r => TTReport.sendGate(r, TTReport.fixOf(r), Date.parse(r.createdAt) || Date.now());
+function solidDraft(r) { return !!(r && r.street && r.plate && !r.plateUnsure && !r._ai && r.locSource !== 'signs' && r.timeSource !== 'file' && !r._reading && !r._locating && gateOf(r).ok); }
+const finalMessage = r => r.msgTouched ? TTReport.fixPhotoClaim(r.message, r) : smsBody(r);
 function sendDraftNow() {
   const r = draft; if (!r) return;
-  if (!r.msgTouched) r.message = smsBody(r);
-  r.status = 'texted'; r.sentAt = new Date().toISOString(); store.save(clean(r)); pendingSent = r.id;
+  r.message = finalMessage(r); recaption(r);
+  r.status = 'opened'; r.channel = 'sms'; r.sentAt = new Date().toISOString(); store.save(clean(r)); pendingSent = r.id;
   openSms(r.message);
   setTimeout(() => { if (draft === r) draft = null; go('report'); showSentBar(r); }, 300);
 }
@@ -451,6 +460,9 @@ function checksFor(r) {
   out.push(r.plate && r.plateAI ? ['ok', `Plate ${r.plate} (${r.plateState}), double-checked by ${AI.LABEL[r.plateAIModel] || 'AI'} (${Math.round(100 * r.plateAI)}%).`] : r.plate && r.plateUnsure ? ['warn', `Plate ${r.plate} (${r.plateState})? It took a closer second look to read, so check every character against the photo.`] : r.plate ? ['ok', `Plate ${r.plate} (${r.plateState}). Check it against the photo.`] : r._reading ? ['warn', 'Reading the plate…'] : ['warn', 'Plate not readable. Type it, or send without it.']);
   const locNote = { photo: " (from the photo's GPS)", current: ' (your current location)', signs: r.gpsBlanked ? " (Android removed the photo's GPS, so this was read from the street signs: check it)" : ' (read from the street signs: check it)' }[r.locSource] || '';
   out.push(r.street ? [r.locSource === 'signs' ? 'warn' : 'ok', `Location: ${where(r)}${locNote}`] : r._locating ? ['warn', 'Finding where you are…'] : ['bad', r.gpsBlanked ? 'Android removed this photo\'s location. Pick it with "Choose a photo" (it opens Files, which keeps it), or type the address.' : 'No location in this photo. Type the address.']);
+  // the location gate: why this one did not go out in one tap
+  if (r.street && r.locSource && r.locSource !== 'signs' && !r.locEdited) for (const w of gateOf(r).warn) out.push(['warn', w]);
+  out.push(r.photoKept ? ['ok', 'Full-size photo saved on this phone (Save photo in My reports).'] : ['warn', 'Photo not saved on this phone, so the text says "Photo not kept."']);
   if (r.timeSource) out.push(r.timeSource === 'photo' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (from the photo)`] : ['warn', `No capture time in this photo; using ${fmtWhen(r.observedAt)}. Fix it below if that's wrong.`]);
   out.push(...aiLines(r));
   if (r.violation === 'bike_lane' && r.mapChecked) out.push(r.hasBikeLane ? ['ok', `City map shows a ${r.bikeLane} on this block`] : ['warn', 'The city map shows no bike lane on this block.']);
@@ -490,6 +502,7 @@ document.addEventListener('input', e => {
   const k = e.target.dataset?.r; if (!k || !draft) return;
   draft[k] = e.target.value;
   if (k === 'plate') { draft.plate = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); draft.plateTouched = true; draft.plateUnsure = false; draft.plateAI = 0; draft.aiAltPlate = ''; draft.plateByAI = ''; }
+  if (['houseNumber', 'street', 'borough', 'crossFrom', 'crossTo', 'where'].includes(k)) draft.locEdited = true;
   if (k === 'message') draft.msgTouched = true; else if (!draft.msgTouched) { draft.message = smsBody(draft); const ta = $('#r-message'); if (ta) ta.value = draft.message; }
   const a = $('#sms-link'); if (a) a.href = smsHref(draft.message);
 });
@@ -497,21 +510,25 @@ document.addEventListener('change', e => { if (e.target.dataset?.r && draft && e
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]'); if (!a || !draft && !['still-plate', 'still-co', 'idle-save', 'idle-discard'].includes(a.dataset.act)) return;
   const act = a.dataset.act;
-  if (act === 'discard') { draft = null; go('report'); }
+  if (act === 'discard') { if (!store.get(draft.id)) store.delPhoto(draft.id); draft = null; go('report'); }
   if (act === 'sms') {
     if (!draft.street) { e.preventDefault(); toast('Add the address first.'); $('#r-street')?.focus(); return; }
-    draft.status = 'texted'; draft.sentAt = new Date().toISOString(); store.save(clean(draft));
+    const msg = finalMessage(draft);
+    if (msg !== draft.message) { draft.message = msg; a.href = smsHref(msg); }
+    recaption(draft);
+    draft.status = 'opened'; draft.channel = 'sms'; draft.sentAt = new Date().toISOString(); store.save(clean(draft));
     if (window.__curbTest) { e.preventDefault(); window.__curbTest.sms = draft.message; }
     setTimeout(() => { const r = draft; draft = null; go('report'); showSentBar(r); }, 300);
   }
   if (act === 'web') {
     if (!draft.street) { toast('Add the address first.'); return; }
-    await copyText(webDescription(draft)); draft.status = 'web'; draft.sentAt = new Date().toISOString(); store.save(clean(draft));
+    recaption(draft);
+    await copyText(webDescription(draft)); draft.status = 'opened'; draft.channel = 'web'; draft.sentAt = new Date().toISOString(); store.save(clean(draft));
     showWebSteps(draft);
   }
-  if (act === 'save') { draft.status = 'logged'; store.save(clean(draft)); draft = null; toast('Saved to My reports'); go('log'); }
+  if (act === 'save') { recaption(draft); draft.status = 'logged'; store.save(clean(draft)); draft = null; toast('Saved to My reports'); go('log'); }
 });
-function clean(r) { const { _reading, _noPlate, _locating, _pick, _ai, _res, aiFirst, aiAltBy, plateTouched, plateUnsure, fromPhoto, aiCands, aiNote, aiAltPlate, ...rest } = r; return rest; }
+function clean(r) { const { _reading, _noPlate, _locating, _pick, _ai, _res, aiFirst, aiAltBy, plateTouched, plateUnsure, fromPhoto, aiCands, aiNote, aiAltPlate, locEdited, ...rest } = r; return rest; }
 function showWebSteps(r) {
   const v = VMAP[r.violation];
   $('#modal-root').innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="311 website steps"><div class="card">
@@ -525,24 +542,16 @@ function showWebSteps(r) {
       <li>Stay anonymous or add your email to get the result</li>
       <li>Submit, then add the 311 number in My reports</li>
     </ol>
-    <div class="row"><a class="btn primary" href="${LINK_311}" target="_blank" rel="noopener" id="open-311">Open 311 form</a><button class="btn" type="button" id="web-close">Done</button></div>
+    <div class="row"><a class="btn primary" href="${LINK_311}" target="_blank" rel="noopener" id="open-311">Open 311 form</a><button class="btn" type="button" id="web-done">I submitted it</button><button class="btn" type="button" id="web-close">Not yet</button></div>
   </div></div>`;
-  $('#web-close').onclick = () => { $('#modal-root').innerHTML = ''; draft = null; go('log'); };
+  const close = sent => { if (sent) { const l = store.get(r.id); if (l) store.save(TTReport.confirmSent(l)); } $('#modal-root').innerHTML = ''; draft = null; go('log'); };
+  $('#web-done').onclick = () => close(true);
+  $('#web-close').onclick = () => close(false);
 }
 
 // ---------- block stats from NYC Open Data ----------
 const statCache = new Map();
-function bucket(desc, status) {
-  if (!desc) return status === 'Closed' ? 'Closed, no detail' : 'Still open';
-  if (/issued a summons/i.test(desc)) return 'Ticketed';
-  if (/made an arrest/i.test(desc)) return 'Arrest';
-  if (/tow truck to remove/i.test(desc)) return 'Towed';
-  if (/corrected without the need/i.test(desc)) return 'Moved along, no ticket';
-  if (/upon their arrival|no evidence of a criminal violation/i.test(desc)) return 'Gone when police came';
-  if (/police action was not necessary/i.test(desc)) return 'Police said no action needed';
-  if (/does not fall under the jurisdiction/i.test(desc)) return 'Sent to another agency';
-  return 'Other';
-}
+const bucket = TTReport.bucket;
 async function sodaStats(detail, lat, lon, radius) {
   const since = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 19);
   let where = `descriptor='${detail}' AND created_date>'${since}'`;
@@ -603,7 +612,7 @@ async function pickMedia(kind) {
 }
 // capture time and place from the photo's own EXIF
 async function photoMeta(file) {
-  const out = { when: '', lat: null, lon: null, gpsBlanked: false, source: '' };
+  const out = { when: '', lat: null, lon: null, acc: null, gpsBlanked: false, source: '' };
   try {
     const raw = await exifr.parse(file, { reviveValues: false });
     const stamp = exifStamp(raw?.DateTimeOriginal || raw?.CreateDate || raw?.DateTime);
@@ -616,7 +625,7 @@ async function photoMeta(file) {
     if (out.when) out.source = 'photo';
     const hasTags = raw && ('GPSLatitude' in raw || 'GPSLongitude' in raw || 'latitude' in raw);
     const ok = raw && isFinite(raw.latitude) && isFinite(raw.longitude) && !(raw.latitude === 0 && raw.longitude === 0);
-    if (ok) { out.lat = raw.latitude; out.lon = raw.longitude; }
+    if (ok) { out.lat = raw.latitude; out.lon = raw.longitude; const e = Number(raw.GPSHPositioningError); if (isFinite(e) && e > 0) out.acc = e; }
     else if (hasTags) out.gpsBlanked = true;
   } catch {}
   return out;
@@ -661,18 +670,19 @@ async function fromGallery(file, via) {
   if (!file) return;
   if (/^video\//.test(file.type)) { go('idling'); startIdling(file); return; }
   const meta = await photoMeta(file);
-  let gps = meta.lat != null ? { lat: meta.lat, lon: meta.lon, src: 'photo' } : null;
+  let gps = meta.lat != null ? { lat: meta.lat, lon: meta.lon, src: 'photo', acc: meta.acc, ts: 0 } : null;
   const when = meta.when || toLocalInput(new Date(file.lastModified || Date.now()));
   const fresh = !!meta.when && Date.now() - fromLocalInput(meta.when) < 15 * 60 * 1000; // only trust the photo's own clock
-  if (!gps && fresh && here.lat != null && Date.now() - here.ts < 60000) gps = { lat: here.lat, lon: here.lon, src: 'current' };
+  if (!gps && fresh && here.lat != null && Date.now() - here.ts < 60000) gps = { lat: here.lat, lon: here.lon, src: 'current', acc: here.acc, ts: here.ts };
   const place = gps ? await reverseGeocode(gps.lat, gps.lon) : null;
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
   if (!bmp) { toast('Could not open that photo.'); return; }
   const c = canvasFrom(bmp, 2400);
   lastShot = { canvas: c, box: null };
-  draft = newReport('bike_lane', { place, lat: gps?.lat, lon: gps?.lon, observedAt: when, thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7) });
+  draft = newReport('bike_lane', { place, lat: gps?.lat, lon: gps?.lon, observedAt: when, thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7), fix: gps ? { acc: gps.acc, ts: gps.ts, source: gps.src } : null });
   draft.timeSource = meta.when ? 'photo' : 'file';
   draft.locSource = gps ? gps.src : '';
+  keepPhoto(draft, c).then(ok => { if (ok && draft && !draft.msgTouched) { draft.message = smsBody(draft); renderResult(); } });
   draft.gpsBlanked = meta.gpsBlanked;
   draft.fromPhoto = true;
   const d = draft;
@@ -683,7 +693,7 @@ async function fromGallery(file, via) {
       if (draft !== d) return;
       const pl = p && (!d.street || d.locSource === 'signs') ? await reverseGeocode(p.lat, p.lon) : null;
       if (draft !== d) return;
-      if (pl) Object.assign(d, placeFields(pl), { lat: p.lat, lon: p.lon, locSource: 'current' });
+      if (pl) Object.assign(d, placeFields(pl), { lat: p.lat, lon: p.lon }, fixFields({ acc: p.acc, ts: p.ts, source: 'current' }, pl));
       d._locating = false;
       if (!d.msgTouched) d.message = smsBody(d);
       renderResult(); pickFollowUp(false);
@@ -858,11 +868,11 @@ function renderLog() {
     ${list.length ? '' : '<div class="card"><p>Nothing yet. Each report you text or file is saved here, on this phone only, with its 311 number and what happened.</p></div>'}
     <div class="list">${list.map(r => {
       const v = r.kind === 'idling' ? 'Idling truck (DEP)' : (VMAP[r.violation]?.label || 'Report');
-      const st = { texted: 'Texted 311', web: 'Filed on 311 website', logged: 'Saved only', draft: 'Draft' }[r.status] || r.status;
+      const st = { opened: r.channel === 'web' ? '311 website opened, not confirmed' : 'Text opened, not confirmed sent', texted: 'Texted 311', web: 'Filed on 311 website', logged: 'Saved only', draft: 'Draft' }[r.status] || r.status;
       const cls = /Ticketed|Summons|Upheld|Reward/.test(r.outcome) ? 'ok' : /Gone|no action|Rejected|Dismissed/.test(r.outcome) ? 'bad' : 'warn';
       return `<button class="item" type="button" data-open="${esc(r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : '<span class="ph"></span>'}<span><span class="t">${esc(v)}</span><br><span class="s">${esc([r.plate && `${r.plate} ${r.plateState}`, fmtWhen(r.observedAt)].filter(Boolean).join(' · '))}</span><br><span class="s">${esc(where(r))}</span><span class="chips" style="margin-top:4px"><span class="chip">${esc(st)}</span><span class="chip ${cls}">${esc(r.outcome || 'Waiting')}</span>${cityChip(r)}${r.ref ? `<span class="chip mono">${esc(r.ref)}</span>` : ''}</span></span></button>` + (openId === r.id ? editorHTML(r) : '');
     }).join('')}</div>`;
-  $('#csv') && ($('#csv').onclick = () => download(new Blob([toCSV(list)], { type: 'text/csv' }), `tattletale-${new Date().toISOString().slice(0, 10)}.csv`));
+  $('#csv') && ($('#csv').onclick = () => download(new Blob([TTReport.toCSV(list)], { type: 'text/csv' }), `tattletale-${new Date().toISOString().slice(0, 10)}.csv`));
   autoCheckCity();
 }
 function editorHTML(r) {
@@ -871,64 +881,70 @@ function editorHTML(r) {
     <div class="grid2"><label class="f" for="e-ref">${r.kind === 'idling' ? 'DEP complaint #' : '311 number'}<input id="e-ref" class="mono" value="${esc(r.ref || '')}"></label>
     <label class="f" for="e-out">What happened<select id="e-out">${outs.map(o => `<option${(r.outcome || 'Waiting') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label></div>
     <label class="f" for="e-notes">Notes${r.kind === 'idling' ? ' (summons #, reward amount)' : ''}<input id="e-notes" value="${esc(r.notes || '')}"></label>
-    ${r.kind !== 'idling' && (r.status === 'texted' || r.status === 'web') ? `<div class="track-nypd"><h3>Did NYPD really come?</h3>
+    ${r.status === 'opened' ? `<div class="notice warn small">${r.channel === 'web' ? 'The 311 website was opened' : 'Messages was opened'} ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}, but the app can't see whether you pressed ${r.channel === 'web' ? 'Submit' : 'Send'}. Paste the 311 number, or tap "I sent it".</div>` : ''}
+    ${r.kind !== 'idling' && TTReport.isTracked(r) ? `<div class="track-nypd"><h3>Did NYPD really come?</h3>
       ${cityLines(r).length ? `<ul class="checks">${cityLines(r).map(([l, t]) => `<li class="${l}"><span class="i">${l === 'ok' ? '✓' : l === 'warn' ? '!' : '✕'}</span><span>${esc(t)}</span></li>`).join('')}</ul>` : `<p class="small muted">Sent ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}. The city publishes when 311 logged it and when NYPD closed it, overnight.</p>`}
-      ${(r.rechecks || []).length ? `<div class="rechecks">${r.rechecks.map(k => `<figure><img src="${k.thumb}" alt="Re-check photo"><figcaption>${esc(fmtClock(new Date(k.at)))}${k.plate ? ` · ${esc(k.plate)}` : ''}</figcaption></figure>`).join('')}</div>` : ''}
+      ${(r.rechecks || []).length ? `<div class="rechecks">${r.rechecks.map((k, i) => `<figure><img src="${k.thumb}" alt="Re-check photo"><figcaption>${esc(fmtClock(new Date(k.at)))}${k.plate ? ` · ${esc(k.plate)}` : ''}${k.photo ? ` <button class="btn small" type="button" data-log="kphoto" data-k="${i}" data-id="${esc(r.id)}">Save</button>` : ''}</figcaption></figure>`).join('')}</div>` : ''}
       <div class="row"><button class="btn small" type="button" data-log="city" data-id="${esc(r.id)}">Check the city's record</button><button class="btn small" type="button" data-log="recheck" data-id="${esc(r.id)}">Still there? Take a photo</button></div>
       <p class="tip">If NYPD closes it as gone or fixed and the car is still there, a photo taken after the closing time is your proof.</p></div>` : ''}
-    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Open again</button>` : ''}<a class="btn small" href="https://portal.311.nyc.gov/check-status/" target="_blank" rel="noopener">Check status on 311</a><button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
+    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Open again</button>` : ''}<a class="btn small" href="https://portal.311.nyc.gov/check-status/" target="_blank" rel="noopener">Check status on 311</a><button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
   </div>`;
 }
 document.addEventListener('click', e => {
   const o = e.target.closest('[data-open]'); if (o) { openId = openId === o.dataset.open ? null : o.dataset.open; renderLog(); return; }
   const b = e.target.closest('[data-log]'); if (!b) return;
   const r = store.all().find(x => x.id === b.dataset.id); if (!r) return;
-  if (b.dataset.log === 'save') { r.ref = $('#e-ref').value.trim(); r.outcome = $('#e-out').value; r.notes = $('#e-notes').value; store.save(r); openId = null; toast('Saved'); renderLog(); }
-  if (b.dataset.log === 'resend') { draft = r; lastShot = null; go('result'); }
+  if (b.dataset.log === 'save') {
+    const ref = $('#e-ref').value.trim();
+    // a new SR number replaces a possible (nearest) match, and is checked again on the next pass
+    if (ref !== (r.ref || '') && r.city?.match !== 'sr') { delete r.city; delete r.cityCheckedAt; }
+    r.ref = ref; r.outcome = $('#e-out').value; r.notes = $('#e-notes').value;
+    if (r.kind !== 'idling' && TTReport.srDigits(ref)) TTReport.confirmSent(r);
+    store.save(r); openId = null; toast('Saved'); renderLog();
+  }
+  if (b.dataset.log === 'sent') { store.save(TTReport.confirmSent(r)); toast('Marked as sent'); renderLog(); }
+  if (b.dataset.log === 'photo') savePhoto(r.id, photoName(r));
+  if (b.dataset.log === 'kphoto') { const k = r.rechecks?.[+b.dataset.k]; if (k?.photo) savePhoto(k.photo, photoName(r, `-recheck${+b.dataset.k + 1}`)); }
+  if (b.dataset.log === 'resend') { draft = r; draft.locEdited = true; lastShot = null; go('result'); }
   if (b.dataset.log === 'city') { b.textContent = 'Checking…'; b.disabled = true; checkCity(r).then(ok => { if (!ok) toast("Couldn't reach NYC Open Data."); renderLog(); }); }
   if (b.dataset.log === 'recheck') recheck(r);
   if (b.dataset.log === 'del') { if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete'; return; } store.remove(r.id); openId = null; renderLog(); }
 });
-function toCSV(rs) {
-  rs = rs.map(r => ({ ...r, city_key: r.city?.key, city_logged: r.city?.created, nypd_closed: r.city?.closed, minutes_to_close: r.city?.closed ? Math.round(minsBetween(r.city.created, r.city.closed)) : '', nypd_result: r.city?.result, precinct: r.city?.precinct,
-    rechecks: (r.rechecks || []).map(k => `${k.at}${k.plate ? ' ' + k.plate : ''}`).join('; '),
-    ...Object.fromEntries((r.aiLog || []).slice(0, 2).flatMap((x, i) => [[`ai${i + 1}_model`, x.model], [`ai${i + 1}_violation`, x.v], [`ai${i + 1}_p`, x.p], [`ai${i + 1}_plate`, x.plate], [`ai${i + 1}_ms`, x.ms]])) }));
-  const cols = ['createdAt', 'sentAt', 'kind', 'violation', 'status', 'ref', 'outcome', 'observedAt', 'plate', 'plateState', 'houseNumber', 'street', 'borough', 'zip', 'crossFrom', 'crossTo', 'bikeLane', 'lat', 'lon', 'company', 'notes', 'city_key', 'city_logged', 'nypd_closed', 'minutes_to_close', 'nypd_result', 'precinct', 'rechecks', 'ai1_model', 'ai1_violation', 'ai1_p', 'ai1_plate', 'ai1_ms', 'ai2_model', 'ai2_violation', 'ai2_p', 'ai2_plate', 'ai2_ms'];
-  const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  return [cols.join(','), ...rs.map(r => cols.map(c => q(r[c])).join(','))].join('\n');
-}
-
 // ---------- did NYPD really come? Each report is matched to the city's record of it ----------
 // minutes from 311 logging a complaint to NYPD closing it, computed by NYC Open Data (same-month closings)
 const MINS_SQL = '((date_extract_d(closed_date)-date_extract_d(created_date))*1440+(date_extract_hh(closed_date)-date_extract_hh(created_date))*60+(date_extract_mm(closed_date)-date_extract_mm(created_date)))';
 const BAD_RESULTS = ['Gone when police came', 'Police said no action needed', 'Moved along, no ticket'];
-const minsBetween = (a, b) => (fromLocalInput(b) - fromLocalInput(a)) / 60e3;
 const fmtMins = m => { m = Math.max(0, Math.round(m)); if (m < 60) return `${m} min`; const h = Math.floor(m / 60), r = m % 60; return h < 10 && r ? `${h} h ${r} min` : `${Math.round(m / 60)} h`; };
 const fmtClock = s => { const d = typeof s === 'string' ? fromLocalInput(s) : s; return d ? d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
 const ordinal = n => { n = +n; const t = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'); return n + t; };
 const precinctName = p => { const n = String(p || '').match(/\d+/); return n ? `${ordinal(n[0])} Precinct` : ''; };
+// With a 311 number: exactly that service request, whatever descriptor or address 311 gave it.
+// Without one: the nearest complaint of the type sent, shown only as a possible match.
+const sodaGet = url => fetch(url).then(x => { if (!x.ok) throw new Error('city data'); return x.json(); });
 async function cityLookup(r) {
-  const v = VMAP[r.violation]; if (!v || r.lat == null) return null;
-  const sent = new Date(r.sentAt || r.createdAt);
-  const where = `complaint_type='Illegal Parking' AND descriptor='${v.detail}' AND created_date between '${toLocalInput(new Date(+sent - 15 * 60e3))}' and '${toLocalInput(new Date(+sent + 6 * 3600e3))}' AND within_circle(location,${(+r.lat).toFixed(5)},${(+r.lon).toFixed(5)},300)`;
-  const url = `${SODA}?$select=unique_key,created_date,closed_date,status,resolution_description,police_precinct&$where=${encodeURIComponent(where)}&$order=created_date&$limit=20`;
-  const rows = await fetch(url).then(x => { if (!x.ok) throw new Error('city data'); return x.json(); });
-  const digits = String(r.ref || '').replace(/\D/g, '');
-  let best = (digits && rows.find(x => x.unique_key === digits)) || null;
-  if (!best) { let bd = Infinity; for (const x of rows) { const d = Math.abs(fromLocalInput(x.created_date) - sent); if (d < bd) { bd = d; best = x; } } }
-  if (!best) return null;
-  return { key: best.unique_key, created: String(best.created_date).slice(0, 19), closed: best.closed_date ? String(best.closed_date).slice(0, 19) : '', result: best.closed_date ? bucket(best.resolution_description, best.status) : 'Still open', precinct: best.police_precinct || '' };
+  const digits = TTReport.srDigits(r.ref);
+  if (digits) { const rows = await sodaGet(TTReport.srQueryUrl(digits)); return rows[0] ? TTReport.cityRecord(rows[0], 'sr') : null; }
+  const url = TTReport.nearestQueryUrl(r); if (!url) return null;
+  const best = TTReport.pickNearest(await sodaGet(url), r);
+  return best ? TTReport.cityRecord(best, 'nearest') : null;
 }
 async function checkCity(r) {
-  try { r.city = await cityLookup(r); r.cityCheckedAt = new Date().toISOString(); if (r.city?.closed && (!r.outcome || r.outcome === 'Waiting') && OUTCOMES.includes(r.city.result)) r.outcome = r.city.result; store.save(r); return true; }
-  catch { return false; }
+  try {
+    r.city = await cityLookup(r); r.cityCheckedAt = new Date().toISOString();
+    if (r.city?.match === 'sr') {
+      TTReport.confirmSent(r);
+      // only the user's own service request may fill in what happened
+      if (r.city.closed && (!r.outcome || r.outcome === 'Waiting') && OUTCOMES.includes(r.city.result)) r.outcome = r.city.result;
+    }
+    store.save(r); return true;
+  } catch { return false; }
 }
 let cityBusy = false;
 async function autoCheckCity() {
   if (cityBusy || !navigator.onLine) return; cityBusy = true;
   try {
     const now = Date.now(), age = r => now - new Date(r.sentAt || r.createdAt);
-    const due = store.all().filter(r => (r.status === 'texted' || r.status === 'web') && r.kind !== 'idling' && r.lat != null && !r.city?.closed
+    const due = store.all().filter(r => TTReport.isTracked(r) && r.kind !== 'idling' && (r.lat != null || TTReport.srDigits(r.ref)) && !(r.city?.closed && (r.city.match === 'sr' || !TTReport.srDigits(r.ref)))
       && age(r) > 3 * 3600e3 && age(r) < 60 * 864e5 && !(r.cityCheckedAt && now - new Date(r.cityCheckedAt) < 6 * 3600e3)).slice(0, 8);
     let changed = false;
     for (const r of due) changed = (await checkCity(r)) || changed;
@@ -937,10 +953,13 @@ async function autoCheckCity() {
 }
 function cityLines(r) {
   const c = r.city, out = [];
+  const digits = TTReport.srDigits(r.ref);
   if (!c) {
-    if (r.cityCheckedAt) out.push(['warn', Date.now() - new Date(r.sentAt || r.createdAt) < 36 * 3600e3 ? "Not in the city's data yet. It updates overnight, so check again tomorrow." : "No matching complaint in the city's data. If 311 texted you a number, check it on 311's site."]);
+    if (r.cityCheckedAt) out.push(['warn', digits ? `Service request ${digits} isn't in the city's data yet. It updates overnight, so check again tomorrow.` : Date.now() - new Date(r.sentAt || r.createdAt) < 36 * 3600e3 ? "Not in the city's data yet. It updates overnight, so check again tomorrow." : "No matching complaint in the city's data. If 311 texted you a number, paste it above."]);
     return out;
   }
+  out.push(c.match === 'sr' ? ['ok', `Matched by your 311 number, ${c.key}.`] : ['warn', `Possible match, not confirmed: the nearest "${VMAP[r.violation]?.detail}" complaint in time, within 300 m. It may be someone else's. Paste your 311 number to confirm.`]);
+  for (const t of TTReport.cityMismatch(r, c)) out.push(['warn', t]);
   const sent = r.sentAt ? new Date(r.sentAt) : null;
   const lag = sent ? (fromLocalInput(c.created) - sent) / 60e3 : null;
   out.push(['ok', `311 logged it ${fmtClock(c.created)}${lag != null && lag > 1 ? `, ${fmtMins(lag)} after you sent it` : ''}${c.precinct ? `, for the ${precinctName(c.precinct)}` : ''}.`]);
@@ -965,8 +984,8 @@ function cityLines(r) {
 function cityChip(r) {
   const c = r.city; if (!c) return '';
   if (!c.closed) return '<span class="chip warn">NYPD: open</span>';
-  const m = minsBetween(c.created, c.closed), bad = m < 10 || BAD_RESULTS.includes(c.result);
-  return `<span class="chip ${bad ? 'bad' : 'ok'}">NYPD closed in ${esc(fmtMins(m))}</span>`;
+  const m = minsBetween(c.created, c.closed), bad = m < 10 || BAD_RESULTS.includes(c.result), maybe = c.match !== 'sr' ? '?' : '';
+  return `<span class="chip ${bad ? 'bad' : 'ok'}">NYPD closed in ${esc(fmtMins(m))}${maybe}</span>`;
 }
 const inRecheck = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', hidden: true });
 inRecheck.setAttribute('capture', 'environment'); document.body.appendChild(inRecheck);
@@ -982,7 +1001,10 @@ async function recheck(r) {
   const c = canvasFrom(bmp, 1600);
   let plate = '';
   try { const res = await ocr.read(await createImageBitmap(c), { maxSide: 1600, zoom: true }); if (res.plate && res.score >= 3.4) plate = res.plate; } catch {}
-  const k = { at: at.toISOString(), lat: pos?.lat ?? null, lon: pos?.lon ?? null, plate, thumb: canvasFrom(c, 240).toDataURL('image/jpeg', 0.6) };
+  const n = (r.rechecks || []).length + 1, key = `${r.id}#k${n}`;
+  const caption = { ...r, plate: plate || '', observedAt: toLocalInput(at) };
+  const kept = await keepPhoto(caption, c, key);
+  const k = { at: at.toISOString(), lat: pos?.lat ?? null, lon: pos?.lon ?? null, plate, thumb: canvasFrom(c, 240).toDataURL('image/jpeg', 0.6), photo: kept ? key : '' };
   r.rechecks = [...(r.rechecks || []), k]; store.save(r); renderLog();
   toast(plate && plate === r.plate ? `Same plate, ${plate}, at ${fmtClock(at)}` : plate ? `Read ${plate} at ${fmtClock(at)}` : `Saved, ${fmtClock(at)}`);
 }
@@ -992,7 +1014,7 @@ let statDetail = 'Blocked Bike Lane';
 async function renderStats() {
   const el = $('#view-stats'), mine = store.all();
   const byV = {}; for (const r of mine) { const k = r.kind === 'idling' ? 'Idling (DEP)' : (VMAP[r.violation]?.label || 'Other'); byV[k] = (byV[k] || 0) + 1; }
-  const mineSent = mine.filter(r => r.status === 'texted' || r.status === 'web').length;
+  const mineSent = mine.filter(TTReport.isSent).length, mineOpened = mine.filter(r => r.status === 'opened').length;
   const details = [...new Set(VIOLATIONS.map(v => v.detail))];
   el.innerHTML = `<div class="card"><h2>What happens to these complaints</h2>
       <label class="f" for="s-detail">Complaint type<select id="s-detail">${details.map(d => `<option${d === statDetail ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select></label>
@@ -1004,7 +1026,7 @@ async function renderStats() {
       <p class="tip">Source: NYC Open Data, 311 Service Requests, last 12 months, grouped by NYPD's closing note. Time to close runs from when 311 logged the complaint to when NYPD entered a result; the city doesn't publish when an officer was assigned.</p>
       <div class="row"><button class="btn small" type="button" id="s-copy">Copy these numbers</button></div>
     </div>
-    <div class="card"><h3>Your reports</h3><div class="stat"><div class="tile"><b>${mine.length}</b><span>reports</span></div><div class="tile"><b>${mineSent}</b><span>sent to 311</span></div><div class="tile"><b>${mine.filter(r => /Ticketed|Summons|Upheld|Reward/.test(r.outcome)).length}</b><span>ticketed</span></div></div>
+    <div class="card"><h3>Your reports</h3><div class="stat"><div class="tile"><b>${mine.length}</b><span>reports</span></div><div class="tile"><b>${mineSent}</b><span>sent to 311${mineOpened ? ` (+${mineOpened} opened, not confirmed)` : ''}</span></div><div class="tile"><b>${mine.filter(r => /Ticketed|Summons|Upheld|Reward/.test(r.outcome)).length}</b><span>ticketed</span></div></div>
       ${bars(Object.entries(byV).sort((a, b) => b[1] - a[1]))}</div>`;
   $('#s-detail').onchange = e => { statDetail = e.target.value; renderStats(); };
   let summary = '';
@@ -1039,6 +1061,15 @@ function bars(rows, cls = () => '') {
   return `<div class="bars">${rows.map(([k, n]) => `<div class="bar"><span>${esc(k)}</span><span class="track"><span class="fill ${cls(k)}" style="width:${Math.max(3, 100 * n / max)}%"></span></span><b>${n.toLocaleString()}</b></div>`).join('')}</div>`;
 }
 
+// ---------- where the reports are kept ----------
+async function renderStorage() {
+  const el = $('#storage-note'); if (!el) return;
+  const e = await store.estimate(), mb = x => x == null ? '?' : (x / 1e6 < 10 ? (x / 1e6).toFixed(1) : Math.round(x / 1e6));
+  el.textContent = `Your reports and their photos are stored on this phone, in this browser only (${e.backend === 'indexeddb' ? 'IndexedDB' : 'browser storage'}), never on a server: ${e.reports} report${e.reports === 1 ? '' : 's'}, ${mb(e.usage)} MB used of about ${mb(e.quota)} MB this browser allows. `
+    + (e.persisted ? 'The browser has agreed not to clear it on its own.' : 'The browser may clear it if the phone runs low on space' + (isIOS() ? ', and Safari deletes it after 7 days without use unless TattleTale is on your home screen.' : '.'))
+    + ' Other pages on this website share the same browser storage area, so download the CSV and photos you want to keep.';
+}
+
 // ---------- routing ----------
 let currentView = 'report';
 const VIEWS = ['report', 'result', 'idling', 'log', 'stats', 'about'];
@@ -1055,6 +1086,7 @@ function route() {
   if (v === 'idling') renderIdling();
   if (v === 'log') renderLog();
   if (v === 'stats') renderStats();
+  if (v === 'about') renderStorage();
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
@@ -1074,7 +1106,6 @@ async function takeShared() {
     fromGallery(f, 'share');
   } catch {}
 }
-if (location.hash === '#shared') { history.replaceState(null, '', '#report'); takeShared(); }
 $('#set-review').checked = !!settings.review;
 bindAI();
 $('#set-review').onchange = e => { settings.review = e.target.checked; saveSettings(); };
@@ -1082,5 +1113,5 @@ if (settings.camOK) startLocation();
 if (navigator.permissions?.query) navigator.permissions.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted') startLocation(); }).catch(() => {});
 ocr.init();
 updateChips();
-route();
+store.init().then(() => { if (store.migrated) toast(`Moved ${store.migrated} reports to the new store`); store.dropOrphanPhotos().catch(() => {}); }, () => {}).finally(() => { if (location.hash === '#shared') { history.replaceState(null, '', '#report'); takeShared(); } route(); });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});

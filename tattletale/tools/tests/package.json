@@ -1,0 +1,12 @@
+{
+  "name": "tattletale-tests",
+  "private": true,
+  "description": "TattleTale NYC web-app tests. Synthetic data only: invented TST plates, generated images, hand-written SODA rows.",
+  "scripts": {
+    "test": "node --test",
+    "flow": "node flow.playwright.mjs"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.0.0"
+  }
+}
