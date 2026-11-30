@@ -4,7 +4,10 @@ Point your phone at a car blocking a bike lane, hydrant or crosswalk, tap what i
 
 - **On the phone only.** Plate reading (PaddleOCR PP-OCRv4 on ONNX Runtime Web) and the address lookup (city street centerline, bundled as map tiles) run in the browser. No server, no account, no API keys.
 - **Small and tilted plates.** If the first read only gets part of a plate, the reader widens the box, enlarges it and tries a few rotations; on the review screen it also scans the photo in zoomed tiles.
-- **One tap.** The camera reads plates continuously while it is open, and GPS keeps the block current, so tapping a violation opens the finished text right away.
+- **One tap.** The camera reads plates continuously while it is open, and GPS keeps the block current, so tapping a violation opens the finished text right away. It does so only when the GPS fix is within 25 m, at most 15 seconds old and within 40 m of a mapped street; otherwise the report stops on the review screen with the reason ("GPS is ±60 m: check the block").
+- **Evidence kept.** Each report keeps the full photo (up to 1920 px, JPEG 0.85) with the plate, block and New York time printed in a strip underneath, in IndexedDB on the phone. "Save photo" shares or downloads it. The text says "I have a photo." only when that photo saved.
+- **Opened is not sent.** A report reads "opened" until you paste the 311 number, tap "I sent it", or the city's data shows that number. Stats count only confirmed sends.
+- **What 311 actually filed.** With a 311 number, "Did NYPD really come?" looks up exactly that service request and warns when 311 filed it under another descriptor or more than 150 m away. Without a number it shows the nearest complaint as a possible match, not confirmed.
 - **Share a photo, tap what's wrong.** Once installed, TattleTale appears in Android's share menu. Share any photo to it, new or old, tap what's wrong, and the text to 311 opens. It uses the time and GPS stored in the photo. Android removes GPS from shared photos, so for one taken in the last 15 minutes it uses where you are now, and for older ones it reads the street signs in the photo. "Choose a photo" opens the Files picker, which keeps the GPS. Anything uncertain (a location read from signs, a missing time or plate) stops on the review screen instead of texting. iPhone: Safari doesn't let web apps into the share menu, so use "Choose a photo".
 - **311 website fallback.** "Let me check before texting" shows a review screen that can copy the description and open 311's illegal-parking form.
 - **Idling reward (DEP).** Checks a timestamp-camera video against DEP's rules (length, plate, company name, timestamp), reads the plate and company, saves the two stills DEP asks for, and lays out DEP's form fields.
@@ -35,6 +38,10 @@ OpenALPR's public US end-to-end set: 222 photos, mostly California plates. Times
 | Current rules plus second look | 53.2% | 9.9% | 5.9 s |
 
 The right plate appears somewhere in the reader's raw output for 64% of photos, so better plate picking has a ceiling; the rest needs a better detector or reader. Forcing reads into state formats by swapping lookalike characters (O/0, I/1, Z/2) was tested and dropped: it pushed wrong reads to 27 to 49%.
+
+## Tests
+
+`tools/tests/`: `npm install` there once, then `node --test` (the rules in `lib/report.js` and the store in `lib/store.js` on fake-indexeddb), and `node tools/tests/flow.playwright.mjs` from this folder for one-tap, gate, migration and storage runs in headless Chromium. Synthetic data only.
 
 ## Deploy
 
