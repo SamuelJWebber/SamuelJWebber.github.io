@@ -148,6 +148,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
   <div class="brand"><h1>TattleTale NYC</h1><span>NYC 311 in one tap</span></div>
   <nav aria-label="Sections">
     <a href="#report" id="nav-report">Report</a>
+    <a href="#queue" id="nav-queue" hidden>Queue</a>
     <a href="#idling" id="nav-idling">Idling reward</a>
     <a href="#log" id="nav-log">My reports</a>
     <a href="#stats" id="nav-stats">Stats</a>
@@ -170,7 +171,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
     </div>
     <div class="vgrid" id="vgrid" style="margin-top:12px"></div>
     <div class="row" style="justify-content:space-between">
-      <button class="btn small" type="button" id="btn-pick">Choose a photo</button>
+      <button class="btn small" type="button" id="btn-pick">Choose photos</button>
       <input id="in-photo" type="file" accept="image/*" hidden>
       <input id="in-video-any" type="file" accept="video/*" hidden>
       <label class="cb small" for="set-review"><input type="checkbox" id="set-review"><span>Let me check before texting</span></label>
@@ -179,6 +180,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
     <p class="tip" id="ocr-note"></p>
   </section>
   <section id="view-result" hidden></section>
+  <section id="view-queue" hidden></section>
   <section id="view-idling" hidden></section>
   <section id="view-log" hidden></section>
   <section id="view-stats" hidden></section>
@@ -234,6 +236,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
 <script src="lib/ai.js"></script>
 <script src="lib/report.js"></script>
 <script src="lib/store.js"></script>
+<script src="lib/queue.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -183,7 +183,7 @@ function fixFields(fix, p) {
 }
 function smsHref(body) { return `sms:${PHONE_311}${isIOS() ? '&' : '?'}body=${encodeURIComponent(body)}`; }
 function openSms(body) {
-  if (window.__curbTest) { window.__curbTest.sms = body; return; }
+  if (window.__curbTest) { window.__curbTest.sms = body; (window.__curbTest.smsLog ||= []).push(body); return; }
   const a = document.createElement('a'); a.href = smsHref(body); a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
 }
 
@@ -419,6 +419,7 @@ function sendDraftNow() {
   r.message = finalMessage(r); recaption(r);
   r.status = 'opened'; r.channel = 'sms'; r.sentAt = new Date().toISOString(); store.save(clean(r)); pendingSent = r.id;
   openSms(r.message);
+  if (queueSent()) return;
   setTimeout(() => { if (draft === r) draft = null; go('report'); showSentBar(r); }, 300);
 }
 function quickPick(vkey) {
@@ -475,7 +476,8 @@ function renderResult() {
   const box = lastShot?.box && lastShot.canvas ? lastShot.box : null;
   const photo = lastShot?.canvas ? `<div class="photo"><span class="pw"><img src="${lastShot.url || (lastShot.url = lastShot.canvas.toDataURL('image/jpeg', 0.8))}" alt="Your photo">${box ? `<span class="pbox" style="left:${100 * box.x1 / lastShot.canvas.width}%;top:${100 * box.y1 / lastShot.canvas.height}%;width:${100 * (box.x2 - box.x1) / lastShot.canvas.width}%;height:${100 * (box.y2 - box.y1) / lastShot.canvas.height}%"></span>` : ''}</span></div>` : (r.thumb ? `<div class="photo"><span class="pw"><img src="${r.thumb}" alt="Your photo"></span></div>` : '');
   el.innerHTML = `<div class="card">
-      <div class="row" style="justify-content:space-between"><h2>Check and send</h2><button class="btn small" type="button" data-act="discard">Start over</button></div>
+      <div class="row" style="justify-content:space-between"><h2>Check and send</h2>${qCtx && qCtx.id === r.id ? '' : '<button class="btn small" type="button" data-act="discard">Start over</button>'}</div>
+      ${qCtx && qCtx.id === r.id ? `<div class="notice small">Car ${Math.min(qCtx.done + 1, qCtx.total)} of ${qCtx.total} in your photo queue. Nothing is sent until you tap, and you press Send in Messages.<div class="row" style="margin-top:6px"><button class="btn small" type="button" data-q="skip">Skip</button><button class="btn small" type="button" data-q="discard">Discard</button><button class="btn small" type="button" data-q="back">Back to the list</button></div></div>` : ''}
       ${photo}
       ${pickBlock(r)}
       <ul class="checks">${checksFor(r).map(([l, t]) => `<li class="${l}"><span class="i">${l === 'ok' ? '✓' : l === 'warn' ? '!' : '✕'}</span><span>${esc(t)}</span></li>`).join('')}</ul>
@@ -517,7 +519,8 @@ document.addEventListener('click', async e => {
     if (msg !== draft.message) { draft.message = msg; a.href = smsHref(msg); }
     recaption(draft);
     draft.status = 'opened'; draft.channel = 'sms'; draft.sentAt = new Date().toISOString(); store.save(clean(draft));
-    if (window.__curbTest) { e.preventDefault(); window.__curbTest.sms = draft.message; }
+    if (window.__curbTest) { e.preventDefault(); window.__curbTest.sms = draft.message; (window.__curbTest.smsLog ||= []).push(draft.message); }
+    if (queueSent()) return;
     setTimeout(() => { const r = draft; draft = null; go('report'); showSentBar(r); }, 300);
   }
   if (act === 'web') {
@@ -526,7 +529,7 @@ document.addEventListener('click', async e => {
     await copyText(webDescription(draft)); draft.status = 'opened'; draft.channel = 'web'; draft.sentAt = new Date().toISOString(); store.save(clean(draft));
     showWebSteps(draft);
   }
-  if (act === 'save') { recaption(draft); draft.status = 'logged'; store.save(clean(draft)); draft = null; toast('Saved to My reports'); go('log'); }
+  if (act === 'save') { recaption(draft); draft.status = 'logged'; store.save(clean(draft)); const q = qCtx && qCtx.id === draft.id; draft = null; toast('Saved to My reports'); if (q) queueAdvance('skip'); else go('log'); }
 });
 function clean(r) { const { _reading, _noPlate, _locating, _pick, _ai, _res, aiFirst, aiAltBy, plateTouched, plateUnsure, fromPhoto, aiCands, aiNote, aiAltPlate, locEdited, ...rest } = r; return rest; }
 function showWebSteps(r) {
@@ -596,39 +599,26 @@ async function loadBlockStats(r) {
 // ---------- photos and videos from the phone (keep their time and location) ----------
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
 // Android's Photo Picker hands web apps a copy with the GPS blanked. The Files picker hands over the original.
-async function pickMedia(kind) {
+async function pickMedia(kind, multiple = false) {
   if (IS_ANDROID && 'showOpenFilePicker' in window) {
     try {
       const types = kind === 'video' ? [{ description: 'Videos', accept: { 'video/*': ['.mp4', '.mov', '.3gp', '.webm'] } }]
         : [{ description: 'Photos', accept: { 'image/*': ['.jpg', '.jpeg', '.heic', '.heif', '.png', '.webp'] } }];
-      const [h] = await window.showOpenFilePicker({ types, multiple: false });
-      return await h.getFile();
+      const hs = await window.showOpenFilePicker({ types, multiple });
+      const fs = await Promise.all(hs.map(h => h.getFile()));
+      return multiple ? fs : fs[0];
     } catch (e) { if (e && e.name === 'AbortError') return null; }
   }
   const inp = $(kind === 'video' ? '#in-video-any' : '#in-photo');
   // an extra non-media type stops Android Chrome from using the location-stripping Photo Picker
   inp.accept = IS_ANDROID ? `${kind}/*,application/octet-stream` : `${kind}/*`;
-  return new Promise(res => { inp.onchange = () => { const f = inp.files[0] || null; inp.value = ''; res(f); }; inp.click(); });
+  inp.multiple = multiple;
+  return new Promise(res => { inp.onchange = () => { const fs = [...inp.files]; inp.value = ''; res(multiple ? fs : (fs[0] || null)); }; inp.click(); });
 }
 // capture time and place from the photo's own EXIF
 async function photoMeta(file) {
-  const out = { when: '', lat: null, lon: null, acc: null, gpsBlanked: false, source: '' };
-  try {
-    const raw = await exifr.parse(file, { reviveValues: false });
-    const stamp = exifStamp(raw?.DateTimeOriginal || raw?.CreateDate || raw?.DateTime);
-    const off = String(raw?.OffsetTimeOriginal || raw?.OffsetTime || '').match(/^([+-])(\d{2}):?(\d{2})$/);
-    if (stamp && off) { // shot in another time zone: convert the absolute time to New York time
-      const [y, mo, d, h, mi, s] = stamp.split(/[-T:]/).map(Number);
-      const mins = (off[1] === '-' ? -1 : 1) * (Number(off[2]) * 60 + Number(off[3]));
-      out.when = toLocalInput(new Date(Date.UTC(y, mo - 1, d, h, mi, s) - mins * 60000));
-    } else out.when = stamp;
-    if (out.when) out.source = 'photo';
-    const hasTags = raw && ('GPSLatitude' in raw || 'GPSLongitude' in raw || 'latitude' in raw);
-    const ok = raw && isFinite(raw.latitude) && isFinite(raw.longitude) && !(raw.latitude === 0 && raw.longitude === 0);
-    if (ok) { out.lat = raw.latitude; out.lon = raw.longitude; const e = Number(raw.GPSHPositioningError); if (isFinite(e) && e > 0) out.acc = e; }
-    else if (hasTags) out.gpsBlanked = true;
-  } catch {}
-  return out;
+  try { return TTQueue.metaFromExif(await exifr.parse(file, { reviveValues: false })); }
+  catch { return TTQueue.metaFromExif(null); }
 }
 // street signs in the photo -> intersection, when the photo has no GPS
 let xings = null;
@@ -701,6 +691,112 @@ async function fromGallery(file, via) {
   }
   go('result'); readShot(c);
 }
+
+// ---------- photo queue: ride now, report later ----------
+// Several photos from the picker (or shared to the app) become queued drafts, one car each. Nothing is sent here:
+// each car's text opens only from its own tap on the review screen, and you press Send in Messages.
+let qCtx = null;            // the walk-through: { id, total, done, skipped:Set, awaiting }
+let qRun = null;            // while photos are being read: { i, n }
+const queued = () => TTQueue.queuedOf(store.all());
+function openPicked(files, via) {
+  const imgs = files.filter(f => !/^video\//.test(f.type));
+  if (files.length === 1 || imgs.length <= 1) return fromGallery(imgs[0] || files[0], via);
+  queueFiles(imgs);
+}
+// one photo -> a queued draft (the same reads as fromGallery, minus the live-screen steps)
+async function prepareQueued(file) {
+  const meta = await photoMeta(file);
+  let gps = meta.lat != null ? { lat: meta.lat, lon: meta.lon, src: 'photo', acc: meta.acc, ts: 0 } : null;
+  const when = meta.when || toLocalInput(new Date(file.lastModified || Date.now()));
+  const fresh = !!meta.when && Date.now() - fromLocalInput(meta.when) < 15 * 60 * 1000;
+  if (!gps && fresh && here.lat != null && Date.now() - here.ts < 60000) gps = { lat: here.lat, lon: here.lon, src: 'current', acc: here.acc, ts: here.ts };
+  const place = gps ? await reverseGeocode(gps.lat, gps.lon) : null;
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+  if (!bmp) return null;
+  const c = canvasFrom(bmp, 2400);
+  const r = newReport('bike_lane', { place, lat: gps?.lat, lon: gps?.lon, observedAt: when, thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7), fix: gps ? { acc: gps.acc, ts: gps.ts, source: gps.src } : null });
+  r.timeSource = meta.when ? 'photo' : 'file'; r.locSource = gps ? gps.src : ''; r.gpsBlanked = meta.gpsBlanked; r.fromPhoto = true; r.status = 'queued';
+  const test = window.__curbTest?.readPlate; // tests name the plate: the fixture images are test patterns, not cars
+  if (test) { const p = test(file); if (p) r.plate = p; }
+  else {
+    try { const res = await ocr.read(await createImageBitmap(c), { maxSide: 1600, zoom: true }); if (res.plate && res.score >= 3.4) { r.plate = res.plate; r.plateUnsure = !!res.zoomed; if (res.state) r.plateState = res.state; } } catch {}
+  }
+  return { r, canvas: c };
+}
+async function queueFiles(files) {
+  if (qRun) { toast('Still reading the last photos.'); return; }
+  const list = [...files].sort((a, b) => (a.lastModified || 0) - (b.lastModified || 0)); // earliest first: later shots of a car become its re-checks
+  qCtx = null; qRun = { i: 0, n: list.length }; go('queue'); renderQueue();
+  const out = await TTQueue.ingest(list, {
+    prepare: prepareQueued,
+    list: queued,
+    progress: (i, n) => { if (qRun) { qRun.i = i; qRun.n = n; } if (currentView === 'queue') renderQueue(); },
+    add: async ({ r, canvas }) => { await keepPhoto(r, canvas); await store.save(r); },
+    merge: async (base, { r, canvas }) => {
+      const b = store.get(base.id), n = (b.rechecks || []).length + 1, key = `${b.id}#k${n}`;
+      const kept = await keepPhoto({ ...b, plate: r.plate || b.plate, observedAt: r.observedAt }, canvas, key);
+      b.rechecks = [...(b.rechecks || []), TTQueue.recheckOf(b, r, kept ? key : '', canvasFrom(canvas, 240).toDataURL('image/jpeg', 0.6))];
+      await store.save(b);
+    },
+  });
+  qRun = null; if (window.__curbTest) window.__curbTest.queue = out;
+  if (!out.added.length && !out.merged.length) toast('Could not open those photos.');
+  if (currentView === 'queue') renderQueue();
+  updateQueueNav();
+}
+function updateQueueNav() { const n = queued().length, a = $('#nav-queue'); a.hidden = !n && !qRun; a.textContent = n ? `Queue (${n})` : 'Queue'; }
+function renderQueue() {
+  const el = $('#view-queue'), items = queued(), car = qCtx && qCtx.awaiting && store.get(qCtx.awaiting);
+  el.innerHTML = `<div class="card"><h2>Photo queue (${items.length})</h2>
+    ${qRun ? `<p class="notice small" role="status">Reading photo ${Math.min(qRun.i + 1, qRun.n)} of ${qRun.n}…</p>` : ''}
+    ${car ? `<p class="notice small" role="status">Messages opened for ${esc(car.plate || 'the car')}. Press Send there, then come back: the next car opens here. Nothing was sent by this app.</p>` : ''}
+    ${!items.length && !qRun ? '<p>Nothing waiting. Choose several photos on the Report page to queue them.</p>' : ''}
+    <div class="list">${items.map((r, i) => {
+      const stops = TTQueue.stopsFor(r), more = (r.rechecks || []).length;
+      return `<div class="item"><div class="row" style="gap:10px;align-items:flex-start"><img src="${r.thumb}" alt="" style="width:72px;height:54px;object-fit:cover;border-radius:6px">
+        <div style="flex:1"><div><b class="mono">${esc(r.plate || 'No plate read')}</b> · ${esc(r.street ? where(r) : 'No address yet')}</div>
+        <div class="small muted">${esc(fmtWhen(r.observedAt))}${more ? ` · +${more} later photo${more > 1 ? 's' : ''}` : ''}</div>
+        <div class="small ${stops.length ? 'muted' : ''}">${stops.length ? esc(stops[0]) + (stops.length > 1 ? ` (+${stops.length - 1})` : '') : 'Ready: one tap opens the text'}</div></div></div>
+        <div class="row"><button class="btn small${i === 0 ? ' primary' : ''}" type="button" data-q="open" data-id="${esc(r.id)}">Review</button><button class="btn small" type="button" data-q="drop" data-id="${esc(r.id)}">Discard</button></div></div>`;
+    }).join('')}</div>
+    <div class="row"><button class="btn primary" type="button" data-q="start"${items.length ? '' : ' disabled'}>Review first car</button><button class="btn" type="button" data-q="add">Add photos</button></div>
+    <p class="tip">Each car gets its own text and its own Send. Photos of one plate within 10 minutes and 50 m become one report, with the later photos kept as re-checks.</p></div>`;
+}
+// open one queued draft on the usual check-and-send screen
+function openQueued(id) {
+  const r = store.get(id); if (!r) { renderQueue(); return; }
+  if (!qCtx) qCtx = { id, total: queued().length, done: 0, skipped: new Set(), awaiting: null };
+  qCtx.id = id; qCtx.awaiting = null;
+  delete r._pick; r.fromPhoto = true; draft = r; lastShot = null; go('result');
+}
+function nextQueued() {
+  const left = queued().filter(r => !(qCtx && qCtx.skipped.has(r.id)) && (!qCtx || r.id !== qCtx.id));
+  if (left.length) { openQueued(left[0].id); return; }
+  const skipped = qCtx && qCtx.skipped.size; qCtx = null; draft = null;
+  toast(skipped ? 'End of the queue. Skipped cars stay in it.' : 'Queue done.'); go(queued().length ? 'queue' : 'log');
+}
+function queueAdvance(kind) { // 'skip' | 'drop' | 'sent'
+  if (!qCtx) return;
+  const id = qCtx.id; qCtx.done++;
+  if (kind === 'skip') qCtx.skipped.add(id);
+  if (kind === 'drop') { store.remove(id); draft = null; }
+  if (kind === 'sent') { qCtx.awaiting = id; draft = null; go('queue'); renderQueue(); return; } // the next car waits for the page to come back
+  nextQueued();
+}
+// a text was opened for the draft on screen; leaves it to the user to press Send, then to return here
+function queueSent() { if (qCtx && draft && draft.id === qCtx.id) { queueAdvance('sent'); return true; } return false; }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && qCtx && qCtx.awaiting) { qCtx.awaiting = null; nextQueued(); } });
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-q]'); if (!b) return;
+  const k = b.dataset.q, id = b.dataset.id;
+  if (k === 'start') { qCtx = null; const first = queued()[0]; if (first) openQueued(first.id); }
+  if (k === 'open') { qCtx = null; openQueued(id); }
+  if (k === 'drop') { store.remove(id); toast('Discarded'); renderQueue(); updateQueueNav(); }
+  if (k === 'add') $('#btn-pick').click();
+  if (k === 'skip') queueAdvance('skip');
+  if (k === 'discard') queueAdvance('drop');
+  if (k === 'back') { qCtx = null; draft = null; go('queue'); }
+});
 
 // ---------- idling (DEP reward) ----------
 let idle = null;
@@ -868,7 +964,7 @@ function renderLog() {
     ${list.length ? '' : '<div class="card"><p>Nothing yet. Each report you text or file is saved here, on this phone only, with its 311 number and what happened.</p></div>'}
     <div class="list">${list.map(r => {
       const v = r.kind === 'idling' ? 'Idling truck (DEP)' : (VMAP[r.violation]?.label || 'Report');
-      const st = { opened: r.channel === 'web' ? '311 website opened, not confirmed' : 'Text opened, not confirmed sent', texted: 'Texted 311', web: 'Filed on 311 website', logged: 'Saved only', draft: 'Draft' }[r.status] || r.status;
+      const st = { opened: r.channel === 'web' ? '311 website opened, not confirmed' : 'Text opened, not confirmed sent', texted: 'Texted 311', web: 'Filed on 311 website', logged: 'Saved only', draft: 'Draft', queued: 'In the photo queue, not reported' }[r.status] || r.status;
       const cls = /Ticketed|Summons|Upheld|Reward/.test(r.outcome) ? 'ok' : /Gone|no action|Rejected|Dismissed/.test(r.outcome) ? 'bad' : 'warn';
       return `<button class="item" type="button" data-open="${esc(r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : '<span class="ph"></span>'}<span><span class="t">${esc(v)}</span><br><span class="s">${esc([r.plate && `${r.plate} ${r.plateState}`, fmtWhen(r.observedAt)].filter(Boolean).join(' · '))}</span><br><span class="s">${esc(where(r))}</span><span class="chips" style="margin-top:4px"><span class="chip">${esc(st)}</span><span class="chip ${cls}">${esc(r.outcome || 'Waiting')}</span>${cityChip(r)}${r.ref ? `<span class="chip mono">${esc(r.ref)}</span>` : ''}</span></span></button>` + (openId === r.id ? editorHTML(r) : '');
     }).join('')}</div>`;
@@ -1072,18 +1168,20 @@ async function renderStorage() {
 
 // ---------- routing ----------
 let currentView = 'report';
-const VIEWS = ['report', 'result', 'idling', 'log', 'stats', 'about'];
+const VIEWS = ['report', 'result', 'queue', 'idling', 'log', 'stats', 'about'];
 function go(v) { if (location.hash !== '#' + v) location.hash = v; else route(); }
 function route() {
   const h = (location.hash || '#report').slice(1); let v = VIEWS.includes(h) ? h : 'report';
   if (v === 'result' && !draft) v = 'report';
   currentView = v;
   for (const x of VIEWS) $('#view-' + x).hidden = x !== v;
-  for (const x of ['report', 'idling', 'log', 'stats', 'about']) { const a = $('#nav-' + x); if (x === v || (v === 'result' && x === 'report')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+  for (const x of ['report', 'queue', 'idling', 'log', 'stats', 'about']) { const a = $('#nav-' + x); if (x === v || (v === 'result' && x === 'report')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   if (v === 'report') { if (settings.camOK && !cam.on) startCamera(); else if (cam.on) scanLoop(); }
   else if (v !== 'result') stopCamera();
   if (v === 'result') renderResult(); else $('#view-result').innerHTML = '';
   if (v === 'idling') renderIdling();
+  if (v === 'queue') renderQueue();
+  updateQueueNav();
   if (v === 'log') renderLog();
   if (v === 'stats') renderStats();
   if (v === 'about') renderStorage();
@@ -1096,14 +1194,17 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 $('#vgrid').innerHTML = VIOLATIONS.slice(0, 7).map((v, i) => `<button class="vbtn${i === 0 ? ' main' : ''}" type="button" data-v="${v.key}">${esc(v.btn)}</button>`).join('');
 $('#vgrid').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) onViolationTap(b.dataset.v); });
 $('#btn-start').onclick = async () => { startLocation(); await startCamera(); };
-$('#btn-pick').onclick = async () => { const f = await pickMedia('image'); if (f) fromGallery(f, 'picker'); };
+$('#btn-pick').onclick = async () => { const fs = await pickMedia('image', true); if (fs?.length) openPicked(fs, 'picker'); };
 async function takeShared() {
   try {
-    const c = await caches.open('tt-share'); const r = await c.match('shared-media'); if (!r) return;
-    await c.delete('shared-media');
-    const blob = await r.blob();
-    const f = new File([blob], decodeURIComponent(r.headers.get('x-name') || 'shared'), { type: blob.type || r.headers.get('content-type') || '', lastModified: Number(r.headers.get('x-modified')) || Date.now() });
-    fromGallery(f, 'share');
+    const c = await caches.open('tt-share'), files = [];
+    for (const k of ['shared-media', ...Array.from({ length: 60 }, (_, i) => 'shared-media-' + i)]) { // 'shared-media' is the key the old worker used
+      const r = await c.match(k); if (!r) continue;
+      await c.delete(k);
+      const blob = await r.blob();
+      files.push(new File([blob], decodeURIComponent(r.headers.get('x-name') || 'shared'), { type: blob.type || r.headers.get('content-type') || '', lastModified: Number(r.headers.get('x-modified')) || Date.now() }));
+    }
+    if (files.length) openPicked(files, 'share');
   } catch {}
 }
 $('#set-review').checked = !!settings.review;

@@ -1,6 +1,6 @@
 /* TattleTale NYC service worker: works offline after the first visit. */
-const VERSION = 'tt-v5';
-const SHELL = ['./', 'index.html', 'app.js', 'ocr-worker.js', 'lib/exifr.lite.umd.js', 'lib/geocode.js', 'lib/mp4meta.js', 'lib/ai.js', 'lib/report.js', 'lib/store.js', 'config.js', 'manifest.webmanifest', 'geo/intersections.json', 'icons/icon-192.png', 'icons/icon-512.png', 'geo/index.json'];
+const VERSION = 'tt-v6';
+const SHELL = ['./', 'index.html', 'app.js', 'ocr-worker.js', 'lib/exifr.lite.umd.js', 'lib/geocode.js', 'lib/mp4meta.js', 'lib/ai.js', 'lib/report.js', 'lib/store.js', 'lib/queue.js', 'config.js', 'manifest.webmanifest', 'geo/intersections.json', 'icons/icon-192.png', 'icons/icon-512.png', 'geo/index.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => /^(tt|curb)-/.test(k) && k !== VERSION && k !== 'tt-share').map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
@@ -10,10 +10,10 @@ self.addEventListener('fetch', e => {
     e.respondWith((async () => {
       try {
         const form = await e.request.formData();
-        const f = form.getAll('media').find(x => x && typeof x !== 'string');
-        if (f) {
+        const files = form.getAll('media').filter(x => x && typeof x !== 'string');
+        if (files.length) {
           const c = await caches.open('tt-share');
-          await c.put('shared-media', new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name || 'shared'), 'x-modified': String(f.lastModified || Date.now()) } }));
+          for (let i = 0; i < files.length; i++) { const f = files[i]; await c.put('shared-media-' + i, new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name || 'shared'), 'x-modified': String(f.lastModified || Date.now()) } })); }
         }
       } catch (err) {}
       return Response.redirect(new URL('./#shared', self.registration.scope).href, 303);
