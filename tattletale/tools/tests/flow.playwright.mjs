@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { exifJpeg } from './jpeg.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
@@ -107,6 +108,75 @@ try {
     assert.ok(await page.$(`[data-log="photo"][data-id="${id}"]`), 'Save photo button in the editor');
     await page.evaluate(() => { location.hash = 'about'; });
     await page.waitForFunction(() => /stored on this phone, in this browser only/.test(document.querySelector('#storage-note').textContent));
+  });
+
+
+  // ---- photo queue: pick several photos, step through them ----
+  let baseJpeg; // a real, decodable JPEG made in Chromium; each fixture gets its own EXIF time and GPS
+  const fixture = (name, when, pos) => ({ name, mimeType: 'image/jpeg', buffer: exifJpeg({ when, lat: pos?.latitude, lon: pos?.longitude, acc: pos ? 5 : undefined }, baseJpeg) });
+  const pickFiles = async files => {
+    await page.evaluate(() => { delete window.showOpenFilePicker; window.__curbTest.queue = null; window.__curbTest.readPlate = f => f.name.split(/[_.]/)[0].toUpperCase(); });
+    await page.evaluate(() => { location.hash = 'report'; });
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#btn-pick')]);
+    const t0 = Date.now(); await chooser.setFiles(files);
+    await page.waitForFunction(() => window.__curbTest.queue, null, { timeout: 60000 });
+    return Date.now() - t0;
+  };
+  const clearQueue = () => page.evaluate(async () => { for (const r of queued()) await store.remove(r.id); window.__curbTest.smsLog = []; });
+
+  await step('queue: 5 photos from the picker reach 5 drafts, one at a time, in under 60 s', async () => {
+    const b64 = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 640; c.height = 480; const g = c.getContext('2d'); g.fillStyle = '#789'; g.fillRect(0, 0, 640, 480); g.fillStyle = '#fff'; g.fillRect(200, 200, 240, 80); return c.toDataURL('image/jpeg', 0.8).split(',')[1]; });
+    baseJpeg = Buffer.from(b64, 'base64');
+    const files = [0, 1, 2, 3, 4].map(i => fixture(`tst500${i}_${i}.jpg`, `2026-11-29T08:${10 + i * 5}:00`, POINT));
+    const ms = await pickFiles(files);
+    const q = await page.evaluate(() => ({ out: window.__curbTest.queue, rows: queued().map(r => [r.plate, r.status, r.photoKept, !!r.street]), nav: document.querySelector('#nav-queue').textContent, view: location.hash, list: document.querySelectorAll('#view-queue .item').length }));
+    assert.equal(q.out.added.length, 5); assert.equal(q.out.merged.length, 0);
+    assert.deepEqual(q.rows.map(r => r[0]), ['TST5000', 'TST5001', 'TST5002', 'TST5003', 'TST5004']);
+    assert.ok(q.rows.every(r => r[1] === 'queued' && r[2] === true && r[3] === true), JSON.stringify(q.rows));
+    assert.equal(q.list, 5); assert.equal(q.nav, 'Queue (5)'); assert.equal(q.view, '#queue');
+    assert.ok(ms < 60000, `${ms} ms`);
+    console.log(`  queue: 5 fixture photos -> 5 drafts in ${ms} ms (OCR stubbed by the test hook; the plate reader itself is not run here)`);
+  });
+  await step('queue: stepping through sends one text per tap, then the next car on return, and never two', async () => {
+    await page.evaluate(() => { window.__curbTest.smsLog = []; });
+    await page.click('[data-q="start"]');
+    await page.waitForSelector('#view-result [data-q="skip"]');
+    assert.match(await page.textContent('#view-result .notice'), /Car 1 of 5/);
+    await page.click('#view-result [data-pick="bike_lane"]');
+    await page.waitForFunction(() => window.__curbTest.smsLog.length === 1 && /#queue/.test(location.hash));
+    await page.waitForTimeout(600);
+    let t = await page.evaluate(() => ({ log: window.__curbTest.smsLog, st: store.all().filter(r => r.status === 'opened' && /^TST5/.test(r.plate)).map(r => r.plate), awaiting: /come back/.test(document.querySelector('#view-queue').textContent) }));
+    assert.equal(t.log.length, 1); assert.match(t.log[0], /Where: Crosby St & Spring St/); assert.match(t.log[0], /TST5000/); assert.deepEqual(t.st, ['TST5000']); assert.ok(t.awaiting);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the page is visible again after Messages
+    await page.waitForSelector('#view-result [data-q="skip"]');
+    assert.match(await page.textContent('#view-result .notice'), /Car 2 of 5/);
+    assert.equal(await page.evaluate(() => window.__curbTest.smsLog.length), 1, 'returning to the page opens no text by itself');
+    await page.click('#view-result [data-q="skip"]');
+    await page.waitForFunction(() => /Car 3 of 5/.test(document.querySelector('#view-result .notice')?.textContent || ''));
+    await page.click('#view-result [data-q="discard"]');
+    await page.waitForFunction(() => /Car 4 of 5/.test(document.querySelector('#view-result .notice')?.textContent || ''));
+    t = await page.evaluate(() => ({ n: window.__curbTest.smsLog.length, left: queued().map(r => r.plate) }));
+    assert.equal(t.n, 1); assert.deepEqual(t.left, ['TST5001', 'TST5003', 'TST5004'], 'TST5002 discarded, TST5001 skipped but kept');
+    await page.click('#view-result [data-q="back"]');
+  });
+  await step('queue: two photos of one plate 3 min apart merge; a photo with no GPS stops for an address', async () => {
+    await clearQueue();
+    const ms = await pickFiles([fixture('tst7777_a.jpg', '2026-11-29T09:00:00', POINT), fixture('tst7777_b.jpg', '2026-11-29T09:03:00', POINT), fixture('tst8888.jpg', '2026-11-29T09:10:00', null)]);
+    const q = await page.evaluate(async () => { const rs = queued(); return { out: window.__curbTest.queue, rows: rs.map(r => ({ plate: r.plate, re: (r.rechecks || []).length, photo: (r.rechecks || [])[0]?.photo, street: r.street })), k1: rs[0] && !!(await store.getPhoto(rs[0].id + '#k1')) }; });
+    assert.equal(q.out.added.length, 2); assert.equal(q.out.merged.length, 1);
+    assert.deepEqual(q.rows.map(r => [r.plate, r.re, !!r.street]), [['TST7777', 1, true], ['TST8888', 0, false]]);
+    assert.ok(q.k1, 'the later photo is kept as a re-check');
+    // one tap on the clear car opens one text; the no-GPS car then waits on the address and opens nothing
+    await page.click('[data-q="start"]'); await page.waitForSelector('#view-result [data-q="skip"]');
+    await page.click('#view-result [data-pick="hydrant"]');
+    await page.waitForFunction(() => window.__curbTest.smsLog.length === 1);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForFunction(() => /TST8888|Car 2 of 2/.test(document.querySelector('#view-result')?.textContent || ''));
+    await page.click('#view-result [data-pick="hydrant"]'); await page.waitForTimeout(500);
+    const t = await page.evaluate(() => ({ n: window.__curbTest.smsLog.length, checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent), hash: location.hash }));
+    assert.equal(t.n, 1, 'no text for the car without an address'); assert.equal(t.hash, '#result');
+    assert.ok(t.checks.some(c => /address|block/i.test(c)), t.checks.join(' | '));
+    await page.click('#view-result [data-q="back"]'); await clearQueue();
   });
 
   await step('Chromium: 500 reports with a 200 KB photo each save without a quota error', async () => {
