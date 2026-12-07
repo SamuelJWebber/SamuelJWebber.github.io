@@ -94,7 +94,7 @@ const ocr = {
     this.w.onmessage = e => {
       const m = e.data;
       if (m.type === 'progress') { this.loaded = m.loaded; this.total = m.total; updateOcrProgress(); }
-      else if (m.type === 'ready') { this.ready = true; updateOcrProgress(); }
+      else if (m.type === 'ready') { this.ready = true; updateOcrProgress(); updateChips(); }
       else if (m.type === 'result' || (m.type === 'error' && m.id != null)) { const p = this.pend.get(m.id); this.pend.delete(m.id); p && (m.type === 'result' ? p.ok(m) : p.no(new Error(m.message))); }
       else if (m.type === 'error') { this.failed = true; updateOcrProgress(); }
     };
@@ -300,7 +300,8 @@ function showSentBar(r) {
   const bar = document.createElement('div'); bar.className = 'card'; bar.id = 'sent-bar';
   bar.innerHTML = `<div><b>Text to 311 opened</b> for ${esc(r.plate)} at ${esc(where(r))}. Press Send in Messages. My reports shows it as opened until you confirm it went.</div>
     <label class="f" for="sent-ref">311 texts back a service request number. Paste it here to track the result<input id="sent-ref" class="mono" placeholder="311-12345678" autocomplete="off"></label>
-    <div class="row"><button class="btn primary small" type="button" id="sent-save">Save number</button><button class="btn small" type="button" id="sent-yes">I sent it</button>${r.photoKept ? '<button class="btn small" type="button" id="sent-photo">Save photo</button>' : ''}<button class="btn small" type="button" id="sent-edit">Fix details and resend</button><button class="btn small" type="button" id="sent-undo">I didn't send it</button></div>`;
+    <div class="row"><button class="btn primary" type="button" id="sent-save">Save number</button><button class="btn" type="button" id="sent-yes">I sent it</button></div>
+    <div class="row">${r.photoKept ? '<button class="btn small" type="button" id="sent-photo">Save photo</button>' : ''}<button class="btn small" type="button" id="sent-edit">Fix details and resend</button><button class="btn small" type="button" id="sent-undo">I didn't send it</button></div>`;
   $('#sent-bar')?.remove(); $('#view-report').prepend(bar);
   $('#sent-save').onclick = () => {
     const l = store.get(r.id), ref = $('#sent-ref').value.trim();
@@ -309,7 +310,8 @@ function showSentBar(r) {
   };
   $('#sent-yes').onclick = () => { const l = store.get(r.id); if (l) store.save(TTReport.confirmSent(l)); bar.remove(); toast('Marked as sent'); };
   $('#sent-photo') && ($('#sent-photo').onclick = () => savePhoto(r.id, photoName(r)));
-  $('#sent-undo').onclick = () => { store.remove(r.id); bar.remove(); toast('Removed'); };
+  // not sent is not the same as unwanted: the report and its photo stay, as saved only (Delete is in My reports)
+  $('#sent-undo').onclick = () => { const l = store.get(r.id); if (l) { l.status = 'logged'; delete l.sentAt; store.save(l); } bar.remove(); toast('Kept in My reports as saved, not sent'); };
   $('#sent-edit').onclick = () => { draft = store.get(r.id) || r; bar.remove(); go('result'); };
 }
 
@@ -459,7 +461,7 @@ function checksFor(r) {
   const out = [];
   out.push(r.plate && r.plateAI ? ['ok', `Plate ${r.plate} (${r.plateState}), double-checked by ${AI.LABEL[r.plateAIModel] || 'AI'} (${Math.round(100 * r.plateAI)}%).`] : r.plate && r.plateUnsure ? ['warn', `Plate ${r.plate} (${r.plateState})? It took a closer second look to read, so check every character against the photo.`] : r.plate ? ['ok', `Plate ${r.plate} (${r.plateState}). Check it against the photo.`] : r._reading ? ['warn', 'Reading the plate…'] : ['warn', 'Plate not readable. Type it, or send without it.']);
   const locNote = { photo: " (from the photo's GPS)", current: ' (your current location)', signs: r.gpsBlanked ? " (Android removed the photo's GPS, so this was read from the street signs: check it)" : ' (read from the street signs: check it)' }[r.locSource] || '';
-  out.push(r.street ? [r.locSource === 'signs' ? 'warn' : 'ok', `Location: ${where(r)}${locNote}`] : r._locating ? ['warn', 'Finding where you are…'] : ['bad', r.gpsBlanked ? 'Android removed this photo\'s location. Pick it with "Choose a photo" (it opens Files, which keeps it), or type the address.' : 'No location in this photo. Type the address.']);
+  out.push(r.street ? [r.locSource === 'signs' ? 'warn' : 'ok', `Location: ${where(r)}${locNote}`] : r._locating ? ['warn', 'Finding where you are…'] : ['bad', r.gpsBlanked ? 'Android removed this photo\'s location. Pick it with "Choose a photo" (it opens Files, which keeps it), or type the address.' : r.fromPhoto ? 'No location in this photo. Type the address.' : here.denied ? 'Location is off for this site. Type the address, or allow location in your browser settings.' : 'No GPS fix yet. Type the address.']);
   // the location gate: why this one did not go out in one tap
   if (r.street && r.locSource && r.locSource !== 'signs' && !r.locEdited) for (const w of gateOf(r).warn) out.push(['warn', w]);
   out.push(r.photoKept ? ['ok', 'Full-size photo saved on this phone (Save photo in My reports).'] : ['warn', 'Photo not saved on this phone, so the text says "Photo not kept."']);
@@ -482,6 +484,12 @@ function renderResult() {
       <div id="block-stats" class="small muted"></div>
     </div>
     <div class="card">
+      <a class="btn primary big" id="sms-link" href="${esc(smsHref(r.message))}" data-act="sms">Text 311 (you press Send)</a>
+      <div class="row"><button class="btn" type="button" data-act="web">Use the 311 website</button><button class="btn" type="button" data-act="save">Just save it</button></div>
+      <p class="tip">Texting goes to 311's text line, 311-692. An agent may text back a question, then replies with a service request number: paste it into the app to track the result. The website takes about a minute: the description is copied for you.</p>
+    </div>
+    <div class="card">
+      <h3>Fix anything that's wrong</h3>
       ${fld('violation', 'What is wrong', { options: VIOLATIONS.map(v => [v.key, v.label]) })}
       <div class="grid2">${fld('plate', 'Plate', { mono: true })}${fld('plateState', 'Plate state', { options: STATES })}</div>
       <div class="grid3">${fld('houseNumber', 'House #')}${fld('street', 'Street')}${fld('borough', 'Borough', { options: ['', ...BOROUGHS] })}</div>
@@ -489,11 +497,6 @@ function renderResult() {
       ${fld('where', 'Spot', { options: [['front', 'Mid-block'], ['intersection', 'At the corner']] })}
       ${fld('observedAt', 'Seen at', { type: 'datetime-local' })}
       ${fld('message', 'Text to 311', { area: true })}
-    </div>
-    <div class="card">
-      <a class="btn primary big" id="sms-link" href="${esc(smsHref(r.message))}" data-act="sms">Text 311 (you press Send)</a>
-      <div class="row"><button class="btn" type="button" data-act="web">Use the 311 website</button><button class="btn" type="button" data-act="save">Just save it</button></div>
-      <p class="tip">Texting goes to 311's live agents at 311-692, who file it with NYPD and reply with a service request number. The website takes about a minute: the description is copied for you.</p>
     </div>`;
   if (active && document.getElementById(active)) document.getElementById(active).focus();
   loadBlockStats(r);
@@ -878,7 +881,7 @@ function renderLog() {
 function editorHTML(r) {
   const outs = r.kind === 'idling' ? IDLE_OUTCOMES : OUTCOMES;
   return `<div class="card">
-    <div class="grid2"><label class="f" for="e-ref">${r.kind === 'idling' ? 'DEP complaint #' : '311 number'}<input id="e-ref" class="mono" value="${esc(r.ref || '')}"></label>
+    <div class="grid2"><label class="f" for="e-ref">${r.kind === 'idling' ? 'DEP complaint #' : '311 number'}<input id="e-ref" class="mono" value="${esc(r.ref || '')}"${r.kind === 'idling' ? '' : ' placeholder="311-12345678"'} autocomplete="off"></label>
     <label class="f" for="e-out">What happened<select id="e-out">${outs.map(o => `<option${(r.outcome || 'Waiting') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label></div>
     <label class="f" for="e-notes">Notes${r.kind === 'idling' ? ' (summons #, reward amount)' : ''}<input id="e-notes" value="${esc(r.notes || '')}"></label>
     ${r.status === 'opened' ? `<div class="notice warn small">${r.channel === 'web' ? 'The 311 website was opened' : 'Messages was opened'} ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}, but the app can't see whether you pressed ${r.channel === 'web' ? 'Submit' : 'Send'}. Paste the 311 number, or tap "I sent it".</div>` : ''}
@@ -887,7 +890,7 @@ function editorHTML(r) {
       ${(r.rechecks || []).length ? `<div class="rechecks">${r.rechecks.map((k, i) => `<figure><img src="${k.thumb}" alt="Re-check photo"><figcaption>${esc(fmtClock(new Date(k.at)))}${k.plate ? ` · ${esc(k.plate)}` : ''}${k.photo ? ` <button class="btn small" type="button" data-log="kphoto" data-k="${i}" data-id="${esc(r.id)}">Save</button>` : ''}</figcaption></figure>`).join('')}</div>` : ''}
       <div class="row"><button class="btn small" type="button" data-log="city" data-id="${esc(r.id)}">Check the city's record</button><button class="btn small" type="button" data-log="recheck" data-id="${esc(r.id)}">Still there? Take a photo</button></div>
       <p class="tip">If NYPD closes it as gone or fixed and the car is still there, a photo taken after the closing time is your proof.</p></div>` : ''}
-    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Open again</button>` : ''}<a class="btn small" href="https://portal.311.nyc.gov/check-status/" target="_blank" rel="noopener">Check status on 311</a><button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
+    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Edit and resend</button>` : ''}<a class="btn small" href="https://portal.311.nyc.gov/check-status/" target="_blank" rel="noopener">Check status on 311</a><button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
   </div>`;
 }
 document.addEventListener('click', e => {

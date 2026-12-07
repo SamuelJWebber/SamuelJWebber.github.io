@@ -81,6 +81,21 @@ try {
     await page.click('[data-act="discard"]');
   });
 
+  await step('check screen: Text 311 sits above the edit fields; "I did not send it" keeps the report and its photo', async () => {
+    await page.evaluate(() => { window.__curbTest.sms = null; });
+    await injectPlate();
+    await page.click('#vgrid [data-v="crosswalk"]');
+    await page.waitForFunction(() => location.hash === '#result' && document.querySelector('#sms-link'), null, { timeout: 10000 });
+    const order = await page.evaluate(() => document.querySelector('#sms-link').compareDocumentPosition(document.querySelector('#r-plate')) & Node.DOCUMENT_POSITION_FOLLOWING);
+    assert.ok(order, 'the send button comes before the plate field');
+    await page.click('#sms-link');
+    await page.waitForSelector('#sent-undo');
+    const id = await page.evaluate(() => store.all().find(x => x.violation === 'crosswalk').id);
+    await page.click('#sent-undo');
+    const after = await page.evaluate(async id => { const r = store.get(id); return { status: r?.status, sentAt: r?.sentAt, photo: !!(await store.getPhoto(id)), bar: !!document.querySelector('#sent-bar') }; }, id);
+    assert.deepEqual(after, { status: 'logged', sentAt: undefined, photo: true, bar: false });
+  });
+
   await step('My reports and About: opened/sent labels, Save photo, storage line', async () => {
     await page.evaluate(() => { location.hash = 'log'; });
     await page.waitForSelector('#view-log .item');
@@ -110,6 +125,11 @@ try {
     });
     assert.equal(r.failedAt, undefined, `failed at ${r.failedAt}`); assert.equal(r.n, 500); assert.equal(r.full, 0);
     console.log(`  Chromium IndexedDB: ${r.usageMB} MB used of ${r.quotaMB} MB quota, ${r.ms} ms`);
+  });
+  await step('375 px wide: all five tabs fit without scrolling the tab bar', async () => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const nav = await page.evaluate(() => { const n = document.querySelector('nav'); return [n.scrollWidth, n.clientWidth]; });
+    assert.ok(nav[0] <= nav[1], `tab bar is ${nav[0]} px wide in a ${nav[1]} px space`);
   });
   await step('no uncaught page errors', async () => { assert.deepEqual(pageErrors, []); });
 } finally {
