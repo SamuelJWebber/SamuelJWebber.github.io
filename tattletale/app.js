@@ -1169,6 +1169,33 @@ async function renderStorage() {
     + ' Other pages on this website share the same browser storage area, so download the CSV and photos you want to keep.';
 }
 
+// ---------- a copy of everything, out and back in (lib/backup.js) ----------
+function bindBackup() {
+  const ex = $('#bk-export'), im = $('#bk-import'), file = $('#bk-file'), st = $('#bk-status'); if (!ex) return;
+  const say = m => { st.textContent = m; };
+  ex.onclick = async () => {
+    if (!store.all().length) { say('Nothing to save yet.'); return; }
+    ex.disabled = true; say('Putting the copy together…');
+    try {
+      const x = await TTBackup.buildExport(store, { toCSV: TTReport.toCSV, from: location.origin + location.pathname });
+      const f = new File([x.blob], x.name, { type: 'application/zip' });
+      let shared = false;
+      if (!window.__curbTest && isPhone() && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); shared = true; } catch (e) { if (e?.name === 'AbortError') { say('Not saved: you closed the share sheet.'); return; } } }
+      if (!shared) download(x.blob, x.name);
+      say(`Copy made ${fmtClock(new Date())}: ${x.reports} report${x.reports === 1 ? '' : 's'}, ${x.photos} photo${x.photos === 1 ? '' : 's'}, ${(x.blob.size / 1e6).toFixed(1)} MB, in ${x.name}.${x.missing ? ` ${x.missing} photo${x.missing === 1 ? '' : 's'} could not be read.` : ''}`);
+    } catch (e) { say(`The copy was not made: ${e.message}`); }
+    finally { ex.disabled = false; }
+  };
+  im.onclick = () => file.click();
+  file.onchange = async () => {
+    const f = file.files[0]; file.value = ''; if (!f) return;
+    im.disabled = true; say('Reading the copy…');
+    try { const o = await TTBackup.importZip(store, f); say(TTBackup.summary(o)); renderStorage(); }
+    catch (e) { say(`Nothing was brought in. ${e.message}`); }
+    finally { im.disabled = false; }
+  };
+}
+
 // ---------- routing ----------
 let currentView = 'report';
 const VIEWS = ['report', 'result', 'queue', 'idling', 'log', 'stats', 'about'];
@@ -1212,6 +1239,7 @@ async function takeShared() {
 }
 $('#set-review').checked = !!settings.review;
 bindAI();
+bindBackup();
 $('#set-review').onchange = e => { settings.review = e.target.checked; saveSettings(); };
 if (settings.camOK) startLocation();
 if (navigator.permissions?.query) navigator.permissions.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted') startLocation(); }).catch(() => {});

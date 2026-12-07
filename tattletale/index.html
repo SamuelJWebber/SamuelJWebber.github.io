@@ -219,6 +219,9 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
       <p>AI assist is on by default when this copy of the app has TattleTale's AI. Even then a photo leaves your phone only when the phone can't tell what's wrong or can't read the plate for sure. It goes to the app owner's computer, or to an open model on Cloudflare (Workers AI) if that computer doesn't answer in 10 seconds. The service keeps no photos, and counts daily use without storing IP addresses. Turn AI assist off above.</p>
       <h3>Where your reports are kept</h3>
       <p class="small" id="storage-note"></p>
+      <p class="small">A copy is one .zip file with every report, its full-size photos and a spreadsheet. Save one to keep your reports safe, or to move them to another phone, another browser or a new web address. Bringing a copy in adds what is missing and never deletes anything. The copy holds plates, places and times, so keep it somewhere private.</p>
+      <div class="row"><button class="btn small" type="button" id="bk-export">Save a copy of everything</button><button class="btn small" type="button" id="bk-import">Bring in a saved copy</button><input id="bk-file" type="file" accept=".zip,application/zip" hidden></div>
+      <p class="small" id="bk-status" role="status"></p>
       <h3>Limits</h3>
       <p>311 has no public submission API, so the last step is always yours: pressing Send, or Submit on the 311 website. The plate reader can misread dirty, angled or far-away plates; the text shows the plate so you can fix it before sending. The idling reward needs a DEP account and a time-stamped video, so it cannot be one tap.</p>
       <h3>Credits</h3>
@@ -236,6 +239,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
 <script src="lib/report.js"></script>
 <script src="lib/store.js"></script>
 <script src="lib/queue.js"></script>
+<script src="lib/backup.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
