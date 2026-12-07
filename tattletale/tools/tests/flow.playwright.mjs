@@ -3,7 +3,7 @@
 // Synthetic only: an invented TST plate injected as the live read, a fake camera frame, a made-up GPS point.
 // No request leaves the machine: every non-localhost request is aborted, so nothing reaches 311 or NYC Open Data.
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -92,6 +92,30 @@ try {
     assert.ok(await page.$(`[data-log="photo"][data-id="${id}"]`), 'Save photo button in the editor');
     await page.evaluate(() => { location.hash = 'about'; });
     await page.waitForFunction(() => /stored on this phone, in this browser only/.test(document.querySelector('#storage-note').textContent));
+  });
+
+  await step('a copy saved at one web address is brought in at another: same reports, same photo, nothing doubled', async () => {
+    // localhost and 127.0.0.1 are different origins, so the second one starts with empty storage, like a new address
+    await page.evaluate(() => { location.hash = 'about'; });
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#bk-export')]);
+    const file = await dl.path();
+    assert.match(dl.suggestedFilename(), /^tattletale-copy-\d{4}-\d{2}-\d{2}\.zip$/);
+    const zip = spawnSync('python3', ['-c', 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); print(z.testzip(), len(z.namelist()))', file], { encoding: 'utf8' });
+    assert.match(zip.stdout, /^None \d+/, `Python's zipfile reads it: ${zip.stdout}${zip.stderr}`);
+    const before = await page.evaluate(async () => ({ rows: store.all().map(r => [r.id, r.status, r.plate, r.updatedAt]).sort(), photo: (await store.getPhoto(store.all().find(x => x.plate === 'TST1234').id)).size }));
+    const p2 = await ctx.newPage();
+    await p2.goto(`http://127.0.0.1:${PORT}/index.html#about`);
+    await p2.waitForFunction(() => typeof store !== 'undefined' && store.backend === 'indexeddb');
+    assert.equal(await p2.evaluate(() => store.all().length), 0, 'the new address starts empty');
+    await p2.setInputFiles('#bk-file', file);
+    await p2.waitForFunction(() => /added/.test(document.querySelector('#bk-status').textContent), null, { timeout: 15000 });
+    const after = await p2.evaluate(async () => ({ rows: store.all().map(r => [r.id, r.status, r.plate, r.updatedAt]).sort(), photo: (await store.getPhoto(store.all().find(x => x.plate === 'TST1234').id)).size, note: document.querySelector('#bk-status').textContent }));
+    assert.deepEqual(after.rows, before.rows); assert.equal(after.photo, before.photo);
+    await p2.setInputFiles('#bk-file', file);
+    await p2.waitForFunction(() => /already here/.test(document.querySelector('#bk-status').textContent), null, { timeout: 15000 });
+    assert.equal(await p2.evaluate(() => store.all().length), before.rows.length);
+    await p2.close();
+    await page.evaluate(() => { location.hash = 'report'; });
   });
 
   await step('Chromium: 500 reports with a 200 KB photo each save without a quota error', async () => {

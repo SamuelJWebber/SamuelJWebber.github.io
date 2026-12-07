@@ -62,6 +62,15 @@
         try { const tx = db.transaction(REPORTS, 'readwrite'); tx.objectStore(REPORTS).put(copy); await done(tx); return true; }
         catch (e) { if (isQuota(e)) onFull(); return false; }
       },
+      // a report from a saved copy (lib/backup.js): stored as it is, so its own updatedAt still says which copy is newer
+      async put(r) {
+        const copy = { ...r }, i = cache.findIndex(x => x.id === r.id);
+        if (i >= 0) cache[i] = copy; else { cache.push(copy); cache.sort(newestFirst); }
+        s.persist();
+        if (legacy) return writeOld();
+        try { const tx = db.transaction(REPORTS, 'readwrite'); tx.objectStore(REPORTS).put(copy); await done(tx); return true; }
+        catch (e) { if (isQuota(e)) onFull(); return false; }
+      },
       async remove(id) {
         cache = cache.filter(x => x.id !== id);
         if (legacy) return writeOld();
@@ -82,6 +91,10 @@
       async getPhoto(key) {
         if (legacy || !db) return null;
         try { const tx = db.transaction(PHOTOS, 'readonly'); return (await req(tx.objectStore(PHOTOS).get(key))) || null; } catch { return null; }
+      },
+      async photoKeys() {
+        if (legacy || !db) return [];
+        try { const tx = db.transaction(PHOTOS, 'readonly'); return await req(tx.objectStore(PHOTOS).getAllKeys()); } catch { return []; }
       },
       async delPhoto(key) {
         if (legacy || !db) return;
