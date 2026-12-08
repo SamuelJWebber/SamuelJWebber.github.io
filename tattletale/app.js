@@ -40,6 +40,8 @@ const toBlob = (c, q = 0.85) => new Promise(r => c.toBlob(r, 'image/jpeg', q));
 // ---------- saved reports and settings (on this phone only) ----------
 // Reports and their photos live in IndexedDB (lib/store.js); store.init() moves the old localStorage log in once.
 const SKEY = 'curb.settings.v1';
+// plates the reader got wrong, kept on this phone for replaying later (lib/misses.js); never sent anywhere
+const misses = TTMisses.create({ indexedDB: self.indexedDB });
 const store = TTStore.create({ indexedDB: self.indexedDB, localStorage: (() => { try { return localStorage; } catch { return null; } })(), storage: navigator.storage, migrate: TTReport.migrateReport, onFull: () => toast('Phone storage is full. Delete old reports in My reports.') });
 const settings = (() => { try { return JSON.parse(localStorage.getItem(SKEY) || '{}'); } catch { return {}; } })();
 const saveSettings = () => { try { localStorage.setItem(SKEY, JSON.stringify(settings)); } catch {} };
@@ -94,7 +96,7 @@ const ocr = {
     this.w.onmessage = e => {
       const m = e.data;
       if (m.type === 'progress') { this.loaded = m.loaded; this.total = m.total; updateOcrProgress(); }
-      else if (m.type === 'ready') { this.ready = true; updateOcrProgress(); }
+      else if (m.type === 'ready') { this.ready = true; updateOcrProgress(); updateChips(); }
       else if (m.type === 'result' || (m.type === 'error' && m.id != null)) { const p = this.pend.get(m.id); this.pend.delete(m.id); p && (m.type === 'result' ? p.ok(m) : p.no(new Error(m.message))); }
       else if (m.type === 'error') { this.failed = true; updateOcrProgress(); }
     };
@@ -113,15 +115,41 @@ function updateOcrProgress() {
 }
 
 // ---------- camera and live plate scanning ----------
-const video = $('#cam');
-const cam = { on: false, scanning: false, live: null };
+// The reader is only as good as the frame it is given, so the camera is asked for all the detail it has, the reader
+// looks only at what the viewfinder shows, smeared frames are skipped, and the rider can zoom and light the plate.
+const video = $('#cam'), vf = $('#vf');
+const cam = { on: false, scanning: false, live: null, votes: [], track: null, zoom: 1, zoomRange: null, digital: false, canTorch: false, torch: false, capture: null, stillBad: 0, sharpBest: 0, blurry: 0, dark: false, lenses: [], facts: {} };
+async function openStream(lens) {
+  // 4K first: a plate 5 m away is about 130 px wide in a 4K frame and half that at 1080p
+  let err; const which = lens ? { deviceId: { exact: lens } } : { facingMode: { ideal: 'environment' } };
+  for (const size of [{ width: { ideal: 3840 }, height: { ideal: 2160 } }, { width: { ideal: 1920 }, height: { ideal: 1080 } }, {}]) {
+    try { return await navigator.mediaDevices.getUserMedia({ video: { ...which, ...size }, audio: false }); }
+    catch (e) { err = e; if (['NotAllowedError', 'SecurityError', 'NotFoundError'].includes(e?.name)) break; }
+  }
+  throw err;
+}
 async function startCamera() {
   if (cam.on) return true;
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false });
+    // the lens chosen last time, if the phone still offers it; otherwise whichever rear camera the browser picks
+    const s = await (settings.lens ? openStream(settings.lens).catch(() => { delete settings.lens; saveSettings(); return openStream(); }) : openStream());
     video.srcObject = s; await video.play().catch(() => {});
+    const track = s.getVideoTracks()[0], caps = track.getCapabilities ? track.getCapabilities() : {};
+    cam.track = track;
+    // keep refocusing by itself, where the camera lets a page choose
+    const focus = Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous');
+    if (focus) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    cam.zoomRange = caps.zoom && caps.zoom.max > caps.zoom.min ? { min: caps.zoom.min, max: caps.zoom.max } : null;
+    cam.digital = !cam.zoomRange; cam.canTorch = !!caps.torch; cam.torch = false; cam.stillBad = 0; cam.sharpBest = 0;
+    try { cam.capture = 'ImageCapture' in window ? new ImageCapture(track) : null; } catch { cam.capture = null; }
+    const st = track.getSettings ? track.getSettings() : {};
+    // a phone with several rear lenses lists them once the camera is allowed: the telephoto one, if listed, reads far plates best
+    try { cam.lenses = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && /back|rear|environment/i.test(d.label)); } catch { cam.lenses = []; }
+    cam.lensId = st.deviceId || '';
+    cam.facts = { lens: track.label || 'unnamed', lenses: cam.lenses.length, video: `${st.width || video.videoWidth}x${st.height || video.videoHeight}`, focus: focus ? 'continuous' : 'the camera\'s own', zoom: cam.zoomRange ? `${cam.zoomRange.min} to ${cam.zoomRange.max}x` : 'by cropping', torch: cam.canTorch ? 'yes' : 'no', still: cam.capture ? 'not taken yet' : 'not offered' };
     cam.on = true; settings.camOK = true; saveSettings();
     $('#vf-start').hidden = true; $('#vf-overlay').hidden = false;
+    setZoom(settings.zoom || 1, true);
     scanLoop();
     return true;
   } catch (e) {
@@ -129,27 +157,113 @@ async function startCamera() {
     return false;
   }
 }
-function stopCamera() { if (!cam.on) return; video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; cam.on = false; $('#vf-start').hidden = false; $('#vf-overlay').hidden = true; }
+function stopCamera() { if (!cam.on) return; video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; video.style.transform = ''; cam.on = false; cam.track = null; cam.capture = null; cam.live = null; cam.votes = []; $('#vf-start').hidden = false; $('#vf-overlay').hidden = true; $('#vf-tools').innerHTML = ''; drawGuide(); }
+// Zoom: the camera's own where it offers one (real detail on a phone with a big sensor), else a crop of the frame.
+function setZoom(z, quiet) {
+  const r = cam.zoomRange || { min: 1, max: 4 }; z = Math.max(r.min, Math.min(r.max, +z || 1)); cam.zoom = z;
+  if (cam.zoomRange) cam.track?.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
+  else video.style.transform = z > 1 ? `scale(${z})` : '';
+  if (!quiet) { settings.zoom = z; saveSettings(); }
+  cam.votes = []; cam.live = null; cam.sharpBest = 0; renderCamTools(); updateChips();
+}
+function setTorch(on) { if (!cam.canTorch || !cam.track) return; cam.torch = !!on; cam.track.applyConstraints({ advanced: [{ torch: cam.torch }] }).catch(() => { cam.torch = false; renderCamTools(); }); renderCamTools(); }
+function renderCamTools() {
+  const el = $('#vf-tools'); if (!el) return;
+  const max = cam.zoomRange ? cam.zoomRange.max : 4, steps = [1, 2, 3, 5].filter(z => z <= max + 0.01);
+  el.innerHTML = steps.map(z => `<button type="button" class="vtool${Math.abs(cam.zoom - z) < 0.26 ? ' on' : ''}" data-zoom="${z}" aria-label="Zoom ${z} times">${z}×</button>`).join('')
+    + (cam.canTorch ? `<button type="button" class="vtool${cam.torch ? ' on' : ''}" data-torch="1" aria-pressed="${cam.torch}">Light</button>` : '')
+    + (cam.lenses.length > 1 ? `<button type="button" class="vtool" data-lens="1" aria-label="Switch rear lens">Lens ${Math.max(0, cam.lenses.findIndex(d => d.deviceId === cam.lensId)) + 1}/${cam.lenses.length}</button>` : '');
+}
+$('#vf-tools')?.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.zoom) setZoom(+b.dataset.zoom); else if (b.dataset.torch) setTorch(!cam.torch); else if (b.dataset.lens) nextLens(); });
+async function nextLens() {
+  if (cam.lenses.length < 2) return;
+  const i = cam.lenses.findIndex(d => d.deviceId === cam.lensId), next = cam.lenses[(i + 1) % cam.lenses.length];
+  settings.lens = next.deviceId; settings.zoom = 1; saveSettings(); stopCamera(); await startCamera();
+}
+// pinch on the viewfinder to zoom
+const pinch = new Map(); let pinchFrom = null, pinchAt = 0;
+const spread = () => { const [p, q] = [...pinch.values()]; return Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY); };
+let tapFrom = null;
+vf.addEventListener('pointerdown', e => { pinch.set(e.pointerId, e); tapFrom = pinch.size === 1 && !e.target.closest('button') ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; if (pinch.size === 2) pinchFrom = { d: spread(), z: cam.zoom }; });
+// a single tap on the picture: ask the camera to focus and set its exposure there (phones that take the request do it; others ignore it)
+vf.addEventListener('pointerup', e => {
+  const t = tapFrom; tapFrom = null;
+  if (!t || !cam.on || !cam.track || Date.now() - t.t > 400 || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 12) return;
+  const r = visibleRegion(), box = vf.getBoundingClientRect(); if (!r) return;
+  const fx = (r.x + (e.clientX - box.left) / r.k * 1) / video.videoWidth, fy = (r.y + (e.clientY - box.top) / r.k) / video.videoHeight;
+  cam.track.applyConstraints({ advanced: [{ pointsOfInterest: [{ x: Math.max(0, Math.min(1, fx)), y: Math.max(0, Math.min(1, fy)) }] }] }).then(() => { cam.sharpBest = 0; }).catch(() => {});
+});
+vf.addEventListener('pointermove', e => {
+  if (!pinch.has(e.pointerId)) return; pinch.set(e.pointerId, e);
+  if (pinch.size === 2 && pinchFrom && cam.on && Date.now() - pinchAt > 80) { pinchAt = Date.now(); const z = pinchFrom.z * spread() / Math.max(1, pinchFrom.d); if (Math.abs(z - cam.zoom) > 0.04) setZoom(z); }
+});
+for (const t of ['pointerup', 'pointercancel', 'pointerleave']) vf.addEventListener(t, e => { pinch.delete(e.pointerId); if (pinch.size < 2) pinchFrom = null; });
+// The part of the camera frame the viewfinder shows (the video is cropped to fill its box). The reader is given this
+// and nothing else: it looks where the rider is looking, and cannot pick a plate that is off screen.
+function visibleRegion() {
+  const vw = video.videoWidth, vh = video.videoHeight, cw = vf.clientWidth, ch = vf.clientHeight; if (!vw || !vh || !cw || !ch) return null;
+  const k = Math.max(cw / vw, ch / vh) * (cam.digital ? cam.zoom : 1), w = Math.min(vw, cw / k), h = Math.min(vh, ch / k);
+  return { x: Math.round((vw - w) / 2), y: Math.round((vh - h) / 2), w: Math.round(w), h: Math.round(h), k };
+}
+// How sharp and how bright a frame is, from a 256 px square at full detail around a point (the plate last seen, or the
+// middle). Sharpness is the spread of a Laplacian: motion blur and a missed focus both pull it down.
+const qCanvas = Object.assign(document.createElement('canvas'), { width: 256, height: 256 });
+function frameQuality(src, r, at) {
+  const g = qCanvas.getContext('2d', { willReadFrequently: true }), s = Math.max(16, Math.min(256, r.w, r.h));
+  const cx = at ? at.x : r.x + r.w / 2, cy = at ? at.y : r.y + r.h / 2;
+  g.drawImage(src, Math.max(r.x, Math.min(r.x + r.w - s, cx - s / 2)), Math.max(r.y, Math.min(r.y + r.h - s, cy - s / 2)), s, s, 0, 0, 256, 256);
+  const d = g.getImageData(0, 0, 256, 256).data, lum = new Float32Array(65536); let total = 0;
+  for (let i = 0; i < 65536; i++) total += lum[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+  let sum = 0, sq = 0;
+  for (let y = 1; y < 255; y++) for (let x = 1; x < 255; x++) { const i = y * 256 + x, v = 4 * lum[i] - lum[i - 1] - lum[i + 1] - lum[i - 256] - lum[i + 256]; sum += v; sq += v * v; }
+  const n = 254 * 254;
+  return { sharp: sq / n - (sum / n) ** 2, lum: total / 65536 };
+}
+const boxCentre = b => (b ? { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 } : null);
 async function scanLoop() {
   if (cam.scanning) return; cam.scanning = true;
   while (cam.on && currentView === 'report' && document.visibilityState === 'visible') {
-    if (ocr.ready && video.videoWidth) {
+    const r = ocr.ready ? visibleRegion() : null;
+    if (r) {
       try {
-        const bmp = await createImageBitmap(video);
-        const r = await ocr.read(bmp, { maxSide: 1280, maxLines: 16, refine: true });
-        if (r.plate && r.score >= 3.4) {
-          const now = Date.now(); cam.votes = (cam.votes || []).filter(v => now - v.ts < 4000); cam.votes.push({ plate: r.plate, ts: now });
-          const agree = cam.votes.filter(v => v.plate === r.plate).length;
-          cam.live = { plate: r.plate, state: r.state, score: r.score, agree, unsure: (!!r.zoomed && agree < 2) || (agree < 2 && r.score < 4.8), ts: now };
-        }
-        updateChips();
+        const q = frameQuality(video, r, boxCentre(cam.live?.box)); cam.dark = q.lum < 45;
+        cam.sharpBest = Math.max(q.sharp, cam.sharpBest * 0.92); // the best seen lately, fading
+        // a smeared frame is not worth reading: wait for a steadier one (but never more than five in a row)
+        if (q.sharp < cam.sharpBest * 0.4 && ++cam.blurry < 5) { await sleep(120); continue; }
+        cam.blurry = 0;
+        const res = await ocr.read(await createImageBitmap(video, r.x, r.y, r.w, r.h), { refine: true, live: true });
+        noteLive(res, r);
       } catch {}
-      await sleep(500);
+      updateChips();
+      await sleep(250);
     } else await sleep(400);
   }
   cam.scanning = false;
 }
-function livePlate() { return cam.live && Date.now() - cam.live.ts < 8000 ? cam.live : null; }
+// One frame's read becomes a vote. The plate shown is the newest read; it may go out in one tap only when the readers
+// are sure of it and a second frame read the same (TTReport.plateUnsureLive).
+function noteLive(res, r) {
+  const now = Date.now(); cam.votes = cam.votes.filter(v => now - v.ts < 4000);
+  if (res.ms) cam.facts.read = `${res.ms} ms${res.via === 'plate' ? '' : ' (no plate found)'}`;
+  if (res.plate && res.score >= TTReport.PLATE_MIN_SCORE) {
+    cam.votes.push({ plate: res.plate, ts: now });
+    const agree = cam.votes.filter(v => v.plate === res.plate).length, b = res.box;
+    cam.live = { plate: res.plate, state: res.state, score: res.score, agree, unsure: TTReport.plateUnsureLive(res, agree), rivals: res.rivals || 0, ts: now,
+      box: b ? { x1: r.x + b.x1, y1: r.y + b.y1, x2: r.x + b.x2, y2: r.y + b.y2 } : null };
+  } else if (cam.live && (cam.live.misses = (cam.live.misses || 0) + 1) >= 2) cam.live = null; // two frames with no plate: that car is no longer in view
+  drawGuide();
+}
+// a plate read stays good for three seconds: long enough to tap, too short to carry over to the next car
+function livePlate() { return cam.live && Date.now() - cam.live.ts < 3000 ? cam.live : null; }
+// the box around the plate the reader found, so the rider can see which car it means
+function drawGuide() {
+  const el = $('#vf-box'); if (!el) return;
+  const lp = cam.on ? livePlate() : null, r = lp?.box && visibleRegion();
+  if (!r) { el.hidden = true; return; }
+  const k = r.k, ox = (vf.clientWidth - video.videoWidth * k) / 2, oy = (vf.clientHeight - video.videoHeight * k) / 2, b = lp.box;
+  Object.assign(el.style, { left: `${b.x1 * k + ox}px`, top: `${b.y1 * k + oy}px`, width: `${(b.x2 - b.x1) * k}px`, height: `${(b.y2 - b.y1) * k}px` });
+  el.className = lp.unsure ? 'vbox' : 'vbox ok'; el.hidden = false;
+}
 function updateChips() {
   const loc = $('#chip-loc'), pl = $('#chip-plate');
   if (here.denied) { loc.textContent = 'Location off: you will type the address'; loc.className = 'vchip'; }
@@ -157,8 +271,31 @@ function updateChips() {
   else if (here.lat) { loc.textContent = 'Not on a NYC street'; loc.className = 'vchip'; }
   else { loc.textContent = 'Finding your block…'; loc.className = 'vchip'; }
   const lp = livePlate();
-  if (lp) { pl.textContent = `${lp.plate} ${lp.state || ''}`.trim(); pl.className = 'vchip mono ok'; }
-  else { pl.textContent = ocr.ready ? 'Plate: point at it' : 'Plate reader loading'; pl.className = 'vchip mono'; }
+  if (lp) { pl.textContent = `${lp.plate} ${lp.state || ''}`.trim() + (lp.rivals ? ' · two plates in view' : lp.unsure ? ' · hold steady' : ' ✓'); pl.className = lp.unsure ? 'vchip mono' : 'vchip mono ok'; }
+  else { pl.textContent = !ocr.ready ? 'Plate reader loading' : cam.dark && cam.canTorch && !cam.torch ? 'Dark: try Light, or move closer' : 'Plate: point at it, zoom if it is small'; pl.className = 'vchip mono'; }
+  drawGuide();
+}
+// The sharpest of three quick frames, at the camera's own resolution: the frame a tap happens to land on is often smeared.
+async function sharpFrame() {
+  const r = visibleRegion() || { x: 0, y: 0, w: video.videoWidth, h: video.videoHeight }, at = boxCentre(cam.live?.box); let best = null, top = -1;
+  for (let i = 0; i < 3; i++) {
+    const b = await createImageBitmap(video), s = frameQuality(b, r, at).sharp;
+    if (s > top) { best?.close?.(); best = b; top = s; } else b.close?.();
+    if (i < 2) await sleep(60);
+  }
+  return best;
+}
+// A full-resolution still from the camera, when it gives one within ms. Several times the detail of a video frame on
+// most phones. Some phones are slow at it or refuse: two failures in a row and it is not asked again this session.
+async function grabStill(ms = 1200) {
+  if (!cam.capture || settings.still === false || cam.stillBad >= 2) return null;
+  try {
+    const blob = await Promise.race([cam.capture.takePhoto(), sleep(ms).then(() => null)]);
+    if (!blob) { cam.stillBad++; cam.facts.still = 'too slow'; return null; }
+    const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+    cam.stillBad = 0; cam.facts.still = `${bmp.width}x${bmp.height}`;
+    return bmp;
+  } catch { cam.stillBad++; cam.facts.still = 'refused'; return null; }
 }
 
 // ---------- building a report ----------
@@ -183,7 +320,7 @@ function fixFields(fix, p) {
 }
 function smsHref(body) { return `sms:${PHONE_311}${isIOS() ? '&' : '?'}body=${encodeURIComponent(body)}`; }
 function openSms(body) {
-  if (window.__curbTest) { window.__curbTest.sms = body; return; }
+  if (window.__curbTest) { window.__curbTest.sms = body; (window.__curbTest.smsLog ||= []).push(body); return; }
   const a = document.createElement('a'); a.href = smsHref(body); a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
 }
 
@@ -230,27 +367,35 @@ let lastShot = null, pendingSent = null;
 // the fix behind here.place, as the send gate sees it
 const liveFix = () => here.placeAt ? { ...here.placeAt, source: 'current' } : null;
 async function onViolationTap(vkey) {
-  if (!cam.on) { const ok = await startCamera(); if (!ok) return; await sleep(600); }
-  const c = canvasFrom(video, 1920);
-  const thumb = canvasFrom(c, 360).toDataURL('image/jpeg', 0.7);
-  lastShot = { canvas: c, box: null };
+  if (!cam.on) { const ok = await startCamera(); if (!ok) { toast('Camera is off. Pick a photo instead, or allow the camera in your browser settings.'); return; } await sleep(600); }
   const lp = livePlate(), fix = liveFix();
-  const r = newReport(vkey, { place: here.place, lat: fix?.lat ?? here.lat, lon: fix?.lon ?? here.lon, plate: lp?.plate, state: lp?.state || 'NY', thumb, fix });
-  r.plateUnsure = !!lp?.unsure;
+  const frame = await sharpFrame();
+  let c = canvasFrom(frame, 1920);
+  lastShot = { canvas: c, box: null, full: frame };
+  const r = newReport(vkey, { place: here.place, lat: fix?.lat ?? here.lat, lon: fix?.lon ?? here.lon, plate: lp?.plate, state: lp?.state || 'NY', thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7), fix });
+  r.plateUnsure = !!lp?.unsure; if (lp?.rivals) r.plateNote = 'rivals';
+  if (lp) r._read = { plate: lp.plate, score: +lp.score.toFixed(2), agree: lp.agree, unsure: lp.unsure, via: 'live' };
   const gate = TTReport.sendGate(r, TTReport.fixOf(r), Date.now());
   const ready = r.street && r.plate && !r.plateUnsure && gate.ok && isPhone() && !settings.review;
-  await within(keepPhoto(r, c), 2500);
   if (ready) {
+    await within(keepPhoto(r, c), 2500);
     r.message = smsBody(r); r.status = 'opened'; r.channel = 'sms'; r.sentAt = new Date().toISOString(); store.save(r); pendingSent = r.id;
     openSms(r.message);
     showSentBar(r);
     return;
   }
+  // Not a one-tap. When the plate is missing or unsure, a full-resolution still is the best thing to read and to keep.
+  const reread = !r.plate || r.plateUnsure, still = reread ? await grabStill() : null;
+  if (still) { c = canvasFrom(still, 1920); lastShot = { canvas: c, box: null, full: still }; r.thumb = canvasFrom(c, 360).toDataURL('image/jpeg', 0.7); frame.close?.(); }
+  r.camera = { ...cam.facts, zoom: +cam.zoom.toFixed(1), torch: cam.torch, source: still ? 'still' : 'frame' };
+  await within(keepPhoto(r, c), 2500);
   draft = r; go('result');
-  if (!r.plate) readShot(c);
+  if (reread) readShot(lastShot.full);
 }
-async function readShot(canvasOrBitmap) {
+// src: the photo or frame at its full size (a bitmap or a canvas). The AI assist is sent the display copy instead.
+async function readShot(src) {
   if (!draft) return;
+  const canvasOrBitmap = lastShot?.canvas || src;
   const d0 = draft, canAI = !!(d0.fromPhoto && canvasOrBitmap.getContext), primary = aiSource();
   // your own key or computer is asked while the phone reads; TattleTale's AI waits for the phone (sharedAssist)
   const useAI = canAI && aiEnabled() && primary !== 'shared';
@@ -261,10 +406,14 @@ async function readShot(canvasOrBitmap) {
   draft._reading = true; renderResult();
   let res = null;
   try {
-    const bmp = await createImageBitmap(canvasOrBitmap);
-    res = await ocr.read(bmp, { maxSide: 1600, zoom: true });
-    if (draft && res.plate && res.score >= 3.4 && !draft.plateTouched) { draft.plate = res.plate; draft.plateUnsure = !!res.zoomed; if (res.state) draft.plateState = res.state; if (lastShot) lastShot.box = res.box; }
+    const bmp = await createImageBitmap(src), k = lastShot?.canvas ? lastShot.canvas.width / bmp.width : 1;
+    res = await ocr.read(bmp, { maxSide: 1600, zoom: true, wantText: !draft.street });
+    if (draft && res.plate && res.score >= 3.4 && !draft.plateTouched) {
+      draft.plate = res.plate; draft.plateUnsure = !TTReport.plateSureAlone(res); draft.plateNote = res.rivals ? 'rivals' : ''; if (res.state) draft.plateState = res.state;
+      if (lastShot && res.box) lastShot.box = { x1: res.box.x1 * k, y1: res.box.y1 * k, x2: res.box.x2 * k, y2: res.box.y2 * k };
+    }
     if (draft && !(res.plate && res.score >= 3.4)) draft._noPlate = true;
+    if (draft) draft._read = { plate: res.plate || '', score: +(res.score || 0).toFixed(2), sure: res.sure ?? null, via: res.via || 'text', agree: res.agree ?? null, pmin: res.pmin != null ? +res.pmin.toFixed(3) : null, plates: res.plates ?? null, rivals: res.rivals ?? null, cands: (res.cands || []).slice(0, 6), chars: res.chars || null, ms: res.ms };
     if (draft && !draft.street) {
       const texts = [...(res.rows || []).map(r => r.text), ...(res.lines || []).map(l => l.text)];
       const x = await placeFromSigns(texts, here.lat != null ? { lat: here.lat, lon: here.lon } : null);
@@ -300,7 +449,8 @@ function showSentBar(r) {
   const bar = document.createElement('div'); bar.className = 'card'; bar.id = 'sent-bar';
   bar.innerHTML = `<div><b>Text to 311 opened</b> for ${esc(r.plate)} at ${esc(where(r))}. Press Send in Messages. My reports shows it as opened until you confirm it went.</div>
     <label class="f" for="sent-ref">311 texts back a service request number. Paste it here to track the result<input id="sent-ref" class="mono" placeholder="311-12345678" autocomplete="off"></label>
-    <div class="row"><button class="btn primary small" type="button" id="sent-save">Save number</button><button class="btn small" type="button" id="sent-yes">I sent it</button>${r.photoKept ? '<button class="btn small" type="button" id="sent-photo">Save photo</button>' : ''}<button class="btn small" type="button" id="sent-edit">Fix details and resend</button><button class="btn small" type="button" id="sent-undo">I didn't send it</button></div>`;
+    <div class="row"><button class="btn primary" type="button" id="sent-save">Save number</button><button class="btn" type="button" id="sent-yes">I sent it</button></div>
+    <div class="row">${r.photoKept ? '<button class="btn small" type="button" id="sent-photo">Save photo</button>' : ''}<button class="btn small" type="button" id="sent-edit">Fix details and resend</button><button class="btn small" type="button" id="sent-undo">I didn't send it</button></div>`;
   $('#sent-bar')?.remove(); $('#view-report').prepend(bar);
   $('#sent-save').onclick = () => {
     const l = store.get(r.id), ref = $('#sent-ref').value.trim();
@@ -309,7 +459,8 @@ function showSentBar(r) {
   };
   $('#sent-yes').onclick = () => { const l = store.get(r.id); if (l) store.save(TTReport.confirmSent(l)); bar.remove(); toast('Marked as sent'); };
   $('#sent-photo') && ($('#sent-photo').onclick = () => savePhoto(r.id, photoName(r)));
-  $('#sent-undo').onclick = () => { store.remove(r.id); bar.remove(); toast('Removed'); };
+  // not sent is not the same as unwanted: the report and its photo stay, as saved only (Delete is in My reports)
+  $('#sent-undo').onclick = () => { const l = store.get(r.id); if (l) { l.status = 'logged'; delete l.sentAt; store.save(l); } bar.remove(); toast('Kept in My reports as saved, not sent'); };
   $('#sent-edit').onclick = () => { draft = store.get(r.id) || r; bar.remove(); go('result'); };
 }
 
@@ -327,7 +478,7 @@ async function applyAI(d, look, canvas, res, source = look?.model) {
   const top = look.violation?.choice, p = look.violation?.p || 0;
   if (top) { d.aiPick = { key: top, p, model, tier: look.tier || '', label: look.label || '', calibrated: look.calibrated }; if (top !== 'none' && VMAP[top] && p >= 0.8 && !d._pick) d.violation = top; }
   // a model that reads text (Qwen, Gemma) is a second opinion on the plate: two readers agreeing confirms it
-  const cands = () => [...new Set([d.plate, ...(d.aiCands || []), ...(res?.lines || []).filter(l => l.plate && l.plate.length >= 5 && l.plate.length <= 8 && /\d/.test(l.plate) && l.pconf >= 0.5).map(l => l.plate)])].filter(Boolean).slice(0, 5);
+  const cands = () => [...new Set([d.plate, ...(d.aiCands || []), ...(res?.cands || []), ...(res?.lines || []).filter(l => l.plate && l.plate.length >= 5 && l.plate.length <= 8 && /\d/.test(l.plate) && l.pconf >= 0.5).map(l => l.plate)])].filter(Boolean).slice(0, 5);
   if (look.plate && !d.plateTouched) {
     if (look.plate === d.plate) { d.plateUnsure = false; d.plateAI = Math.max(p, 0.9); d.plateAIModel = tag; }
     else if (d.plate && d.plateUnsure && cands().includes(look.plate)) { d.plate = look.plate; d.plateUnsure = false; d.plateAI = 0.9; d.plateAIModel = tag; if (look.plateState) d.plateState = look.plateState; }
@@ -416,9 +567,10 @@ function solidDraft(r) { return !!(r && r.street && r.plate && !r.plateUnsure &&
 const finalMessage = r => r.msgTouched ? TTReport.fixPhotoClaim(r.message, r) : smsBody(r);
 function sendDraftNow() {
   const r = draft; if (!r) return;
-  r.message = finalMessage(r); recaption(r);
+  r.message = finalMessage(r); recaption(r); noteTruth(r);
   r.status = 'opened'; r.channel = 'sms'; r.sentAt = new Date().toISOString(); store.save(clean(r)); pendingSent = r.id;
   openSms(r.message);
+  if (queueSent()) return;
   setTimeout(() => { if (draft === r) draft = null; go('report'); showSentBar(r); }, 300);
 }
 function quickPick(vkey) {
@@ -457,9 +609,9 @@ function fld(key, label, o = {}) {
 }
 function checksFor(r) {
   const out = [];
-  out.push(r.plate && r.plateAI ? ['ok', `Plate ${r.plate} (${r.plateState}), double-checked by ${AI.LABEL[r.plateAIModel] || 'AI'} (${Math.round(100 * r.plateAI)}%).`] : r.plate && r.plateUnsure ? ['warn', `Plate ${r.plate} (${r.plateState})? It took a closer second look to read, so check every character against the photo.`] : r.plate ? ['ok', `Plate ${r.plate} (${r.plateState}). Check it against the photo.`] : r._reading ? ['warn', 'Reading the plate…'] : ['warn', 'Plate not readable. Type it, or send without it.']);
+  out.push(r.plate && r.plateAI ? ['ok', `Plate ${r.plate} (${r.plateState}), double-checked by ${AI.LABEL[r.plateAIModel] || 'AI'} (${Math.round(100 * r.plateAI)}%).`] : r.plate && r.plateUnsure ? ['warn', r.plateNote === 'rivals' ? `Plate ${r.plate} (${r.plateState})? There is more than one plate in the picture: check this is the right car.` : `Plate ${r.plate} (${r.plateState})? The reader is not sure of it: check every character against the photo.`] : r.plate ? ['ok', `Plate ${r.plate} (${r.plateState}). Check it against the photo.`] : r._reading ? ['warn', 'Reading the plate…'] : ['warn', 'Plate not readable. Type it, or send without it.']);
   const locNote = { photo: " (from the photo's GPS)", current: ' (your current location)', signs: r.gpsBlanked ? " (Android removed the photo's GPS, so this was read from the street signs: check it)" : ' (read from the street signs: check it)' }[r.locSource] || '';
-  out.push(r.street ? [r.locSource === 'signs' ? 'warn' : 'ok', `Location: ${where(r)}${locNote}`] : r._locating ? ['warn', 'Finding where you are…'] : ['bad', r.gpsBlanked ? 'Android removed this photo\'s location. Pick it with "Choose a photo" (it opens Files, which keeps it), or type the address.' : 'No location in this photo. Type the address.']);
+  out.push(r.street ? [r.locSource === 'signs' ? 'warn' : 'ok', `Location: ${where(r)}${locNote}`] : r._locating ? ['warn', 'Finding where you are…'] : ['bad', r.gpsBlanked ? 'Android removed this photo\'s location. Pick it with "Choose photos" (it opens Files, which keeps it), or type the address.' : r.fromPhoto ? 'No location in this photo. Type the address.' : here.denied ? 'Location is off for this site. Type the address, or allow location in your browser settings.' : 'No GPS fix yet. Type the address.']);
   // the location gate: why this one did not go out in one tap
   if (r.street && r.locSource && r.locSource !== 'signs' && !r.locEdited) for (const w of gateOf(r).warn) out.push(['warn', w]);
   out.push(r.photoKept ? ['ok', 'Full-size photo saved on this phone (Save photo in My reports).'] : ['warn', 'Photo not saved on this phone, so the text says "Photo not kept."']);
@@ -475,13 +627,21 @@ function renderResult() {
   const box = lastShot?.box && lastShot.canvas ? lastShot.box : null;
   const photo = lastShot?.canvas ? `<div class="photo"><span class="pw"><img src="${lastShot.url || (lastShot.url = lastShot.canvas.toDataURL('image/jpeg', 0.8))}" alt="Your photo">${box ? `<span class="pbox" style="left:${100 * box.x1 / lastShot.canvas.width}%;top:${100 * box.y1 / lastShot.canvas.height}%;width:${100 * (box.x2 - box.x1) / lastShot.canvas.width}%;height:${100 * (box.y2 - box.y1) / lastShot.canvas.height}%"></span>` : ''}</span></div>` : (r.thumb ? `<div class="photo"><span class="pw"><img src="${r.thumb}" alt="Your photo"></span></div>` : '');
   el.innerHTML = `<div class="card">
-      <div class="row" style="justify-content:space-between"><h2>Check and send</h2><button class="btn small" type="button" data-act="discard">Start over</button></div>
+      <div class="row" style="justify-content:space-between"><h2>Check and send</h2>${qCtx && qCtx.id === r.id ? '' : '<button class="btn small" type="button" data-act="discard">Start over</button>'}</div>
+      ${qCtx && qCtx.id === r.id ? `<div class="notice small">Car ${Math.min(qCtx.done + 1, qCtx.total)} of ${qCtx.total} in your photo queue. Nothing is sent until you tap, and you press Send in Messages.<div class="row" style="margin-top:6px"><button class="btn small" type="button" data-q="skip">Skip</button><button class="btn small" type="button" data-q="discard">Discard</button><button class="btn small" type="button" data-q="back">Back to the list</button></div></div>` : ''}
       ${photo}
       ${pickBlock(r)}
       <ul class="checks">${checksFor(r).map(([l, t]) => `<li class="${l}"><span class="i">${l === 'ok' ? '✓' : l === 'warn' ? '!' : '✕'}</span><span>${esc(t)}</span></li>`).join('')}</ul>
+      ${lastShot?.canvas ? `<div class="row"><button class="btn small" type="button" data-act="badread"${r._missId ? ' disabled' : ''}>${r._missId ? 'Kept as a bad read' : 'Bad read'}</button><span class="small muted">${r._missId ? 'Type the right plate below so it can be checked later.' : 'Wrong or missing plate? Keep this picture on the phone to test the reader.'}</span></div>` : ''}
       <div id="block-stats" class="small muted"></div>
     </div>
     <div class="card">
+      <a class="btn primary big" id="sms-link" href="${esc(smsHref(r.message))}" data-act="sms">Text 311 (you press Send)</a>
+      <div class="row"><button class="btn" type="button" data-act="web">Use the 311 website</button><button class="btn" type="button" data-act="save">Just save it</button></div>
+      <p class="tip">Texting goes to 311's text line, 311-692. An agent may text back a question, then replies with a service request number: paste it into the app to track the result. The website takes about a minute: the description is copied for you.</p>
+    </div>
+    <div class="card">
+      <h3>Fix anything that's wrong</h3>
       ${fld('violation', 'What is wrong', { options: VIOLATIONS.map(v => [v.key, v.label]) })}
       <div class="grid2">${fld('plate', 'Plate', { mono: true })}${fld('plateState', 'Plate state', { options: STATES })}</div>
       <div class="grid3">${fld('houseNumber', 'House #')}${fld('street', 'Street')}${fld('borough', 'Borough', { options: ['', ...BOROUGHS] })}</div>
@@ -489,11 +649,6 @@ function renderResult() {
       ${fld('where', 'Spot', { options: [['front', 'Mid-block'], ['intersection', 'At the corner']] })}
       ${fld('observedAt', 'Seen at', { type: 'datetime-local' })}
       ${fld('message', 'Text to 311', { area: true })}
-    </div>
-    <div class="card">
-      <a class="btn primary big" id="sms-link" href="${esc(smsHref(r.message))}" data-act="sms">Text 311 (you press Send)</a>
-      <div class="row"><button class="btn" type="button" data-act="web">Use the 311 website</button><button class="btn" type="button" data-act="save">Just save it</button></div>
-      <p class="tip">Texting goes to 311's live agents at 311-692, who file it with NYPD and reply with a service request number. The website takes about a minute: the description is copied for you.</p>
     </div>`;
   if (active && document.getElementById(active)) document.getElementById(active).focus();
   loadBlockStats(r);
@@ -511,24 +666,40 @@ document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]'); if (!a || !draft && !['still-plate', 'still-co', 'idle-save', 'idle-discard'].includes(a.dataset.act)) return;
   const act = a.dataset.act;
   if (act === 'discard') { if (!store.get(draft.id)) store.delPhoto(draft.id); draft = null; go('report'); }
+  if (act === 'badread') {
+    // the picture as the reader saw it, what it said, and the camera's settings: kept on this phone only
+    const d = draft, src = lastShot?.full || lastShot?.canvas; if (!src) { toast('There is no picture to keep.'); return; }
+    a.disabled = true;
+    try {
+      const c = canvasFrom(src, 4096), blob = await toBlob(c, 0.9);
+      const id = await misses.add({ blob, w: c.width, h: c.height, read: d._read || { plate: d.plate || '', via: 'live' }, shown: d.plate || '', truth: d.plateTouched ? d.plate : '', truthState: d.plateState || '', camera: d.camera || null, source: d.fromPhoto ? 'photo' : 'camera', app: 'tt-v12' });
+      if (!id) toast(`Bad reads are full (${misses.MAX}). Save them as a .zip in About, then delete them.`);
+      else { d._missId = id; toast('Kept on this phone. Type the right plate, then send as usual.'); }
+    } catch { toast('Could not keep it: the phone refused to store the picture.'); }
+    if (draft === d) { renderResult(); $('#r-plate')?.focus(); }
+    return;
+  }
   if (act === 'sms') {
     if (!draft.street) { e.preventDefault(); toast('Add the address first.'); $('#r-street')?.focus(); return; }
     const msg = finalMessage(draft);
     if (msg !== draft.message) { draft.message = msg; a.href = smsHref(msg); }
-    recaption(draft);
+    recaption(draft); noteTruth(draft);
     draft.status = 'opened'; draft.channel = 'sms'; draft.sentAt = new Date().toISOString(); store.save(clean(draft));
-    if (window.__curbTest) { e.preventDefault(); window.__curbTest.sms = draft.message; }
+    if (window.__curbTest) { e.preventDefault(); window.__curbTest.sms = draft.message; (window.__curbTest.smsLog ||= []).push(draft.message); }
+    if (queueSent()) return;
     setTimeout(() => { const r = draft; draft = null; go('report'); showSentBar(r); }, 300);
   }
   if (act === 'web') {
     if (!draft.street) { toast('Add the address first.'); return; }
     recaption(draft);
-    await copyText(webDescription(draft)); draft.status = 'opened'; draft.channel = 'web'; draft.sentAt = new Date().toISOString(); store.save(clean(draft));
+    noteTruth(draft); await copyText(webDescription(draft)); draft.status = 'opened'; draft.channel = 'web'; draft.sentAt = new Date().toISOString(); store.save(clean(draft));
     showWebSteps(draft);
   }
-  if (act === 'save') { recaption(draft); draft.status = 'logged'; store.save(clean(draft)); draft = null; toast('Saved to My reports'); go('log'); }
+  if (act === 'save') { recaption(draft); noteTruth(draft); draft.status = 'logged'; store.save(clean(draft)); const q = qCtx && qCtx.id === draft.id; draft = null; toast('Saved to My reports'); if (q) queueAdvance('skip'); else go('log'); }
 });
-function clean(r) { const { _reading, _noPlate, _locating, _pick, _ai, _res, aiFirst, aiAltBy, plateTouched, plateUnsure, fromPhoto, aiCands, aiNote, aiAltPlate, locEdited, ...rest } = r; return rest; }
+// a bad read the rider then corrected: the plate they typed is what the picture really shows
+function noteTruth(d) { if (d && d._missId && d.plateTouched && d.plate) misses.setTruth(d._missId, d.plate, d.plateState).catch(() => {}); }
+function clean(r) { const { _reading, _noPlate, _locating, _pick, _ai, _res, _read, _missId, aiFirst, aiAltBy, plateTouched, plateUnsure, fromPhoto, aiCands, aiNote, aiAltPlate, locEdited, ...rest } = r; return rest; }
 function showWebSteps(r) {
   const v = VMAP[r.violation];
   $('#modal-root').innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="311 website steps"><div class="card">
@@ -596,39 +767,26 @@ async function loadBlockStats(r) {
 // ---------- photos and videos from the phone (keep their time and location) ----------
 const IS_ANDROID = /Android/i.test(navigator.userAgent);
 // Android's Photo Picker hands web apps a copy with the GPS blanked. The Files picker hands over the original.
-async function pickMedia(kind) {
+async function pickMedia(kind, multiple = false) {
   if (IS_ANDROID && 'showOpenFilePicker' in window) {
     try {
       const types = kind === 'video' ? [{ description: 'Videos', accept: { 'video/*': ['.mp4', '.mov', '.3gp', '.webm'] } }]
         : [{ description: 'Photos', accept: { 'image/*': ['.jpg', '.jpeg', '.heic', '.heif', '.png', '.webp'] } }];
-      const [h] = await window.showOpenFilePicker({ types, multiple: false });
-      return await h.getFile();
+      const hs = await window.showOpenFilePicker({ types, multiple });
+      const fs = await Promise.all(hs.map(h => h.getFile()));
+      return multiple ? fs : fs[0];
     } catch (e) { if (e && e.name === 'AbortError') return null; }
   }
   const inp = $(kind === 'video' ? '#in-video-any' : '#in-photo');
   // an extra non-media type stops Android Chrome from using the location-stripping Photo Picker
   inp.accept = IS_ANDROID ? `${kind}/*,application/octet-stream` : `${kind}/*`;
-  return new Promise(res => { inp.onchange = () => { const f = inp.files[0] || null; inp.value = ''; res(f); }; inp.click(); });
+  inp.multiple = multiple;
+  return new Promise(res => { inp.onchange = () => { const fs = [...inp.files]; inp.value = ''; res(multiple ? fs : (fs[0] || null)); }; inp.click(); });
 }
 // capture time and place from the photo's own EXIF
 async function photoMeta(file) {
-  const out = { when: '', lat: null, lon: null, acc: null, gpsBlanked: false, source: '' };
-  try {
-    const raw = await exifr.parse(file, { reviveValues: false });
-    const stamp = exifStamp(raw?.DateTimeOriginal || raw?.CreateDate || raw?.DateTime);
-    const off = String(raw?.OffsetTimeOriginal || raw?.OffsetTime || '').match(/^([+-])(\d{2}):?(\d{2})$/);
-    if (stamp && off) { // shot in another time zone: convert the absolute time to New York time
-      const [y, mo, d, h, mi, s] = stamp.split(/[-T:]/).map(Number);
-      const mins = (off[1] === '-' ? -1 : 1) * (Number(off[2]) * 60 + Number(off[3]));
-      out.when = toLocalInput(new Date(Date.UTC(y, mo - 1, d, h, mi, s) - mins * 60000));
-    } else out.when = stamp;
-    if (out.when) out.source = 'photo';
-    const hasTags = raw && ('GPSLatitude' in raw || 'GPSLongitude' in raw || 'latitude' in raw);
-    const ok = raw && isFinite(raw.latitude) && isFinite(raw.longitude) && !(raw.latitude === 0 && raw.longitude === 0);
-    if (ok) { out.lat = raw.latitude; out.lon = raw.longitude; const e = Number(raw.GPSHPositioningError); if (isFinite(e) && e > 0) out.acc = e; }
-    else if (hasTags) out.gpsBlanked = true;
-  } catch {}
-  return out;
+  try { return TTQueue.metaFromExif(await exifr.parse(file, { reviveValues: false })); }
+  catch { return TTQueue.metaFromExif(null); }
 }
 // street signs in the photo -> intersection, when the photo has no GPS
 let xings = null;
@@ -678,7 +836,7 @@ async function fromGallery(file, via) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
   if (!bmp) { toast('Could not open that photo.'); return; }
   const c = canvasFrom(bmp, 2400);
-  lastShot = { canvas: c, box: null };
+  lastShot = { canvas: c, box: null, full: bmp };
   draft = newReport('bike_lane', { place, lat: gps?.lat, lon: gps?.lon, observedAt: when, thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7), fix: gps ? { acc: gps.acc, ts: gps.ts, source: gps.src } : null });
   draft.timeSource = meta.when ? 'photo' : 'file';
   draft.locSource = gps ? gps.src : '';
@@ -699,8 +857,114 @@ async function fromGallery(file, via) {
       renderResult(); pickFollowUp(false);
     });
   }
-  go('result'); readShot(c);
+  go('result'); readShot(bmp);
 }
+
+// ---------- photo queue: ride now, report later ----------
+// Several photos from the picker (or shared to the app) become queued drafts, one car each. Nothing is sent here:
+// each car's text opens only from its own tap on the review screen, and you press Send in Messages.
+let qCtx = null;            // the walk-through: { id, total, done, skipped:Set, awaiting }
+let qRun = null;            // while photos are being read: { i, n }
+const queued = () => TTQueue.queuedOf(store.all());
+function openPicked(files, via) {
+  const imgs = files.filter(f => !/^video\//.test(f.type));
+  if (files.length === 1 || imgs.length <= 1) return fromGallery(imgs[0] || files[0], via);
+  queueFiles(imgs);
+}
+// one photo -> a queued draft (the same reads as fromGallery, minus the live-screen steps)
+async function prepareQueued(file) {
+  const meta = await photoMeta(file);
+  let gps = meta.lat != null ? { lat: meta.lat, lon: meta.lon, src: 'photo', acc: meta.acc, ts: 0 } : null;
+  const when = meta.when || toLocalInput(new Date(file.lastModified || Date.now()));
+  const fresh = !!meta.when && Date.now() - fromLocalInput(meta.when) < 15 * 60 * 1000;
+  if (!gps && fresh && here.lat != null && Date.now() - here.ts < 60000) gps = { lat: here.lat, lon: here.lon, src: 'current', acc: here.acc, ts: here.ts };
+  const place = gps ? await reverseGeocode(gps.lat, gps.lon) : null;
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+  if (!bmp) return null;
+  const c = canvasFrom(bmp, 2400);
+  const r = newReport('bike_lane', { place, lat: gps?.lat, lon: gps?.lon, observedAt: when, thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7), fix: gps ? { acc: gps.acc, ts: gps.ts, source: gps.src } : null });
+  r.timeSource = meta.when ? 'photo' : 'file'; r.locSource = gps ? gps.src : ''; r.gpsBlanked = meta.gpsBlanked; r.fromPhoto = true; r.status = 'queued';
+  const test = window.__curbTest?.readPlate; // tests name the plate: the fixture images are test patterns, not cars
+  if (test) { const p = test(file); if (p) r.plate = p; }
+  else {
+    try { const res = await ocr.read(await createImageBitmap(bmp), { maxSide: 1600, zoom: true }); if (res.plate && res.score >= 3.4) { r.plate = res.plate; r.plateUnsure = !TTReport.plateSureAlone(res); if (res.rivals) r.plateNote = 'rivals'; if (res.state) r.plateState = res.state; } } catch {}
+  }
+  return { r, canvas: c };
+}
+async function queueFiles(files) {
+  if (qRun) { toast('Still reading the last photos.'); return; }
+  const list = [...files].sort((a, b) => (a.lastModified || 0) - (b.lastModified || 0)); // earliest first: later shots of a car become its re-checks
+  qCtx = null; qRun = { i: 0, n: list.length }; go('queue'); renderQueue();
+  const out = await TTQueue.ingest(list, {
+    prepare: prepareQueued,
+    list: queued,
+    progress: (i, n) => { if (qRun) { qRun.i = i; qRun.n = n; } if (currentView === 'queue') renderQueue(); },
+    add: async ({ r, canvas }) => { await keepPhoto(r, canvas); await store.save(r); },
+    merge: async (base, { r, canvas }) => {
+      const b = store.get(base.id), n = (b.rechecks || []).length + 1, key = `${b.id}#k${n}`;
+      const kept = await keepPhoto({ ...b, plate: r.plate || b.plate, observedAt: r.observedAt }, canvas, key);
+      b.rechecks = [...(b.rechecks || []), TTQueue.recheckOf(b, r, kept ? key : '', canvasFrom(canvas, 240).toDataURL('image/jpeg', 0.6))];
+      await store.save(b);
+    },
+  });
+  qRun = null; if (window.__curbTest) window.__curbTest.queue = out;
+  if (!out.added.length && !out.merged.length) toast('Could not open those photos.');
+  if (currentView === 'queue') renderQueue();
+  updateQueueNav();
+}
+function updateQueueNav() { const n = queued().length, a = $('#nav-queue'); a.hidden = !n && !qRun; a.textContent = n ? `Queue (${n})` : 'Queue'; }
+function renderQueue() {
+  const el = $('#view-queue'), items = queued(), car = qCtx && qCtx.awaiting && store.get(qCtx.awaiting);
+  el.innerHTML = `<div class="card"><h2>Photo queue (${items.length})</h2>
+    ${qRun ? `<p class="notice small" role="status">Reading photo ${Math.min(qRun.i + 1, qRun.n)} of ${qRun.n}…</p>` : ''}
+    ${car ? `<p class="notice small" role="status">Messages opened for ${esc(car.plate || 'the car')}. Press Send there, then come back: the next car opens here. Nothing was sent by this app.</p>` : ''}
+    ${!items.length && !qRun ? '<p>Nothing waiting. Choose several photos on the Report page to queue them.</p>' : ''}
+    <div class="list">${items.map((r, i) => {
+      const stops = TTQueue.stopsFor(r), more = (r.rechecks || []).length;
+      return `<div class="item q"><div class="qhead"><img src="${r.thumb}" alt="">
+        <div><div><b class="mono">${esc(r.plate || 'No plate read')}</b> · ${esc(r.street ? where(r) : 'No address yet')}</div>
+        <div class="small muted">${esc(fmtWhen(r.observedAt))}${more ? ` · +${more} later photo${more > 1 ? 's' : ''}` : ''}</div>
+        <div class="small ${stops.length ? 'muted' : ''}">${stops.length ? esc(stops[0]) + (stops.length > 1 ? ` (+${stops.length - 1})` : '') : 'Ready: one tap opens the text'}</div></div></div>
+        <div class="row"><button class="btn small${i === 0 ? ' primary' : ''}" type="button" data-q="open" data-id="${esc(r.id)}">Review</button><button class="btn small" type="button" data-q="drop" data-id="${esc(r.id)}">Discard</button></div></div>`;
+    }).join('')}</div>
+    <div class="row"><button class="btn primary" type="button" data-q="start"${items.length ? '' : ' disabled'}>Review first car</button><button class="btn" type="button" data-q="add">Add photos</button></div>
+    <p class="tip">Each car gets its own text and its own Send. Photos of one plate within 10 minutes and 50 m become one report, with the later photos kept as re-checks.</p></div>`;
+}
+// open one queued draft on the usual check-and-send screen
+function openQueued(id) {
+  const r = store.get(id); if (!r) { renderQueue(); return; }
+  if (!qCtx) qCtx = { id, total: queued().length, done: 0, skipped: new Set(), awaiting: null };
+  qCtx.id = id; qCtx.awaiting = null;
+  delete r._pick; r.fromPhoto = true; draft = r; lastShot = null; go('result');
+}
+function nextQueued() {
+  const left = queued().filter(r => !(qCtx && qCtx.skipped.has(r.id)) && (!qCtx || r.id !== qCtx.id));
+  if (left.length) { openQueued(left[0].id); return; }
+  const skipped = qCtx && qCtx.skipped.size; qCtx = null; draft = null;
+  toast(skipped ? 'End of the queue. Skipped cars stay in it.' : 'Queue done.'); go(queued().length ? 'queue' : 'log');
+}
+function queueAdvance(kind) { // 'skip' | 'drop' | 'sent'
+  if (!qCtx) return;
+  const id = qCtx.id; qCtx.done++;
+  if (kind === 'skip') qCtx.skipped.add(id);
+  if (kind === 'drop') { store.remove(id); draft = null; }
+  if (kind === 'sent') { qCtx.awaiting = id; draft = null; go('queue'); renderQueue(); return; } // the next car waits for the page to come back
+  nextQueued();
+}
+// a text was opened for the draft on screen; leaves it to the user to press Send, then to return here
+function queueSent() { if (qCtx && draft && draft.id === qCtx.id) { queueAdvance('sent'); return true; } return false; }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && qCtx && qCtx.awaiting) { qCtx.awaiting = null; nextQueued(); } });
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-q]'); if (!b) return;
+  const k = b.dataset.q, id = b.dataset.id;
+  if (k === 'start') { qCtx = null; const first = queued()[0]; if (first) openQueued(first.id); }
+  if (k === 'open') { qCtx = null; openQueued(id); }
+  if (k === 'drop') { store.remove(id); toast('Discarded'); renderQueue(); updateQueueNav(); }
+  if (k === 'add') $('#btn-pick').click();
+  if (k === 'skip') queueAdvance('skip');
+  if (k === 'discard') queueAdvance('drop');
+  if (k === 'back') { qCtx = null; draft = null; go('queue'); }
+});
 
 // ---------- idling (DEP reward) ----------
 let idle = null;
@@ -868,7 +1132,7 @@ function renderLog() {
     ${list.length ? '' : '<div class="card"><p>Nothing yet. Each report you text or file is saved here, on this phone only, with its 311 number and what happened.</p></div>'}
     <div class="list">${list.map(r => {
       const v = r.kind === 'idling' ? 'Idling truck (DEP)' : (VMAP[r.violation]?.label || 'Report');
-      const st = { opened: r.channel === 'web' ? '311 website opened, not confirmed' : 'Text opened, not confirmed sent', texted: 'Texted 311', web: 'Filed on 311 website', logged: 'Saved only', draft: 'Draft' }[r.status] || r.status;
+      const st = { opened: r.channel === 'web' ? '311 website opened, not confirmed' : 'Text opened, not confirmed sent', texted: 'Texted 311', web: 'Filed on 311 website', logged: 'Saved only', draft: 'Draft', queued: 'In the photo queue, not reported' }[r.status] || r.status;
       const cls = /Ticketed|Summons|Upheld|Reward/.test(r.outcome) ? 'ok' : /Gone|no action|Rejected|Dismissed/.test(r.outcome) ? 'bad' : 'warn';
       return `<button class="item" type="button" data-open="${esc(r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : '<span class="ph"></span>'}<span><span class="t">${esc(v)}</span><br><span class="s">${esc([r.plate && `${r.plate} ${r.plateState}`, fmtWhen(r.observedAt)].filter(Boolean).join(' · '))}</span><br><span class="s">${esc(where(r))}</span><span class="chips" style="margin-top:4px"><span class="chip">${esc(st)}</span><span class="chip ${cls}">${esc(r.outcome || 'Waiting')}</span>${cityChip(r)}${r.ref ? `<span class="chip mono">${esc(r.ref)}</span>` : ''}</span></span></button>` + (openId === r.id ? editorHTML(r) : '');
     }).join('')}</div>`;
@@ -878,7 +1142,7 @@ function renderLog() {
 function editorHTML(r) {
   const outs = r.kind === 'idling' ? IDLE_OUTCOMES : OUTCOMES;
   return `<div class="card">
-    <div class="grid2"><label class="f" for="e-ref">${r.kind === 'idling' ? 'DEP complaint #' : '311 number'}<input id="e-ref" class="mono" value="${esc(r.ref || '')}"></label>
+    <div class="grid2"><label class="f" for="e-ref">${r.kind === 'idling' ? 'DEP complaint #' : '311 number'}<input id="e-ref" class="mono" value="${esc(r.ref || '')}"${r.kind === 'idling' ? '' : ' placeholder="311-12345678"'} autocomplete="off"></label>
     <label class="f" for="e-out">What happened<select id="e-out">${outs.map(o => `<option${(r.outcome || 'Waiting') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label></div>
     <label class="f" for="e-notes">Notes${r.kind === 'idling' ? ' (summons #, reward amount)' : ''}<input id="e-notes" value="${esc(r.notes || '')}"></label>
     ${r.status === 'opened' ? `<div class="notice warn small">${r.channel === 'web' ? 'The 311 website was opened' : 'Messages was opened'} ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}, but the app can't see whether you pressed ${r.channel === 'web' ? 'Submit' : 'Send'}. Paste the 311 number, or tap "I sent it".</div>` : ''}
@@ -887,7 +1151,7 @@ function editorHTML(r) {
       ${(r.rechecks || []).length ? `<div class="rechecks">${r.rechecks.map((k, i) => `<figure><img src="${k.thumb}" alt="Re-check photo"><figcaption>${esc(fmtClock(new Date(k.at)))}${k.plate ? ` · ${esc(k.plate)}` : ''}${k.photo ? ` <button class="btn small" type="button" data-log="kphoto" data-k="${i}" data-id="${esc(r.id)}">Save</button>` : ''}</figcaption></figure>`).join('')}</div>` : ''}
       <div class="row"><button class="btn small" type="button" data-log="city" data-id="${esc(r.id)}">Check the city's record</button><button class="btn small" type="button" data-log="recheck" data-id="${esc(r.id)}">Still there? Take a photo</button></div>
       <p class="tip">If NYPD closes it as gone or fixed and the car is still there, a photo taken after the closing time is your proof.</p></div>` : ''}
-    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Open again</button>` : ''}<a class="btn small" href="https://portal.311.nyc.gov/check-status/" target="_blank" rel="noopener">Check status on 311</a><button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
+    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Edit and resend</button>` : ''}<a class="btn small" href="https://portal.311.nyc.gov/check-status/" target="_blank" rel="noopener">Check status on 311</a><button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
   </div>`;
 }
 document.addEventListener('click', e => {
@@ -1000,7 +1264,7 @@ async function recheck(r) {
   if (!bmp) { toast('Could not open that photo.'); return; }
   const c = canvasFrom(bmp, 1600);
   let plate = '';
-  try { const res = await ocr.read(await createImageBitmap(c), { maxSide: 1600, zoom: true }); if (res.plate && res.score >= 3.4) plate = res.plate; } catch {}
+  try { const res = await ocr.read(await createImageBitmap(bmp), { maxSide: 1600, zoom: true }); if (res.plate && res.score >= 3.4) plate = res.plate; } catch {}
   const n = (r.rechecks || []).length + 1, key = `${r.id}#k${n}`;
   const caption = { ...r, plate: plate || '', observedAt: toLocalInput(at) };
   const kept = await keepPhoto(caption, c, key);
@@ -1067,26 +1331,82 @@ async function renderStorage() {
   const e = await store.estimate(), mb = x => x == null ? '?' : (x / 1e6 < 10 ? (x / 1e6).toFixed(1) : Math.round(x / 1e6));
   el.textContent = `Your reports and their photos are stored on this phone, in this browser only (${e.backend === 'indexeddb' ? 'IndexedDB' : 'browser storage'}), never on a server: ${e.reports} report${e.reports === 1 ? '' : 's'}, ${mb(e.usage)} MB used of about ${mb(e.quota)} MB this browser allows. `
     + (e.persisted ? 'The browser has agreed not to clear it on its own.' : 'The browser may clear it if the phone runs low on space' + (isIOS() ? ', and Safari deletes it after 7 days without use unless TattleTale is on your home screen.' : '.'))
-    + ' Other pages on this website share the same browser storage area, so download the CSV and photos you want to keep.';
+    + ' Other pages on this website share the same browser storage area, so save a copy of what you want to keep.';
+}
+
+// ---------- a copy of everything, out and back in (lib/backup.js) ----------
+function bindBackup() {
+  const ex = $('#bk-export'), im = $('#bk-import'), file = $('#bk-file'), st = $('#bk-status'); if (!ex) return;
+  const say = m => { st.textContent = m; };
+  ex.onclick = async () => {
+    if (!store.all().length) { say('Nothing to save yet.'); return; }
+    ex.disabled = true; say('Putting the copy together…');
+    try {
+      const x = await TTBackup.buildExport(store, { toCSV: TTReport.toCSV, from: location.origin + location.pathname });
+      const f = new File([x.blob], x.name, { type: 'application/zip' });
+      let shared = false;
+      if (!window.__curbTest && isPhone() && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); shared = true; } catch (e) { if (e?.name === 'AbortError') { say('Not saved: you closed the share sheet.'); return; } } }
+      if (!shared) download(x.blob, x.name);
+      say(`Copy made ${fmtClock(new Date())}: ${x.reports} report${x.reports === 1 ? '' : 's'}, ${x.photos} photo${x.photos === 1 ? '' : 's'}, ${(x.blob.size / 1e6).toFixed(1)} MB, in ${x.name}.${x.missing ? ` ${x.missing} photo${x.missing === 1 ? '' : 's'} could not be read.` : ''}`);
+    } catch (e) { say(`The copy was not made: ${e.message}`); }
+    finally { ex.disabled = false; }
+  };
+  im.onclick = () => file.click();
+  file.onchange = async () => {
+    const f = file.files[0]; file.value = ''; if (!f) return;
+    im.disabled = true; say('Reading the copy…');
+    try { const o = await TTBackup.importZip(store, f); say(TTBackup.summary(o)); renderStorage(); }
+    catch (e) { say(`Nothing was brought in. ${e.message}`); }
+    finally { im.disabled = false; }
+  };
+}
+
+// ---------- About: what this phone's camera gives, and the bad reads kept for testing ----------
+async function renderReader() {
+  const el = $('#cam-facts'); if (!el) return;
+  const f = cam.facts || {};
+  el.textContent = f.video ? `This phone's camera, as the app got it: lens "${f.lens}" (${f.lenses} rear lens${f.lenses === 1 ? '' : 'es'} listed), video ${f.video}, focus ${f.focus}, zoom ${f.zoom}, light ${f.torch}, full-size photo ${f.still}, last read ${f.read || 'not timed yet'}.` : 'Turn the camera on once (Report) and this line shows what your phone gives the app: resolution, zoom, light.';
+  $('#set-still').checked = settings.still !== false;
+  const n = await misses.count(), mb = n ? (await misses.bytes()) / 1e6 : 0;
+  $('#miss-note').textContent = n ? `${n} bad read${n === 1 ? '' : 's'} kept on this phone (${mb.toFixed(1)} MB). They stay here until you save or delete them.` : 'No bad reads kept. On the check screen, "Bad read" keeps the picture and what the reader said, on this phone only.';
+  $('#miss-export').disabled = $('#miss-clear').disabled = !n;
+}
+function bindReader() {
+  const ex = $('#miss-export'); if (!ex) return;
+  $('#set-still').onchange = e => { settings.still = e.target.checked; saveSettings(); };
+  ex.onclick = async () => {
+    ex.disabled = true;
+    try {
+      const x = await misses.exportZip(TTBackup.zipStore); if (!x) return;
+      const f = new File([x.blob], x.name, { type: 'application/zip' }); let shared = false;
+      if (!window.__curbTest && isPhone() && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); shared = true; } catch (e) { if (e?.name === 'AbortError') return; } }
+      if (!shared) download(x.blob, x.name);
+      $('#miss-note').textContent = `Saved ${x.count} bad read${x.count === 1 ? '' : 's'} as ${x.name}. The file holds pictures of real plates: keep it private.`;
+    } catch (e) { $('#miss-note').textContent = `Not saved: ${e.message}`; }
+    finally { ex.disabled = false; }
+  };
+  $('#miss-clear').onclick = async e => { const b = e.currentTarget; if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete'; return; } b.dataset.confirm = ''; b.textContent = 'Delete them'; await misses.clear().catch(() => {}); renderReader(); };
 }
 
 // ---------- routing ----------
 let currentView = 'report';
-const VIEWS = ['report', 'result', 'idling', 'log', 'stats', 'about'];
+const VIEWS = ['report', 'result', 'queue', 'idling', 'log', 'stats', 'about'];
 function go(v) { if (location.hash !== '#' + v) location.hash = v; else route(); }
 function route() {
   const h = (location.hash || '#report').slice(1); let v = VIEWS.includes(h) ? h : 'report';
   if (v === 'result' && !draft) v = 'report';
   currentView = v;
   for (const x of VIEWS) $('#view-' + x).hidden = x !== v;
-  for (const x of ['report', 'idling', 'log', 'stats', 'about']) { const a = $('#nav-' + x); if (x === v || (v === 'result' && x === 'report')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+  for (const x of ['report', 'queue', 'idling', 'log', 'stats', 'about']) { const a = $('#nav-' + x); if (x === v || (v === 'result' && x === 'report')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   if (v === 'report') { if (settings.camOK && !cam.on) startCamera(); else if (cam.on) scanLoop(); }
   else if (v !== 'result') stopCamera();
   if (v === 'result') renderResult(); else $('#view-result').innerHTML = '';
   if (v === 'idling') renderIdling();
+  if (v === 'queue') renderQueue();
+  updateQueueNav();
   if (v === 'log') renderLog();
   if (v === 'stats') renderStats();
-  if (v === 'about') renderStorage();
+  if (v === 'about') { renderStorage(); renderReader(); }
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
@@ -1096,18 +1416,23 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 $('#vgrid').innerHTML = VIOLATIONS.slice(0, 7).map((v, i) => `<button class="vbtn${i === 0 ? ' main' : ''}" type="button" data-v="${v.key}">${esc(v.btn)}</button>`).join('');
 $('#vgrid').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) onViolationTap(b.dataset.v); });
 $('#btn-start').onclick = async () => { startLocation(); await startCamera(); };
-$('#btn-pick').onclick = async () => { const f = await pickMedia('image'); if (f) fromGallery(f, 'picker'); };
+$('#btn-pick').onclick = async () => { const fs = await pickMedia('image', true); if (fs?.length) openPicked(fs, 'picker'); };
 async function takeShared() {
   try {
-    const c = await caches.open('tt-share'); const r = await c.match('shared-media'); if (!r) return;
-    await c.delete('shared-media');
-    const blob = await r.blob();
-    const f = new File([blob], decodeURIComponent(r.headers.get('x-name') || 'shared'), { type: blob.type || r.headers.get('content-type') || '', lastModified: Number(r.headers.get('x-modified')) || Date.now() });
-    fromGallery(f, 'share');
+    const c = await caches.open('tt-share'), files = [];
+    for (const k of ['shared-media', ...Array.from({ length: 60 }, (_, i) => 'shared-media-' + i)]) { // 'shared-media' is the key the old worker used
+      const r = await c.match(k); if (!r) continue;
+      await c.delete(k);
+      const blob = await r.blob();
+      files.push(new File([blob], decodeURIComponent(r.headers.get('x-name') || 'shared'), { type: blob.type || r.headers.get('content-type') || '', lastModified: Number(r.headers.get('x-modified')) || Date.now() }));
+    }
+    if (files.length) openPicked(files, 'share');
   } catch {}
 }
 $('#set-review').checked = !!settings.review;
 bindAI();
+bindBackup();
+bindReader();
 $('#set-review').onchange = e => { settings.review = e.target.checked; saveSettings(); };
 if (settings.camOK) startLocation();
 if (navigator.permissions?.query) navigator.permissions.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted') startLocation(); }).catch(() => {});

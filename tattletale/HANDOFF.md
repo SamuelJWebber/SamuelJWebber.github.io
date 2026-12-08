@@ -1,97 +1,124 @@
 # HANDOFF: TattleTale NYC (`/tattletale/`)
 
-Written 2026-11-30 by the cloud session for WO-R2-TATTLETALE-1. The site-wide HANDOFF is `../HANDOFF.md`;
-this file covers the app only. Rewrite it, don't append. This folder is published: nothing personal here.
+Written 2026-12-08 by a Claude Code session: the "finish" brief of 12-07, then the 12-08 priority (plates misread or
+not found on the phone). The site-wide HANDOFF is `../HANDOFF.md`. Rewrite this file, don't append. Nothing personal.
 
-## State
-- Branch `claude/tt-r2-1` of `SamuelJWebber.github.io`. Not merged: merging to `main` publishes the live
-  app and is Sam's call. `main` still serves the old app (sw `tt-v4`).
-- `SamuelJWebber/tattletale-nyc` did not exist when this was written, so the work sits here under `tattletale/`.
+## State on 2026-12-08
+- Live on `main`: WO-1 only (`tattletale/` last changed at 88ef3ab, sw `tt-v5`). Nothing here is merged; no PR is open.
+- Newest branch: **`claude/tt-plates-1`** (sw `tt-v12`) = `claude/tt-all-1` + the plate work. It changes only
+  `tattletale/` and merges into `main` cleanly. `claude/tt-all-3` = the same + the parked Stats split.
+  A merge publishes.
+- Every number here is from fixtures or a laptop, **not from a phone**. Nothing was sent to 311.
 
-## What WO-R2-TATTLETALE-1 changed
-- `lib/report.js` (new, pure): violations, `where`, `smsBody`, `webDescription`, `sendGate`, status rules,
-  SR-number parsing, city query URLs, `cityRecord`, `cityMismatch`, `toCSV`. It sets `window.TTReport` and,
-  under Node, `module.exports`.
-- `lib/store.js` (new): IndexedDB database `tt-tattletale` with stores `tt-reports` (keyPath `id`) and
-  `tt-photos` (blobs keyed `<id>`; re-check photos `<id>#k<n>`). The app reads an in-memory copy, so
-  `store.all()` stays synchronous. On first start it moves `curb.reports.v1` in, then deletes that key, and
-  only after the IndexedDB transaction completes. An unreadable key is left alone. It asks
-  `navigator.storage.persist()` on the first save and drops photos with no report on start. Without
-  IndexedDB it falls back to the old localStorage key. There is no 400-report cap any more.
-- **Location gate.** One tap and quick pick send without review only when the fix behind the block has
-  `acc <= 25` m, is at most 15 s old at capture and is within 40 m of the centerline match. Otherwise the
-  review screen opens with warn lines. The watcher re-geocodes on every fix (`here.placeAt` = that fix), and
-  the chip shows `GPS ±N m` when the fix is rough. Reports store `acc`, `locAt`, `locMatchM`, `locSource`.
-  A photo's own EXIF GPS is judged on `GPSHPositioningError` and the map match, not on age. **Unverified on
-  Sam's phone:** if Samsung photos lack `GPSHPositioningError`, every shared or chosen photo stops on review
-  ("The photo doesn't record how accurate its GPS was"). That is the strict reading of the order. Loosen
-  it only on Sam's word.
-- **Photo.** The full frame (at most 1920 px, JPEG 0.85) with a caption strip underneath (plate, block, NY
-  time) is saved for the one-tap, gallery and re-check paths. The caption is redrawn at send if the plate or
-  block changed. "Save photo" sits on the sent bar and in the My reports editor; re-checks have their own
-  Save. It uses `navigator.share({files})` where `canShare` allows, else a download. The text ends
-  "I have a photo." only when the blob saved, otherwise "Photo not kept." A hand-edited message loses a
-  false claim at send.
-- **Status.** Opening Messages sets `opened` (`channel: 'sms'`). The 311-website path also sets `opened`
-  (`channel: 'web'`), and its modal now asks "I submitted it" / "Not yet". This goes one step past the order,
-  which only named Messages: copying the description proves no submission either. A report becomes
-  `texted`/`web` when an SR number is saved, "I sent it" is tapped, or the city lookup matches by SR number.
-  Stats count only `texted` and `web`, with opened shown as "+N opened, not confirmed". Migrated `texted` rows
-  without a ref become `opened`.
-- **City record.** With an SR number, the lookup asks for `unique_key=<digits>` alone (SODA simple filter,
-  no descriptor, radius or time). It stores `descriptor`, `incident_address`, `cross_street_1/2`, `created`,
-  the point, and `match: 'sr'`. A warn line appears when the descriptor or complaint type differs, or the
-  point is more than 150 m from the report. Without a ref it keeps the nearest-match fallback, labelled
-  "Possible match, not confirmed", and that never fills in the outcome. Fixed an old bug on the way:
-  `311-12345678` used to become `31112345678`; now it is `12345678`.
-- CSV adds `channel`, `acc`, `locSource`, `photo`, `match`, `city_descriptor`, `city_address`.
-- About gains the gate and photo text and a storage line (reports count, MB used of the quota, whether
-  persisted, Safari's 7-day rule). It also says other pages on this origin share the storage area.
-- `sw.js` VERSION `tt-v5`, SHELL gains `lib/report.js` and `lib/store.js`. Path, manifest scope and file
-  names are unchanged.
+## Plate numbers
+OpenALPR's US photos (222, mostly California; plate 63 to 141 px wide, about what a phone sees at 3 to 6 m), one
+laptop, `tools/bench`. Before = the general text reader alone (as live today). After = this branch.
 
-## Tests (2026-11-30, Linux cloud box; fixture-proven, not seen live)
-- `cd tools/tests && npm install && node --test`: 25 pass. They cover gate cases (acc 60, a 20-second-old
-  fix, the edges, unknown values, EXIF), the message with and without a photo, status migration, SR parsing,
-  the SR-only URL, the Posted Parking Sign Violation vs Blocked Bike Lane mismatch line, a place mismatch,
-  nearest-match labelling, CSV columns, migration of 300 reports (key gone), 500 reports × 200 KB photo,
-  photo delete and orphans, persist-once, and the localStorage fallback. fake-indexeddb has no quota, so the
-  500-photo test there proves the code path only.
-- `node tools/tests/flow.playwright.mjs` (from `tattletale/`): 7 pass in headless Chromium, with a fake
-  camera, Playwright geolocation, and every non-localhost request aborted. It covers migration in a real
-  browser, a one-tap send with the photo kept (status `opened`), "I sent it" → `texted`, the ±60 m gate
-  stopping on review with no text opened, My reports labels and Save photo, the About storage line, and
-  500 × 200 KB photos in Chromium's IndexedDB (116 MB of a ~10.8 GB desktop quota; not a phone's quota). The
-  live plate read is injected (`cam.live`), because the fake camera shows a test pattern.
-- Pages tests: `python -m unittest discover -s tests -v` from the repo root, 10 OK.
-- Not tested: a real phone, real 311 replies, the real SODA response for `unique_key=`, iOS Safari, the
-  share sheet with files.
+| 222 photos as they are | Exactly right | Wrong | No read | One tap | Wrong among one-tap | Median read |
+| --- | --- | --- | --- | --- | --- | --- |
+| Before, chosen photo | 116 (52.3%) | 20 (9.0%) | 86 | 94 | 5 (5.3%; 95% range 2.3 to 11.9%) | 7.1 s |
+| **After, chosen photo** | **197 (88.7%)** | 22 (9.9%) | 3 | 86 | **1 (1.2%; 0.2 to 6.3%)** | 0.3 s |
+| Before, live stand-in (two frames) | 115 (51.8%) | 14 (6.3%) | 93 | 98 | 4 (4.1%; 1.6 to 10.0%) | |
+| **After, live stand-in** | **196 (88.3%)** | 23 (10.4%) | 3 | 84 | **1 (1.2%; 0.2 to 6.4%)** | 0.6 s |
 
-## Live check for Sam (after the merge, on the phone)
-1. Open `/tattletale/` once online so `tt-v5` installs (an installed app may need one close and reopen).
-   My reports should still list every old report. Ones that only opened Messages now say "Text opened, not
-   confirmed sent".
-2. **Text path:** at a real violation, camera on, tap the violation. If it stops on review with a GPS line,
-   that is the gate; tap Text 311. Press Send in Messages. Back in the app the report reads "opened".
-   When 311 texts back the SR number, paste it into the sent bar or My reports: it turns "Texted 311".
-3. **Photo path:** for a second car, take a photo with the camera app, then "Choose a photo", pick the
-   violation, check and send it the same way. Paste its SR number.
-4. **Web path (optional third):** "Let me check before texting", then Use the 311 website, submit there,
-   tap "I submitted it", and paste the SR number from 311's confirmation.
-5. In My reports, open each one and tap Save photo: the photo should have the plate, block and time strip.
-6. The next day, open My reports (or tap "Check the city's record"). The city line should say "Matched by
-   your 311 number". If 311 filed the text under another descriptor or address, the warn line says so.
-   That answers whether texting 311 files cleanly.
+Phone-like versions of 45 of those photos (made from the same pixels, not phone photos), chosen-photo path,
+exactly right / wrong / no read, then one-tap count and wrong among them:
 
-## Port to tattletale-nyc after round-1 WO-2
-    git format-patch main..claude/tt-r2-1 --relative=tattletale -o /tmp/tt-r2-1
-    # in tattletale-nyc:
-    git am --directory=dist /tmp/tt-r2-1/*.patch
-Tests then belong in the top-level `tests/`, which is never published: move `dist/tools/tests/` there and
-fix the two `../../lib/` paths.
+| Version | Before | After |
+| --- | --- | --- |
+| Further away (60% size) | 20 / 6 / 19; one tap 15, 3 wrong | 39 / 5 / 1; one tap 13, 0 wrong |
+| Further still (45% size) | 12 / 7 / 26; one tap 10, 1 wrong | 31 / 9 / 5; one tap 10, 1 wrong |
+| From the side (about 45 degrees) | 14 / 6 / 25; one tap 6, 2 wrong | 43 / 1 / 1; one tap 8, 0 wrong |
+| A moving phone (10 px smear) | 7 / 1 / 37; one tap 6, 0 wrong | 9 / 3 / 33; one tap 6, 0 wrong |
+| Dusk | 24 / 5 / 16; one tap 18, 2 wrong | 37 / 3 / 5; one tap 15, 0 wrong |
+| Night | 8 / 4 / 33; one tap 7, 1 wrong | 10 / 7 / 28; one tap 5, 0 wrong |
+| All six (270) | 85 / 29 / 156; one tap 62, 9 wrong | 169 / 28 / 73; one tap 57, 1 wrong |
 
-## Open, not in this order
-- WO-R2-TATTLETALE-2 (batch queue) and -3 (station-house split in Stats) are not started.
-- `bus` and `posted_sign` still share `Posted Parking Sign Violation` (WO-3).
-- Storage stays per origin: any script on `samueljwebber.github.io` can read it. Only the move to its own
-  origin fixes that.
+- **The bar** (under 2% wrong among one-tap plates): before 5 of 94 (5.3%), a miss. After 1 of 86 (1.2%) on the
+  photos and 1 of 57 on the phone-like versions: 2 of 143 in all (1.4%; before 14 of 156, 9.0%). Under 2% as a
+  figure, not yet shown: that takes 189 one-tap plates with none wrong. "Wrong" in the tables includes plates
+  shown with a warning for checking. A smeared frame (9 of 45) and night (10 of 45) stay hard for any reader:
+  skipping smeared frames, the sharpest of three, zoom and Light are the answer there, and only a phone can show it.
+- The two one-tap misses after: a 5 read as B by both readers, and a V read as U at 45% size.
+- **One tap now needs:** the plate reader and the general reader read the same characters; the weakest is at least
+  80% likely; a known format; no second plate of similar size in view; on the live camera, a second frame that read
+  the same. Formats never change a character. Below 40% on the weakest character no plate is shown at all.
+- **Still no NY or NJ number.** No public set of them has typed plates under a usable licence without an account
+  (nearest: Roboflow `reported/license-plates-7rhxw`, MIT, needs a free account, which is Sam's).
+- **The app's own camera path, simulated** (a benchmark photo played as the camera, plate mid-frame), 30 scenes:
+  the plate shown was right in 27; 15 went out in one tap, none wrong, about 1.2 s after the camera saw the plate;
+  the 3 wrong ones (Z for 2, O for 0, 3 for E) all stopped on the check screen.
+
+## Why it failed on the phone (read from the code; no phone was in hand)
+1. The reader was handed the whole frame shrunk to 1280 px. A plate 5 m away is then 45 to 60 px wide and its
+   characters about 12 px tall: too small for a reader of general text.
+2. It asked the camera for 1920x1440, never for more, and never for a still: a tap read one video frame, sharp or not.
+3. It read parts of the frame the viewfinder does not show, so it could pick a car the rider was not looking at.
+4. A plate stayed "live" for 8 s, long enough to carry over to the next car. No zoom, no light, no sign of what it saw.
+5. The general text reader finds the right plate somewhere in its output for only 64% of these photos.
+
+## What changed (`claude/tt-plates-1`)
+- **Reader:** a plate detector (YOLOv9-t 384, open-image-models, MIT, 7.8 MB) finds the plate; a plate reader
+  (fast-plate-ocr CCT-S v2, MIT, 5.3 MB) reads it; the old reader reads the same crop as a second opinion and is the
+  fallback. The plate that is large and central wins, not the surest box. First download is now about 40 MB.
+- **Camera:** asks for 4K and continuous focus; reads only what the viewfinder shows, at full detail; skips smeared
+  frames; keeps the sharpest of three on a tap; takes a full-size still when a plate needs checking; pinch or 2x/3x
+  to zoom (the camera's own zoom where offered, else a crop); Light; Lens when several rear lenses are listed; tap to
+  focus; a box round the plate found; a plate read expires after 3 s.
+- **Bad read:** a button on the check screen keeps the picture, the reader's answer and the plate then typed, on the
+  phone only (`lib/misses.js`, its own database). About saves them as a .zip that `tools/bench` replays.
+- `tools/bench`: `--variants` (phone-like versions), `--reader text` (the old reader, for before and after).
+
+## Only a real phone can tell (Sam, S24 Ultra, Chrome). About > "The plate reader" prints what the camera gave
+1. The video size granted (4K asked), which lens, and whether Lens lists a telephoto one.
+2. Whether zoom is the camera's own (real detail) or absent, and whether Light works.
+3. Whether the full-size still arrives in 1.2 s, its size, and whether the preview stutters (switch in About).
+4. How long one read takes (About shows the last one; 0.3 to 0.6 s on the laptop) and whether the phone gets hot.
+5. Whether plates at 3 to 8 m, at dusk and at night are now found: tap "Bad read" on every miss, then save the .zip.
+
+## Branches, all on origin, none merged
+- `claude/tt-plates-1`: everything below plus plates. Or piece by piece: `tt-finish-1` (review fixes), `tt-r2-2b`
+  (photo queue), `tt-export-1` (copy out and in), `tt-bench-1` (benchmark), together as `tt-all-1`.
+- **Parked, needs a decision:** `tt-r2-3`, the Stats split (street complaints apart from seven police station
+  houses). WO-3's test fails for bike lanes (266 of 19,883 closed in under 5 minutes either way; 13 complaints near
+  the station houses). For Blocked Sidewalk it matters: 8.3% under 5 minutes overall, 0.56% on the street (the app's
+  own query, seen live 12-08). Recommended: yes. `tt-all-3` has it with everything else.
+
+## The other phone checks (only Sam)
+1. Send two or three real reports and paste the 311 numbers: does a text file the right complaint at the right
+   address? Never checked. Next day My reports should say "Matched by your 311 number" with no warning line.
+2. After a merge: three photos from one ride through "Choose photos" and the queue; About > "Save a copy".
+
+## Unverified
+- Everything on a real phone, above all the camera. iOS Safari was never run. NY and NJ plates.
+- The new models' licences are MIT for both projects; the detector's architecture (YOLOv9) has a GPL reference
+  implementation, and which code trained these weights is not stated upstream. Flagged, not resolved.
+- NYC Open Data answered 503 to 6 of 15 requests on 12-07/08; the live Stats page may be failing for riders at times.
+- The idling video flow and the 311 form link were not exercised. Fonts still load from Google.
+
+## Tests (2026-12-08, a Windows laptop, Chromium via Playwright 1.64.1; all pass)
+- `claude/tt-plates-1`: `node --test` 58, flow 17 steps, bench self-test OK. `claude/tt-all-3` (sw `tt-v13`): 67 and
+  18. Pages tests: 10 OK.
+- Earlier branches: `tt-finish-1` 25 / 9, `tt-r2-2b` 33 / 10, `tt-export-1` 36 / 8, `tt-bench-1` 32, `tt-r2-3`
+  34 / 8, `tt-all-1` 51 / 13, `tt-all-2` 60 / 14. On `tt-r2-2b`, `tt-export-1` and `tt-r2-3` the flow test still
+  uses Python's `http.server`, which drops connections under load: run it again if every step fails.
+- Setup: `cd tools/tests && npm install && npm install --no-save playwright && npx playwright install chromium`.
+
+## Its own home: the plan (nothing executed)
+Storage belongs to a web address, and on `samueljwebber.github.io` every dashboard's scripts can read the plates.
+1. **Sam:** create the private repo `tattletale-nyc` and choose an address. A second Pages repo with no custom domain
+   is the same origin, so it needs a domain or another host (Cloudflare Pages, Netlify): an account or a purchase.
+2. Agent: copy the `tattletale/` tree to the new repo's `dist/`, tests to a top-level `tests/`, add CI, deploy.
+3. `/tattletale/` stays as a mover page, not a redirect: only a page at the old address can read the old reports.
+   It offers "Save a copy of everything" (built) and links to the new address for "Bring in a saved copy".
+
+## Design only: a pooled record of "closed, and the car was still there" (no backend built)
+- New: prior work shows complaints rarely end in tickets; nobody counts closures that a later photo contradicts.
+- A row, sent only when the rider opts in per report: block (no house number, no GPS point), type sent and type 311
+  filed, 311's logged time, NYPD's closing time and text, the re-check (minutes after closing; still there, gone or
+  unclear; metres moved), the 311 number, a hash of the photo. Never a plate, a photo, an id or notes.
+- "Gone" re-checks are stored too, or there is no denominator. The pool never sees the photo: a row is a claim.
+- Where: a small write-only service that checks each row against NYC Open Data, keeps no IP addresses and
+  publishes a dated CSV a week later. Risks: a rider's rows are a commute diary (publish late, round times, show
+  the precinct until a block has several riders); a block and a time can point at one car without a plate.
+- Needs first: test 1 passed, the app at its own address, Sam's yes to running a service.

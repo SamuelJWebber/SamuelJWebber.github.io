@@ -1,23 +1,33 @@
 // Flow test in headless Chromium: node tools/tests/flow.playwright.mjs (from tattletale/).
-// Serves the app on localhost, fakes the camera and GPS, and drives it through window.__curbTest.
+// Serves the app on localhost from this process, fakes the camera and GPS, and drives it through window.__curbTest.
 // Synthetic only: an invented TST plate injected as the live read, a fake camera frame, a made-up GPS point.
 // No request leaves the machine: every non-localhost request is aborted, so nothing reaches 311 or NYC Open Data.
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import http from 'node:http';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
+import { exifJpeg } from './jpeg.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const PORT = 8000 + Math.floor(Math.random() * 900);
 const POINT = { latitude: 40.72260, longitude: -73.99820 }; // SoHo, Manhattan (the app maps it to Crosby St & Spring St)
 const results = [];
 const step = async (name, fn) => { const t = Date.now(); try { await fn(); results.push(['ok', name, Date.now() - t]); } catch (e) { results.push(['FAIL', name, Date.now() - t, e.message]); } };
 
-const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: APP, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 800));
+// A small static server in this process. Python's http.server, used before, refused connections on Windows when the
+// page, the service worker and the model loader all asked at once, and a whole run failed with "store is not defined".
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm', '.png': 'image/png', '.txt': 'text/plain' };
+const server = http.createServer((req, res) => {
+  const name = decodeURIComponent(new URL(req.url, 'http://x').pathname), file = path.resolve(APP, '.' + (name.endsWith('/') ? name + 'index.html' : name));
+  if (!(file + path.sep).startsWith(APP + path.sep)) { res.writeHead(403); res.end(); return; }
+  fs.readFile(file, (err, buf) => { if (err) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream' }); res.end(buf); });
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const PORT = server.address().port;
 const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 try {
   const ctx = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'] });
@@ -81,6 +91,103 @@ try {
     await page.click('[data-act="discard"]');
   });
 
+  await step('check screen: Text 311 sits above the edit fields; "I did not send it" keeps the report and its photo', async () => {
+    await page.evaluate(() => { window.__curbTest.sms = null; });
+    await injectPlate();
+    await page.click('#vgrid [data-v="crosswalk"]');
+    await page.waitForFunction(() => location.hash === '#result' && document.querySelector('#sms-link'), null, { timeout: 10000 });
+    const order = await page.evaluate(() => document.querySelector('#sms-link').compareDocumentPosition(document.querySelector('#r-plate')) & Node.DOCUMENT_POSITION_FOLLOWING);
+    assert.ok(order, 'the send button comes before the plate field');
+    await page.click('#sms-link');
+    await page.waitForSelector('#sent-undo');
+    const id = await page.evaluate(() => store.all().find(x => x.violation === 'crosswalk').id);
+    await page.click('#sent-undo');
+    const after = await page.evaluate(async id => { const r = store.get(id); return { status: r?.status, sentAt: r?.sentAt, photo: !!(await store.getPhoto(id)), bar: !!document.querySelector('#sent-bar') }; }, id);
+    assert.deepEqual(after, { status: 'logged', sentAt: undefined, photo: true, bar: false });
+  });
+
+  // ---- the camera path and the plate models ----
+  await step('camera: zoom buttons, the region the reader is given, and what the camera gave', async () => {
+    await page.evaluate(() => { location.hash = 'report'; });
+    await page.waitForFunction(() => cam.on && document.querySelectorAll('#vf-tools [data-zoom]').length >= 2, null, { timeout: 15000 });
+    const before = await page.evaluate(() => ({ r: visibleRegion(), vw: video.videoWidth, vh: video.videoHeight, facts: cam.facts }));
+    assert.ok(before.r.w <= before.vw && before.r.h <= before.vh && before.r.x >= 0 && before.r.y >= 0, JSON.stringify(before));
+    assert.match(before.facts.video, /^\d+x\d+$/);
+    await page.click('#vf-tools [data-zoom="2"]');
+    const after = await page.evaluate(() => ({ zoom: cam.zoom, digital: cam.digital, r: visibleRegion(), on: document.querySelector('#vf-tools [data-zoom="2"]').classList.contains('on'), saved: JSON.parse(localStorage.getItem('curb.settings.v1')).zoom }));
+    assert.equal(after.zoom, 2); assert.ok(after.on); assert.equal(after.saved, 2);
+    // a camera with no zoom of its own is cropped instead: the reader then gets half the width, at full detail
+    if (after.digital) assert.ok(Math.abs(after.r.w - before.r.w / 2) <= 2, `${after.r.w} vs ${before.r.w}`);
+    await page.click('#vf-tools [data-zoom="1"]');
+  });
+
+  await step('camera: a plate read expires after 3 s, and an unsure one stops on the check screen', async () => {
+    await page.evaluate(() => { cam.live = { plate: 'TST1234', state: 'NY', score: 5, agree: 2, unsure: false, ts: Date.now() - 3500 }; });
+    assert.equal(await page.evaluate(() => livePlate()), null, 'a read from 3.5 s ago is not this car any more');
+    await ctx.setGeolocation({ ...POINT, accuracy: 8 }); await fixWith(8); // a good fix, so the plate is the only reason to stop
+    await page.evaluate(() => { window.__curbTest.sms = null; cam.live = { plate: 'TST7777', state: 'NY', score: 5, agree: 1, unsure: true, ts: Date.now() }; });
+    await page.click('#vgrid [data-v="hydrant"]');
+    await page.waitForFunction(() => location.hash === '#result' && document.querySelector('#view-result .checks'), null, { timeout: 15000 });
+    const t = await page.evaluate(() => ({ sms: window.__curbTest.sms, checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent), cam: draft.camera }));
+    assert.equal(t.sms, null, 'no text opened for an unsure plate');
+    assert.ok(t.cam && /^\d+x\d+$/.test(t.cam.video), 'the report notes what the camera gave');
+    await page.waitForFunction(() => draft && !draft._reading, null, { timeout: 60000 });
+  });
+
+  await step('Bad read: keeps the picture and the reader\'s answer on the phone, takes the typed plate as the truth, exports a .zip', async () => {
+    await page.click('[data-act="badread"]');
+    await page.waitForFunction(() => draft && draft._missId, null, { timeout: 15000 });
+    await page.fill('#r-plate', 'TST7778');
+    await page.click('[data-act="save"]');
+    await page.waitForFunction(async () => { const l = await misses.list(); return l.length === 1 && l[0].truth === 'TST7778'; }, null, { timeout: 10000 });
+    const m = await page.evaluate(async () => { const [x] = await misses.list(); return { size: x.blob.size, type: x.blob.type, shown: x.shown, read: x.read, w: x.w, source: x.source, saved: store.all().find(r => r.plate === 'TST7778') }; });
+    assert.ok(m.size > 5000 && m.type === 'image/jpeg', JSON.stringify(m)); assert.equal(m.source, 'camera'); assert.ok(m.read);
+    assert.ok(m.saved && !('_missId' in m.saved) && !('_read' in m.saved), 'the report itself carries no bad-read fields');
+    await page.evaluate(() => { location.hash = 'about'; });
+    await page.waitForFunction(() => /1 bad read kept on this phone/.test(document.querySelector('#miss-note').textContent));
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#miss-export')]);
+    assert.match(dl.suggestedFilename(), /^tattletale-bad-reads-\d{4}-\d{2}-\d{2}\.zip$/);
+    const zip = fs.readFileSync(await dl.path()).toString('latin1');
+    assert.ok(zip.includes('labels.csv') && /miss-m[a-z0-9]+\.jpg,TST7778,NY,/.test(zip), 'labels.csv carries the typed plate');
+    await page.click('#miss-clear'); await page.click('#miss-clear');
+    await page.waitForFunction(() => /No bad reads kept/.test(document.querySelector('#miss-note').textContent));
+    assert.match(await page.evaluate(() => document.querySelector('#cam-facts').textContent), /video \d+x\d+/);
+  });
+
+  await step('plate models: a drawn TST plate in a chosen photo is found and read by both readers, and one tap follows their verdict', async () => {
+    await page.waitForFunction(() => ocr.ready, null, { timeout: 90000 });
+    const b64 = await page.evaluate(async () => {
+      const c = document.createElement('canvas'); c.width = 1600; c.height = 1200; const g = c.getContext('2d');
+      g.fillStyle = '#6d7379'; g.fillRect(0, 0, 1600, 1200); g.fillStyle = '#2e3236'; g.fillRect(200, 250, 1200, 600);
+      g.fillStyle = '#f7f3e3'; g.fillRect(560, 620, 480, 220); g.strokeStyle = '#111'; g.lineWidth = 8; g.strokeRect(560, 620, 480, 220);
+      g.fillStyle = '#12306b'; g.font = 'bold 40px Arial'; g.textAlign = 'center'; g.fillText('NEW YORK', 800, 668); g.font = 'bold 120px Arial'; g.fillText('TST4567', 800, 800);
+      return c.toDataURL('image/jpeg', 0.9).split(',')[1];
+    });
+    const when = await page.evaluate(() => TTReport.toLocalInput(new Date(Date.now() - 40 * 60000)));
+    const jpg = exifJpeg({ when, lat: POINT.latitude, lon: POINT.longitude, acc: 6 }, Buffer.from(b64, 'base64')).toString('base64');
+    await page.evaluate(() => { location.hash = 'report'; window.__curbTest.sms = null; });
+    await page.evaluate(async b => { const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); await fromGallery(new File([u], 'IMG_4567.jpg', { type: 'image/jpeg', lastModified: Date.now() }), 'picker'); }, jpg);
+    await page.waitForFunction(() => location.hash === '#result' && draft && !draft._reading && draft._read, null, { timeout: 60000 });
+    const d = await page.evaluate(() => ({ plate: draft.plate, unsure: !!draft.plateUnsure, state: draft.plateState, read: draft._read, box: !!lastShot.box, solid: solidDraft(draft) }));
+    assert.equal(d.plate, 'TST4567'); assert.equal(d.read.via, 'plate'); assert.equal(d.read.agree, true, JSON.stringify(d.read));
+    assert.equal(d.state, 'NY'); assert.ok(d.box, 'the plate box is drawn on the photo');
+    assert.equal(d.unsure, !d.read.sure, 'unsure exactly when the readers did not call it sure'); assert.equal(d.solid, d.read.sure);
+    console.log(`  plate models: read TST4567 in ${d.read.ms} ms (both readers agreed; weakest character ${d.read.pmin}; sure: ${d.read.sure})`);
+    // a drawn plate is not a real one, so the readers may or may not call it sure: either way the app must follow them
+    await page.click('#view-result [data-pick="bike_lane"]');
+    if (d.read.sure) {
+      await page.waitForFunction(() => window.__curbTest.sms, null, { timeout: 10000 });
+      assert.match(await page.evaluate(() => window.__curbTest.sms), /Vehicle: plate TST4567 \(NY\), parked in the bike lane/);
+      await page.waitForSelector('#sent-yes'); await page.click('#sent-yes');
+    } else {
+      await page.waitForTimeout(600);
+      const t = await page.evaluate(() => ({ sms: window.__curbTest.sms, hash: location.hash, checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent) }));
+      assert.equal(t.sms, null, 'no text for a plate the readers are not sure of'); assert.equal(t.hash, '#result');
+      assert.ok(t.checks.some(c => /The reader is not sure of it/.test(c)), t.checks.join(' | '));
+      await page.click('[data-act="discard"]');
+    }
+  });
+
   await step('My reports and About: opened/sent labels, Save photo, storage line', async () => {
     await page.evaluate(() => { location.hash = 'log'; });
     await page.waitForSelector('#view-log .item');
@@ -92,6 +199,104 @@ try {
     assert.ok(await page.$(`[data-log="photo"][data-id="${id}"]`), 'Save photo button in the editor');
     await page.evaluate(() => { location.hash = 'about'; });
     await page.waitForFunction(() => /stored on this phone, in this browser only/.test(document.querySelector('#storage-note').textContent));
+  });
+
+
+  // ---- photo queue: pick several photos, step through them ----
+  let baseJpeg; // a real, decodable JPEG made in Chromium; each fixture gets its own EXIF time and GPS
+  const fixture = (name, when, pos) => ({ name, mimeType: 'image/jpeg', buffer: exifJpeg({ when, lat: pos?.latitude, lon: pos?.longitude, acc: pos ? 5 : undefined }, baseJpeg) });
+  const pickFiles = async files => {
+    await page.evaluate(() => { delete window.showOpenFilePicker; window.__curbTest.queue = null; window.__curbTest.readPlate = f => f.name.split(/[_.]/)[0].toUpperCase(); });
+    await page.evaluate(() => { location.hash = 'report'; });
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#btn-pick')]);
+    const t0 = Date.now(); await chooser.setFiles(files);
+    await page.waitForFunction(() => window.__curbTest.queue, null, { timeout: 60000 });
+    return Date.now() - t0;
+  };
+  const clearQueue = () => page.evaluate(async () => { for (const r of queued()) await store.remove(r.id); window.__curbTest.smsLog = []; });
+
+  await step('queue: 5 photos from the picker reach 5 drafts, one at a time, in under 60 s', async () => {
+    const b64 = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 640; c.height = 480; const g = c.getContext('2d'); g.fillStyle = '#789'; g.fillRect(0, 0, 640, 480); g.fillStyle = '#fff'; g.fillRect(200, 200, 240, 80); return c.toDataURL('image/jpeg', 0.8).split(',')[1]; });
+    baseJpeg = Buffer.from(b64, 'base64');
+    const files = [0, 1, 2, 3, 4].map(i => fixture(`tst500${i}_${i}.jpg`, `2026-11-29T08:${10 + i * 5}:00`, POINT));
+    const ms = await pickFiles(files);
+    const q = await page.evaluate(() => ({ out: window.__curbTest.queue, rows: queued().map(r => [r.plate, r.status, r.photoKept, !!r.street]), nav: document.querySelector('#nav-queue').textContent, view: location.hash, list: document.querySelectorAll('#view-queue .item').length }));
+    assert.equal(q.out.added.length, 5); assert.equal(q.out.merged.length, 0);
+    assert.deepEqual(q.rows.map(r => r[0]), ['TST5000', 'TST5001', 'TST5002', 'TST5003', 'TST5004']);
+    assert.ok(q.rows.every(r => r[1] === 'queued' && r[2] === true && r[3] === true), JSON.stringify(q.rows));
+    // on a 375 px phone each car's text has room beside its thumbnail and its buttons sit underneath, not on top of it
+    await page.setViewportSize({ width: 375, height: 812 });
+    const boxes = await page.$$eval('#view-queue .item', els => els.map(el => { const t = el.querySelector('.qhead > div').getBoundingClientRect(), b = el.querySelector('.row').getBoundingClientRect(); return [Math.round(t.width), b.top >= t.bottom - 1]; }));
+    assert.ok(boxes.every(([w, below]) => w >= 180 && below), JSON.stringify(boxes));
+    await page.setViewportSize({ width: 412, height: 915 });
+    assert.equal(q.list, 5); assert.equal(q.nav, 'Queue (5)'); assert.equal(q.view, '#queue');
+    assert.ok(ms < 60000, `${ms} ms`);
+    console.log(`  queue: 5 fixture photos -> 5 drafts in ${ms} ms (OCR stubbed by the test hook; the plate reader itself is not run here)`);
+  });
+  await step('queue: stepping through sends one text per tap, then the next car on return, and never two', async () => {
+    await page.evaluate(() => { window.__curbTest.smsLog = []; });
+    await page.click('[data-q="start"]');
+    await page.waitForSelector('#view-result [data-q="skip"]');
+    assert.match(await page.textContent('#view-result .notice'), /Car 1 of 5/);
+    await page.click('#view-result [data-pick="bike_lane"]');
+    await page.waitForFunction(() => window.__curbTest.smsLog.length === 1 && /#queue/.test(location.hash));
+    await page.waitForTimeout(600);
+    let t = await page.evaluate(() => ({ log: window.__curbTest.smsLog, st: store.all().filter(r => r.status === 'opened' && /^TST5/.test(r.plate)).map(r => r.plate), awaiting: /come back/.test(document.querySelector('#view-queue').textContent) }));
+    assert.equal(t.log.length, 1); assert.match(t.log[0], /Where: Crosby St & Spring St/); assert.match(t.log[0], /TST5000/); assert.deepEqual(t.st, ['TST5000']); assert.ok(t.awaiting);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the page is visible again after Messages
+    await page.waitForSelector('#view-result [data-q="skip"]');
+    assert.match(await page.textContent('#view-result .notice'), /Car 2 of 5/);
+    assert.equal(await page.evaluate(() => window.__curbTest.smsLog.length), 1, 'returning to the page opens no text by itself');
+    await page.click('#view-result [data-q="skip"]');
+    await page.waitForFunction(() => /Car 3 of 5/.test(document.querySelector('#view-result .notice')?.textContent || ''));
+    await page.click('#view-result [data-q="discard"]');
+    await page.waitForFunction(() => /Car 4 of 5/.test(document.querySelector('#view-result .notice')?.textContent || ''));
+    t = await page.evaluate(() => ({ n: window.__curbTest.smsLog.length, left: queued().map(r => r.plate) }));
+    assert.equal(t.n, 1); assert.deepEqual(t.left, ['TST5001', 'TST5003', 'TST5004'], 'TST5002 discarded, TST5001 skipped but kept');
+    await page.click('#view-result [data-q="back"]');
+  });
+  await step('queue: two photos of one plate 3 min apart merge; a photo with no GPS stops for an address', async () => {
+    await clearQueue();
+    const ms = await pickFiles([fixture('tst7777_a.jpg', '2026-11-29T09:00:00', POINT), fixture('tst7777_b.jpg', '2026-11-29T09:03:00', POINT), fixture('tst8888.jpg', '2026-11-29T09:10:00', null)]);
+    const q = await page.evaluate(async () => { const rs = queued(); return { out: window.__curbTest.queue, rows: rs.map(r => ({ plate: r.plate, re: (r.rechecks || []).length, photo: (r.rechecks || [])[0]?.photo, street: r.street })), k1: rs[0] && !!(await store.getPhoto(rs[0].id + '#k1')) }; });
+    assert.equal(q.out.added.length, 2); assert.equal(q.out.merged.length, 1);
+    assert.deepEqual(q.rows.map(r => [r.plate, r.re, !!r.street]), [['TST7777', 1, true], ['TST8888', 0, false]]);
+    assert.ok(q.k1, 'the later photo is kept as a re-check');
+    // one tap on the clear car opens one text; the no-GPS car then waits on the address and opens nothing
+    await page.click('[data-q="start"]'); await page.waitForSelector('#view-result [data-q="skip"]');
+    await page.click('#view-result [data-pick="hydrant"]');
+    await page.waitForFunction(() => window.__curbTest.smsLog.length === 1);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForFunction(() => /TST8888|Car 2 of 2/.test(document.querySelector('#view-result')?.textContent || ''));
+    await page.click('#view-result [data-pick="hydrant"]'); await page.waitForTimeout(500);
+    const t = await page.evaluate(() => ({ n: window.__curbTest.smsLog.length, checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent), hash: location.hash }));
+    assert.equal(t.n, 1, 'no text for the car without an address'); assert.equal(t.hash, '#result');
+    assert.ok(t.checks.some(c => /address|block/i.test(c)), t.checks.join(' | '));
+    await page.click('#view-result [data-q="back"]'); await clearQueue();
+  });
+
+  await step('a copy saved at one web address is brought in at another: same reports, same photo, nothing doubled', async () => {
+    // localhost and 127.0.0.1 are different origins, so the second one starts with empty storage, like a new address
+    await page.evaluate(() => { location.hash = 'about'; });
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#bk-export')]);
+    const file = await dl.path();
+    assert.match(dl.suggestedFilename(), /^tattletale-copy-\d{4}-\d{2}-\d{2}\.zip$/);
+    const zip = spawnSync('python3', ['-c', 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); print(z.testzip(), len(z.namelist()))', file], { encoding: 'utf8' });
+    assert.match(zip.stdout, /^None \d+/, `Python's zipfile reads it: ${zip.stdout}${zip.stderr}`);
+    const before = await page.evaluate(async () => ({ rows: store.all().map(r => [r.id, r.status, r.plate, r.updatedAt]).sort(), photo: (await store.getPhoto(store.all().find(x => x.plate === 'TST1234').id)).size }));
+    const p2 = await ctx.newPage();
+    await p2.goto(`http://127.0.0.1:${PORT}/index.html#about`);
+    await p2.waitForFunction(() => typeof store !== 'undefined' && store.backend === 'indexeddb');
+    assert.equal(await p2.evaluate(() => store.all().length), 0, 'the new address starts empty');
+    await p2.setInputFiles('#bk-file', file);
+    await p2.waitForFunction(() => /added/.test(document.querySelector('#bk-status').textContent), null, { timeout: 15000 });
+    const after = await p2.evaluate(async () => ({ rows: store.all().map(r => [r.id, r.status, r.plate, r.updatedAt]).sort(), photo: (await store.getPhoto(store.all().find(x => x.plate === 'TST1234').id)).size, note: document.querySelector('#bk-status').textContent }));
+    assert.deepEqual(after.rows, before.rows); assert.equal(after.photo, before.photo);
+    await p2.setInputFiles('#bk-file', file);
+    await p2.waitForFunction(() => /already here/.test(document.querySelector('#bk-status').textContent), null, { timeout: 15000 });
+    assert.equal(await p2.evaluate(() => store.all().length), before.rows.length);
+    await p2.close();
+    await page.evaluate(() => { location.hash = 'report'; });
   });
 
   await step('Chromium: 500 reports with a 200 KB photo each save without a quota error', async () => {
@@ -111,9 +316,14 @@ try {
     assert.equal(r.failedAt, undefined, `failed at ${r.failedAt}`); assert.equal(r.n, 500); assert.equal(r.full, 0);
     console.log(`  Chromium IndexedDB: ${r.usageMB} MB used of ${r.quotaMB} MB quota, ${r.ms} ms`);
   });
+  await step('375 px wide: all five tabs fit without scrolling the tab bar', async () => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const nav = await page.evaluate(() => { const n = document.querySelector('nav'); return [n.scrollWidth, n.clientWidth]; });
+    assert.ok(nav[0] <= nav[1], `tab bar is ${nav[0]} px wide in a ${nav[1]} px space`);
+  });
   await step('no uncaught page errors', async () => { assert.deepEqual(pageErrors, []); });
 } finally {
-  await browser.close(); server.kill();
+  await browser.close(); server.close(); server.closeAllConnections?.();
 }
 for (const [s, n, ms, err] of results) console.log(`${s.padEnd(4)} ${n} (${ms} ms)${err ? '\n     ' + err : ''}`);
 const bad = results.filter(r => r[0] !== 'ok').length;
