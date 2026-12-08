@@ -122,6 +122,71 @@
     if (/does not fall under the jurisdiction/i.test(desc)) return 'Sent to another agency';
     return 'Other';
   }
+  // ---------- Stats: street complaints, apart from complaints logged at police station houses ----------
+  // Minutes from 311 logging a complaint to NYPD entering a result. Whole calendar days come from date_diff_d,
+  // so a closing after a month end is measured like any other (the earlier form left those complaints out).
+  const MINS_SQL = '(date_diff_d(date_trunc_ymd(closed_date),date_trunc_ymd(created_date))*1440+(date_extract_hh(closed_date)-date_extract_hh(created_date))*60+(date_extract_mm(closed_date)-date_extract_mm(created_date)))';
+  const STATION_M = 100;
+  const circle = (s, m) => `within_circle(location,${(+s.lat).toFixed(5)},${(+s.lon).toFixed(5)},${m})`;
+  // true for a complaint within m metres of any listed station house
+  const atStations = (stations, m = STATION_M) => (stations && stations.length ? '(' + stations.map(s => circle(s, m)).join(' OR ') + ')' : '');
+  // the station houses a "near you" query can reach: within its own radius plus the station radius
+  const stationsNear = (stations, lat, lon, radius, m = STATION_M) => (stations || []).filter(s => metersBetween({ lat: +lat, lon: +lon }, s) <= +radius + m);
+  // o: { detail, since, lat?, lon?, radius?, stations?, stationM? }. With stations, each row carries a zone,
+  // 'station' or 'street', so one request gives both the street number and the all-complaints number.
+  function statsScope(o) {
+    let w = `descriptor='${o.detail}' AND created_date>'${o.since}'`;
+    if (o.lat != null) w += ` AND within_circle(location,${(+o.lat).toFixed(4)},${(+o.lon).toFixed(4)},${o.radius})`;
+    const near = o.stations && o.lat != null ? stationsNear(o.stations, o.lat, o.lon, o.radius, o.stationM) : o.stations;
+    const at = atStations(near, o.stationM);
+    return { where: w, zone: at ? `case(${at},'station',true,'street')` : '', stations: near ? near.length : 0 };
+  }
+  function statsUrl(o) {
+    const s = statsScope(o);
+    return `${SODA}?$select=${encodeURIComponent((s.zone ? s.zone + ' as zone,' : '') + 'resolution_description,status,count(*) as n')}&$where=${encodeURIComponent(s.where)}&$group=${encodeURIComponent((s.zone ? s.zone + ',' : '') + 'resolution_description,status')}&$limit=400`;
+  }
+  function timingUrl(o) {
+    const s = statsScope(o), m = MINS_SQL;
+    const sel = `${s.zone ? s.zone + ' as zone, ' : ''}count(*) as n, sum(case(${m}<5,1,true,0)) as f5, sum(case(${m}<10,1,true,0)) as f10, sum(case(${m}>=60,1,true,0)) as s1, sum(case(${m}>=180,1,true,0)) as s3`;
+    return `${SODA}?$select=${encodeURIComponent(sel)}&$where=${encodeURIComponent(s.where + ' AND closed_date IS NOT NULL')}${s.zone ? '&$group=' + encodeURIComponent(s.zone) : ''}`;
+  }
+  // rows -> { all, street, station }: each { total, buckets } (outcomes) or { n, f5, f10, s1, s3 } (timing).
+  // Without a zone column every row is a street row: no station house was in reach of the query.
+  const zoneOf = row => (row.zone === 'station' ? 'station' : 'street');
+  function parseStats(rows) {
+    const mk = () => ({ total: 0, b: {} }), z = { all: mk(), street: mk(), station: mk() };
+    for (const row of rows || []) { const n = +row.n || 0, k = bucket(row.resolution_description, row.status); for (const t of ['all', zoneOf(row)]) { z[t].total += n; z[t].b[k] = (z[t].b[k] || 0) + n; } }
+    const fin = x => ({ total: x.total, buckets: Object.entries(x.b).sort((p, q) => q[1] - p[1]) });
+    return { all: fin(z.all), street: fin(z.street), station: fin(z.station) };
+  }
+  function parseTiming(rows) {
+    const KEYS = ['n', 'f5', 'f10', 's1', 's3'], mk = () => Object.fromEntries(KEYS.map(k => [k, 0])), z = { all: mk(), street: mk(), station: mk() };
+    for (const row of rows || []) for (const t of ['all', zoneOf(row)]) for (const k of KEYS) z[t][k] += +row[k] || 0;
+    return z;
+  }
+  const share = (a, n) => (n ? a / n : 0);
+  const pctText = (a, n) => { const v = 100 * share(a, n); return v < 10 ? v.toFixed(1) : String(Math.round(v)); };
+  // What the split supports, and no more. t: parseTiming() result, n: station houses left out (0 = none in reach).
+  function timingSentences(t, n) {
+    const f = x => x.toLocaleString('en-US'), out = [];
+    const who = n ? 'street complaints' : 'complaints';
+    out.push(`${f(t.street.f5)} of ${f(t.street.n)} ${who} were closed within 5 minutes of 311 logging them (${pctText(t.street.f5, t.street.n)}%). ${pctText(t.street.s1, t.street.n)}% were closed an hour or more later.`);
+    if (n && t.station.n) {
+      const lower = share(t.street.f5, t.street.n) < share(t.all.f5, t.all.n);
+      out.push(`Left out: ${f(t.station.n)} complaints logged within ${STATION_M} m of ${n} police station house${n === 1 ? '' : 's'}. ${f(t.station.f5)} of those (${pctText(t.station.f5, t.station.n)}%) were closed within 5 minutes.`
+        + (lower ? ` Counting them, the figure would be ${pctText(t.all.f5, t.all.n)}%.` : ` Counting them barely moves the figure (${pctText(t.all.f5, t.all.n)}%).`));
+    }
+    out.push('A closing time is when NYPD entered a result. The city does not publish whether or when an officer came.');
+    return out;
+  }
+
+  // s: parseStats() result. One sentence on what happened to the complaints that were left out, or '' when none were.
+  function outcomeSentence(s, n) {
+    if (!n || !s.station.total) return '';
+    const f = x => x.toLocaleString('en-US'), tk = x => (x.buckets.find(b => b[0] === 'Ticketed') || [0, 0])[1];
+    return `Left out: ${f(s.station.total)} complaint${s.station.total === 1 ? '' : 's'} logged within ${STATION_M} m of ${n} police station house${n === 1 ? '' : 's'}; ${f(tk(s.station))} of those (${pctText(tk(s.station), s.station.total)}%) were ticketed, against ${pctText(tk(s.street), s.street.total)}% of street complaints.`;
+  }
+
   // With an SR number: that one row, no descriptor, radius or time filter (a 311 agent may have filed it differently).
   function srQueryUrl(digits) { return `${SODA}?$select=${CITY_FIELDS}&unique_key=${encodeURIComponent(digits)}`; }
   // Without one: the nearest complaint in time of the type sent, within 300 m and 6 h. Only ever a possible match.
@@ -175,7 +240,7 @@
     return [CSV_COLS.join(','), ...rs.map(r => CSV_COLS.map(c => q(r[c])).join(','))].join('\n');
   }
 
-  const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
+  const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, MINS_SQL, STATION_M, atStations, stationsNear, statsScope, statsUrl, timingUrl, parseStats, parseTiming, pctText, timingSentences, outcomeSentence, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
     where, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, isSent, isTracked, srDigits, confirmSent, migrateReport,
     bucket, srQueryUrl, nearestQueryUrl, cityRecord, pickNearest, cityMismatch, toCSV, CSV_COLS };
   if (typeof module === 'object' && module.exports) module.exports = api;
