@@ -14,7 +14,10 @@
 (function () {
   const FILES = [
     {path: 'data/election-effect/dashboard-caveat.json', venues: ['kalshi', 'all']},
-    {path: 'data/election-effect/dashboard-caveat-polymarket.json', venues: ['polymarket', 'all']}];
+    {path: 'data/election-effect/dashboard-caveat-polymarket.json', venues: ['polymarket', 'all']},
+    // Post hoc (SPEC-other-elections.md, REVIEW A-1): 2025 and non-US elections, Kalshi rows only. Read by otherNote()
+    // and never summed into the 2024 counts above.
+    {path: 'data/election-effect/other-elections.json', venues: ['kalshi', 'all']}];
   const SOURCES = FILES.map(f => f.path);
   const VENUES = ['kalshi', 'polymarket', 'all'];
   const STUDY = 'followups.html#election';
@@ -24,6 +27,26 @@
   // Below both of these the note is one muted line (R2-3): share of the row, and change in the row's Brier score.
   const FULL_SHARE = 0.01, FULL_BRIER = 0.001;
   const UNAVAILABLE = 'Election note unavailable: a data file it needs failed to load. Rows for Kalshi, Polymarket and All markets may include 2024 US election prices traded after the result was known. Reload to retry.';
+  // 2025 and non-US elections (REVIEW A-1; SPEC-other-elections.md, post hoc). The 2024 markers above do not include
+  // them. For Kalshi and All markets rows, otherNote() gives the prices of events whose vote date was checked and that
+  // were traded after the vote, the row without them and the 2024 prices, and how many election events are not checked.
+  const OTHER_KIND = 'other-elections', OTHER_VENUES = ['kalshi', 'all'];
+  const otherFile = files => [].concat(files || []).find(f => f && f.meta && f.meta.kind === OTHER_KIND) || null;
+  function otherNote(files, venue, topic, day, s) {
+    const f = otherFile(files);
+    if (!f || !topic || !OTHER_VENUES.includes(venue)) return '';
+    const entry = f.topics[topic.name];
+    if (!entry || entry.kind !== topic.kind) return '';
+    const open = `${count(f.events.unverified)} more election events are not checked yet`;
+    const when = f.meta && f.meta.generatedAt ? `, checked ${String(f.meta.generatedAt).slice(0, 10)}` : '';
+    const c = entry.days[String(day)];
+    if (!c || !s) return `2025 and non-US elections (post hoc${when}): no post-vote prices of checked elections in this row; ${open}.`;
+    const both = lookup(files, venue, topic, day), sum = c.slice();
+    if (both) both.sum.forEach((v, i) => { sum[i] += v; });
+    const w = without(s, sum);
+    return `2025 and non-US elections (post hoc${when}, not in the figures above): ${count(c[0])} of the ${count(s[0])} contracts in this row (${pct(c[0] / s[0])}) are Kalshi prices traded after a vote whose date was checked` +
+      (w ? `; without them and the 2024 prices the Brier score is ${w.brier.toFixed(3)} (shown: ${s[2].toFixed(3)})` : '') + `. ${open}.`;
+  }
   let token = 0;
 
   // Dashboard row s = [contracts, events, brier, winRate, bias] without the subset
@@ -42,7 +65,7 @@
     if (!topic) return null;
     const sum = [0, 0, 0, 0, 0], parts = {};
     for (const f of [].concat(files)) {
-      if (!f || !f.meta || !f.meta.venues.includes(venue)) continue;
+      if (!f || !f.meta || !f.meta.venues.includes(venue) || f.meta.kind === OTHER_KIND) continue;
       const entry = f.topics[topic.name];
       if (!entry || entry.kind !== topic.kind) continue;
       const c = entry.days[String(day)];
@@ -125,7 +148,7 @@
   function lastDay(files, venue, topic) {
     let last = 0;
     for (const f of [].concat(files || [])) {
-      if (!f || !f.meta || !f.meta.venues.includes(venue) || !topic) continue;
+      if (!f || !f.meta || !f.meta.venues.includes(venue) || !topic || f.meta.kind === OTHER_KIND) continue;
       const entry = f.topics[topic.name];
       if (!entry || entry.kind !== topic.kind) continue;
       for (const d of Object.keys(entry.days)) last = Math.max(last, +d);
@@ -209,16 +232,20 @@
     const files = ctx.caveat || await load(ctx.readJSON);
     if (mine !== token) return;
     const c = check(files, ctx.venue, ctx.topic, ctx.day, s);
-    if (!c) { host.hidden = true; return; }
+    const other = c && c.unavailable ? '' : otherNote(files, ctx.venue, ctx.topic, ctx.day, s);
+    if (!c && !other) { host.hidden = true; return; }
     const link = document.createElement('a');
     link.href = STUDY;
-    if (c.unavailable) {
+    if (!c) {
+      host.className = 'empty election-caveat-minor';
+      host.replaceChildren(document.createTextNode(other + ' '));
+    } else if (c.unavailable) {
       host.className = 'empty';
       host.replaceChildren(document.createTextNode(UNAVAILABLE + ' '));
     } else {
       const d = describe(s, c.found, ctx.venue);
       host.className = d.full ? 'empty' : 'empty election-caveat-minor';
-      host.replaceChildren(document.createTextNode(d.text + ' '));
+      host.replaceChildren(document.createTextNode(d.text + (other ? ' ' + other : '') + ' '));
     }
     link.textContent = 'Study 11: election clock on the dashboard →';
     host.append(link);
@@ -226,5 +253,5 @@
   }
 
   window.AtlasElectionCaveat = {SOURCES, FILES, VENUES, FULL_SHARE, FULL_BRIER, UNAVAILABLE, STUDY, without, lookup, load,
-    missing, check, series, describe, phrase, pct, rowsNote, lastDay, runs, footnote, render};
+    missing, check, series, describe, otherNote, phrase, pct, rowsNote, lastDay, runs, footnote, render};
 })();

@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "snapshot_id": "atlas-source-cd33caa3b45019fa",
-  "source_content_sha256": "cd33caa3b45019fa31b6444b54d90ba5fffd7f19b255ed2032b0b1f627b0adfe",
-  "generated_at": "2026-11-29T22:50:00.128194+00:00",
-  "base_commit": "58de0eedeb8897250bf6c68d3f638ade39377541",
+  "snapshot_id": "atlas-source-6387a408f1b7c71f",
+  "source_content_sha256": "6387a408f1b7c71f9abbede46c3478fc23f045b1c02019b20e5caa6e0a350ba4",
+  "generated_at": "2026-12-08T05:43:56.522964+00:00",
+  "base_commit": "f5271745e076e3ac3dbc6631261b1917c148f7ef",
   "base_commit_note": "Commit before this packaging run; source_content_sha256 identifies the included source bytes.",
   "website": "https://samueljwebber.github.io/market-calibration-atlas",
   "source_files": [
@@ -79,8 +79,8 @@
     },
     {
       "path": "dist/election-caveat.js",
-      "bytes": 12103,
-      "sha256": "91542777255afc1d91cf2b4dd9669b6505a75346fc60f48e2bd8aa4aa9b5cbee"
+      "bytes": 14404,
+      "sha256": "1d43f303e089bc39718a21b8592acbcabab7529d10f2f83946f1adfb094fae5d"
     },
     {
       "path": "dist/followups.css",
@@ -94,8 +94,8 @@
     },
     {
       "path": "dist/followups.js",
-      "bytes": 41971,
-      "sha256": "a7dee5fb28b78e6ec4108b52ca53e8e2220acf0cd2ec2f59e1bfc05440158e91"
+      "bytes": 42798,
+      "sha256": "447fd342eda7b5aba9fa062f533652dc4db0ec1b092a586b0a24eaa0f5329bcd"
     },
     {
       "path": "dist/history.css",
@@ -494,8 +494,8 @@
     },
     {
       "path": "scripts/package_source.py",
-      "bytes": 7130,
-      "sha256": "de379308bd1e6b6078c550add959346764f073e410e5230350ec889639fc6d7c"
+      "bytes": 8531,
+      "sha256": "d1dc36899499f938cd22652826449a55b9e20f328ec4485dbbf55e5b2300c12d"
     },
     {
       "path": "scripts/pool_history.py",
@@ -759,8 +759,13 @@
     },
     {
       "path": "studies/election-effect/README.md",
-      "bytes": 17318,
-      "sha256": "b3cfcfeebdc4dd9e6fb356a45986f6b26e3579345357ca5030819aff36619634"
+      "bytes": 18877,
+      "sha256": "29ac1322daf5bb4f54d4dc86fd5a5a62c4381344cf3c08776600ae550a4edc26"
+    },
+    {
+      "path": "studies/election-effect/SPEC-other-elections.md",
+      "bytes": 4772,
+      "sha256": "2ccb69a21c95146187cbc3d9cb2e5084ee25c7f6a9f2a1b749de5d552a01adaa"
     },
     {
       "path": "studies/election-effect/SPEC-polymarket.md",
@@ -778,9 +783,19 @@
       "sha256": "53b52df59325da1b20fbb0a114ad90a6145532c90b80c460db15b042180fe329"
     },
     {
+      "path": "studies/election-effect/inputs/other-elections.csv",
+      "bytes": 75912,
+      "sha256": "c3f587561e32cf5e531d5eea3a7b71b76af59a19cbb62d497663700d86861fce"
+    },
+    {
       "path": "studies/election-effect/inputs/raw-trades.json",
       "bytes": 137733,
       "sha256": "30f4f92eaa96ef52c474e0d31900b16dfd30fac059be98ce69f05ad0ab666f9b"
+    },
+    {
+      "path": "studies/election-effect/other_elections.py",
+      "bytes": 9473,
+      "sha256": "bbb4bde5f7e269b7c08cb9f4997bc46955aa6de640bbefec80edafaf8ac09d7a"
     },
     {
       "path": "studies/election-effect/polymarket_effect.py",
@@ -989,13 +1004,13 @@
     },
     {
       "path": "tests/test_election_caveat.py",
-      "bytes": 23638,
-      "sha256": "ed3bae4490561576cae795570a60bf11cbadb382d0214c37466227dbf53af6ec"
+      "bytes": 28354,
+      "sha256": "5a0e572c89aad968e77b15e5adef69125bc09925bdb488d67d4fc13348973455"
     },
     {
       "path": "tests/test_followups_page.py",
-      "bytes": 5780,
-      "sha256": "6e6929b9175227a04b4334eb15f10194fff70c3fa5b7358780cd5dfd5a22059c"
+      "bytes": 5881,
+      "sha256": "cbc69fd03f3f0c53b2f7e806836de20d647485a83743626dc00176241fe14203"
     },
     {
       "path": "tests/test_method_text.py",
@@ -1004,8 +1019,8 @@
     },
     {
       "path": "tests/test_packaging.py",
-      "bytes": 8017,
-      "sha256": "07c34f101d8fc2a21fd6bbc80dcf925312ea9c4ae48b77a2594bd4c1fc7574c8"
+      "bytes": 8340,
+      "sha256": "a63583e4fa7e7f071098d0edef2e228b5a4f0110742b3dd3d2950a1dd330d12d"
     },
     {
       "path": "tests/test_parsers.py",
@@ -1025,7 +1040,7 @@
     {
       "path": "tests/test_repository.py",
       "bytes": 8813,
-      "sha256": "a5ecaaa62792cdef73d2946a738c00d04ef71dec5a44603e55a946147818bc33"
+      "sha256": "28a5b3b43e0313b2f37380f7eae71f647b87c07620160285a741c2b1658fbbb2"
     },
     {
       "path": "tests/test_score_weights.py",
@@ -1074,8 +1089,8 @@
     },
     {
       "path": "tools/verify_followups.py",
-      "bytes": 8492,
-      "sha256": "8737258d2547a3bc0668dc0f67449e740f92ae25e1e96e654b754158dfe43cf8"
+      "bytes": 8679,
+      "sha256": "7a91d3f992e0de7d5da62040e3878697d95d7a2bc7fb25b1a0bccf647e878e6c"
     }
   ],
   "public_data_files": [
@@ -4954,6 +4969,12 @@
       "bytes": 146653,
       "sha256": "0de15e3c1f7d059491b85a8a304d061d7f9b18e0f4068496e0554e12cae7ea05",
       "url": "https://samueljwebber.github.io/market-calibration-atlas/data/election-effect/election-effect.json"
+    },
+    {
+      "path": "dist/data/election-effect/other-elections.json",
+      "bytes": 24653,
+      "sha256": "a32cfc93fbb7ba4382907cd4db54993a0cab18d71811a0ff3285d9f88a864116",
+      "url": "https://samueljwebber.github.io/market-calibration-atlas/data/election-effect/other-elections.json"
     },
     {
       "path": "dist/data/election-effect/polymarket-effect.json",
@@ -13133,13 +13154,17 @@
     "Credentials and local caches",
     "Public result/input files (listed separately)",
     "Upstream raw archives not already published by the Atlas",
-    "studies/news-clock/inputs/sports-clocks.json: Tier D per-game ESPN clocks: not redistributed (ESPN terms of use); sports_clock.py needs the private repository"
+    "studies/news-clock/inputs/sports-clocks.json: Tier D per-game ESPN clocks: not redistributed (ESPN terms of use); sports_clock.py needs the private repository",
+    "tests/test_recurring_edge_artifacts.py: tests studies/recurring-edge-artifacts, which is private (see PRIVATE_FOLDERS)",
+    "tests/test_weather_highs.py: tests studies/weather-highs, which is private (see PRIVATE_FOLDERS)",
+    "studies/recurring-edge-artifacts/ (whole folder): artifact checks on recurring-edge holdouts (WO-R2-MARKET-EDGES-3): Kalshi-derived; its README asks for this; R2-7",
+    "studies/weather-highs/ (whole folder): Kalshi daily-high ladders vs NBM (WO-R2-MARKET-EDGES-1): Kalshi-derived rows, results and station check; R2-7"
   ],
   "verification_note": "Hashes identify bytes; they do not validate the findings or grant data-use rights.",
   "archive": {
     "path": "dist/downloads/source-code.zip",
-    "bytes": 4645918,
-    "sha256": "e337a1a897664ef23b7ab9d95dc06af9d4aeae7aa2ad41d2fa0e6efffb68728e",
+    "bytes": 4662003,
+    "sha256": "bfde0ef8bbf198c424f03be03454397d0ebb95fab3a294460f3c4fd5d3187950",
     "url": "https://samueljwebber.github.io/market-calibration-atlas/downloads/source-code.zip"
   }
 }
