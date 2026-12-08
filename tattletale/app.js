@@ -230,7 +230,7 @@ let lastShot = null, pendingSent = null;
 // the fix behind here.place, as the send gate sees it
 const liveFix = () => here.placeAt ? { ...here.placeAt, source: 'current' } : null;
 async function onViolationTap(vkey) {
-  if (!cam.on) { const ok = await startCamera(); if (!ok) return; await sleep(600); }
+  if (!cam.on) { const ok = await startCamera(); if (!ok) { toast('Camera is off. Pick a photo instead, or allow the camera in your browser settings.'); return; } await sleep(600); }
   const c = canvasFrom(video, 1920);
   const thumb = canvasFrom(c, 360).toDataURL('image/jpeg', 0.7);
   lastShot = { canvas: c, box: null };
@@ -1166,7 +1166,7 @@ async function renderStorage() {
   const e = await store.estimate(), mb = x => x == null ? '?' : (x / 1e6 < 10 ? (x / 1e6).toFixed(1) : Math.round(x / 1e6));
   el.textContent = `Your reports and their photos are stored on this phone, in this browser only (${e.backend === 'indexeddb' ? 'IndexedDB' : 'browser storage'}), never on a server: ${e.reports} report${e.reports === 1 ? '' : 's'}, ${mb(e.usage)} MB used of about ${mb(e.quota)} MB this browser allows. `
     + (e.persisted ? 'The browser has agreed not to clear it on its own.' : 'The browser may clear it if the phone runs low on space' + (isIOS() ? ', and Safari deletes it after 7 days without use unless TattleTale is on your home screen.' : '.'))
-    + ' Other pages on this website share the same browser storage area, so download the CSV and photos you want to keep.';
+    + ' Other pages on this website share the same browser storage area, so save a copy of what you want to keep.';
 }
 
 // ---------- a copy of everything, out and back in (lib/backup.js) ----------
