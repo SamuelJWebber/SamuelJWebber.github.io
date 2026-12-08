@@ -4,12 +4,13 @@ Written 2026-12-08 by a Claude Code session working the "finish" brief of 12-07.
 `../HANDOFF.md`; this file covers the app only. Rewrite it, don't append. This folder is published: nothing personal.
 
 ## State on 2026-12-08
-- Live on `main` (88ef3ab, sw `tt-v5`): WO-1 only. Nothing below is merged and no PR is open. A merge publishes.
+- Live on `main`: WO-1 only (`tattletale/` last changed at 88ef3ab, sw `tt-v5`). Nothing here is merged; no PR is open.
 - Every result here is **fixture-proven, not seen live**. Nothing was sent to 311 by text, form or API.
 - `SamuelJWebber/tattletale-nyc` still does not exist, so the work sits here under `tattletale/`.
 
 ## Ready to merge on Sam's yes
-**`claude/tt-all-1`** carries all four pieces below, tested together, as a fast-forward from `main` (sw `tt-v10`).
+**`claude/tt-all-1`** (sw `tt-v10`) carries all four pieces below, tested together. It changes only `tattletale/`,
+so it merges into `main` cleanly while other dashboards keep landing there (checked at 67e6329). A merge publishes.
 - **Review fixes, `claude/tt-finish-1`.** From a walk through every screen at 375x812: all five tabs fit (About was
   off-screen); Text 311 sits under the checks, not three screens down; "I didn't send it" keeps the report and its
   photo instead of deleting them; dark-mode chips are readable; About > Privacy says what really leaves the phone
