@@ -28,8 +28,13 @@ test('offline: the reader\'s big files have one cache, named the same in the ser
 });
 
 test('download: the sizes behind the progress bar are the files\' own sizes, and the service worker knows each as a big file', () => {
-  const bytes = Object.fromEntries([...worker.matchAll(/(?:\[WASM\]|'(models\/[\w.-]+)'): (\d+)/g)].map(m => [m[1] || worker.match(/const WASM = '([^']+)'/)[1], +m[2]]));
+  const table = name => Object.fromEntries([...worker.match(new RegExp('const ' + name + ' = \\{([^}]*)\\}'))[1].matchAll(/(?:\[WASM\]|'(models\/[\w.-]+)'): (\d+)/g)].map(m => [m[1] || worker.match(/const WASM = '([^']+)'/)[1], +m[2]]));
+  const bytes = table('BYTES'), sent = table('SENT');
   assert.equal(Object.keys(bytes).length, 5, JSON.stringify(bytes));
+  assert.deepEqual(Object.keys(sent).sort(), Object.keys(bytes).sort(), 'every big file has a size as sent');
+  for (const [f, n] of Object.entries(sent)) assert.ok(n > 0 && n <= bytes[f], `${f}: gzip does not make a file bigger`);
+  const mb = [0, 1].map(part => Object.entries(sent).filter(([f]) => (part === 0) === /wasm|plate-/.test(f)).reduce((s, [, n]) => s + n, 0) / 1e6);
+  assert.ok(Math.abs(mb[0] - 14) < 0.6 && Math.abs(mb[1] - 14) < 0.6, `the app says "about 14 MB" for each part; they are ${mb.map(x => x.toFixed(1))}`);
   const big = new RegExp(sw.match(/const BIG = \/(.+)\/;/)[1]);
   for (const [f, n] of Object.entries(bytes)) {
     assert.equal(fs.statSync(path.join(APP, f)).size, n, `${f} is not the size the progress bar counts`);

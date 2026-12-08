@@ -35,14 +35,23 @@ async function fetchWithProgress(url, onBytes) {
 // The reader arrives in two parts, so the camera can read a plate before everything is down:
 //   part 1: the runtime and the two plate models (24 MB as files; about 14 MB as GitHub Pages sends them)
 //   part 2: the general text reader, the second opinion a one-tap send needs (16 MB; about 14 MB sent)
-// Until part 2 is in, a plate is shown but always stops for a check. Sizes are the files' own, so the bar is honest.
+// Until part 2 is in, a plate is shown but always stops for a check.
 const SESSION_OPTS = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
 const WASM = 'vendor/ort-wasm-simd-threaded.wasm';
 const BYTES = { [WASM]: 11210254, 'models/plate-det.onnx': 7771218, 'models/plate-rec.onnx': 5262230, 'models/det.onnx': 4745517, 'models/rec.onnx': 10822323 };
+// What GitHub Pages sends for each of them (gzip, measured on the live site 2026-12-08). The runtime shrinks to a
+// quarter on the way and the models hardly at all, so the bar counts these, not the files' own sizes: it then moves
+// with the download, and "about 14 MB" is what a phone plan is charged.
+const SENT = { [WASM]: 2923198, 'models/plate-det.onnx': 6768830, 'models/plate-rec.onnx': 3977287, 'models/det.onnx': 4386703, 'models/rec.onnx': 9968834 };
 const PARTS = [[WASM, 'models/plate-det.onnx', 'models/plate-rec.onnx'], ['models/det.onnx', 'models/rec.onnx']];
-const partBytes = PARTS.map(p => p.reduce((s, f) => s + BYTES[f], 0)), got = [0, 0];
+const partSent = PARTS.map(p => p.reduce((s, f) => s + SENT[f], 0)), got = {};
 let wasmReady = null, platePart = null, textPart = null, plateOK = false, textOK = false;
-const tick = part => n => { got[part] = Math.min(partBytes[part], got[part] + n); postMessage({ type: 'progress', part: part + 1, loaded: got[part], total: partBytes[part], allLoaded: got[0] + got[1], allTotal: partBytes[0] + partBytes[1] }); };
+// n more bytes of file have arrived (as the page sees them, unpacked): post where its part of the download stands
+const tick = file => n => {
+  got[file] = Math.min(BYTES[file], (got[file] || 0) + n);
+  const part = PARTS.findIndex(p => p.includes(file)), at = p => Math.round(PARTS[p].reduce((s, f) => s + SENT[f] * (got[f] || 0) / BYTES[f], 0));
+  postMessage({ type: 'progress', part: part + 1, loaded: at(part), total: partSent[part], allLoaded: at(0) + at(1), allTotal: partSent[0] + partSent[1] });
+};
 // the runtime is fetched here, not by the library, so its bytes show on the bar and it is asked for once
 function runtime(onBytes) {
   wasmReady ||= fetchWithProgress(WASM, onBytes).then(buf => { ort.env.wasm.wasmBinary = buf; }).catch(e => { wasmReady = null; throw e; });
@@ -50,7 +59,7 @@ function runtime(onBytes) {
 }
 function initPlate() {
   platePart ||= (async () => {
-    const t = tick(0), [, db, rb] = await Promise.all([runtime(t), fetchWithProgress(PLATE_DET, t), fetchWithProgress(PLATE_REC, t)]);
+    const [, db, rb] = await Promise.all([runtime(tick(WASM)), fetchWithProgress(PLATE_DET, tick(PLATE_DET)), fetchWithProgress(PLATE_REC, tick(PLATE_REC))]);
     const d = await ort.InferenceSession.create(db, SESSION_OPTS), r = await ort.InferenceSession.create(rb, SESSION_OPTS);
     sessions.set(PLATE_DET, Promise.resolve(d)); sessions.set(PLATE_REC, Promise.resolve(r)); plateOK = true;
     postMessage({ type: 'ready', part: 1 });
@@ -59,8 +68,8 @@ function initPlate() {
 }
 function initText() {
   textPart ||= (async () => {
-    const t = tick(1); await runtime(tick(0));
-    const [keys, detBuf, recBuf] = await Promise.all([fetch('models/keys.txt').then(r => { if (!r.ok) throw new Error('Could not load models/keys.txt'); return r.text(); }), fetchWithProgress('models/det.onnx', t), fetchWithProgress('models/rec.onnx', t)]);
+    await runtime(tick(WASM));
+    const [keys, detBuf, recBuf] = await Promise.all([fetch('models/keys.txt').then(r => { if (!r.ok) throw new Error('Could not load models/keys.txt'); return r.text(); }), fetchWithProgress('models/det.onnx', tick('models/det.onnx')), fetchWithProgress('models/rec.onnx', tick('models/rec.onnx'))]);
     CHARS = ['', ...keys.split('\n'), ' '];
     ALLOWED = [0]; CHARS.forEach((c, i) => { if (/^[A-Z0-9]$/.test(c)) ALLOWED.push(i); });
     det = await ort.InferenceSession.create(detBuf, SESSION_OPTS);

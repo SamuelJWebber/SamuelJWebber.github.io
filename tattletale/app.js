@@ -114,8 +114,8 @@ const ocr = {
     return new Promise((ok, no) => { this.pend.set(id, { ok, no }); this.w.postMessage({ type: 'read', id, bitmap, ...opts }, [bitmap, ...(opts.frames || [])]); });
   },
 };
-// What each part weighs as GitHub Pages sends it (measured 2026-12-08). The bar itself moves with the real bytes.
-const READER_MB = [14, 14];
+// Each part of the reader is about 14 MB as GitHub Pages sends it; the worker reports progress in those bytes.
+const READER_MB = 14;
 const ocrPct = () => (ocr.total ? Math.min(100, Math.round(100 * ocr.loaded / ocr.total)) : 0);
 function updateOcrProgress() {
   const bar = $('#ocr-progress'), note = $('#ocr-note');
@@ -124,8 +124,8 @@ function updateOcrProgress() {
   if (!ocr.total) return;
   bar.hidden = false; bar.firstElementChild.style.width = ocrPct() + '%';
   note.textContent = !ocr.ready
-    ? `Getting the plate reader: ${ocrPct()}% of about ${READER_MB[0]} MB, once only. The camera reads plates as soon as this is in.`
-    : `Plates can be read now. Getting the second reader that double-checks them: ${ocr.part === 2 ? ocrPct() : 0}% of about ${READER_MB[1]} MB. Until it is in, every plate stops for a check.`;
+    ? `Getting the plate reader: ${ocrPct()}% of about ${READER_MB} MB, once only. The camera reads plates as soon as this is in.`
+    : `Plates can be read now. Getting the second reader that double-checks them: ${ocr.part === 2 ? ocrPct() : 0}% of about ${READER_MB} MB. Until it is in, every plate stops for a check.`;
 }
 
 // ---------- camera and live plate scanning ----------
@@ -162,7 +162,7 @@ async function startCamera() {
     try { cam.lenses = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && /back|rear|environment/i.test(d.label)); } catch { cam.lenses = []; }
     cam.lensId = st.deviceId || '';
     cam.facts = { lens: track.label || 'unnamed', lenses: cam.lenses.length, video: `${st.width || video.videoWidth}x${st.height || video.videoHeight}`, focus: focus ? 'continuous' : 'the camera\'s own', zoom: cam.zoomRange ? `${cam.zoomRange.min} to ${cam.zoomRange.max}x` : 'by cropping', torch: cam.canTorch ? 'yes' : 'no', still: cam.capture ? 'not taken yet' : 'not offered',
-      exposure: TTCapture.exposureText(st) || 'not reported', shortExposure: cam.shutter ? `offered (${TTCapture.exposureText({ exposureTime: cam.shutter.steps[0] })} at the shortest)` : 'not offered' };
+      exposure: TTCapture.exposureText(st) || 'not reported', exposureS: TTCapture.exposureSeconds(st), shortExposure: cam.shutter ? `offered (${TTCapture.exposureText({ exposureTime: cam.shutter.steps[0] })} at the shortest)` : 'not offered' };
     cam.on = true; settings.camOK = true; saveSettings();
     $('#vf-start').hidden = true; $('#vf-overlay').hidden = false;
     setZoom(settings.zoom || 1, true);
@@ -267,7 +267,7 @@ async function scanLoop() {
         if (cam.fast) tendShutter(q.lum);
         const adv = lightAdvice();
         if (adv.auto) { setTorch(true, false); toast('Light on: it is dark here. Tap Light to turn it off.'); } else if (adv.prompt !== wasAsking) renderCamTools();
-        if (++cam.looks % 8 === 1 && cam.track?.getSettings) { const e = TTCapture.exposureText(cam.track.getSettings()); if (e) cam.facts.exposure = e; }
+        if (++cam.looks % 8 === 1 && cam.track?.getSettings) { const st = cam.track.getSettings(), e = TTCapture.exposureText(st); if (e) { cam.facts.exposure = e; cam.facts.exposureS = TTCapture.exposureSeconds(st); } }
         cam.sharpBest = Math.max(q.sharp, cam.sharpBest * 0.92); // the best seen lately, fading
         // a smeared frame is not worth reading: wait for a steadier one (but never more than four in a row)
         const skip = TTCapture.skipFrame(q.sharp, cam.sharpBest, cam.blurry); cam.skips.push(skip); if (cam.skips.length > 10) cam.skips.shift();
@@ -1434,8 +1434,8 @@ async function renderReader() {
   const el = $('#cam-facts'); if (!el) return;
   const f = cam.facts || {};
   // how fast the phone may turn at this exposure before a plate 5 m away smears too far to read
-  const expS = cam.track?.getSettings ? TTCapture.exposureSeconds(cam.track.getSettings()) : null, lim = TTCapture.steadyLimit(5, expS);
-  el.textContent = f.video ? `This phone's camera, as the app got it: lens "${f.lens}" (${f.lenses} rear lens${f.lenses === 1 ? '' : 'es'} listed), video ${f.video}, focus ${f.focus}, zoom ${f.zoom}, light ${f.torch}, exposure ${f.exposure}${lim ? ` (a plate 5 m away blurs if the phone turns faster than about ${lim < 10 ? lim.toFixed(1) : Math.round(lim)}° a second)` : ''}, short exposure ${f.shortExposure}, full-size photo ${f.still}, last tap ${f.burst || 'none yet'}, last read ${f.read || 'not timed yet'}.` : 'Turn the camera on once (Report) and this line shows what your phone gives the app: resolution, zoom, light, exposure.';
+  const lim = TTCapture.steadyLimit(5, f.exposureS); // the camera is off on this page: these are the values from its last look
+  el.textContent = f.video ? `This phone's camera, as the app got it: lens "${f.lens}" (${f.lenses} rear lens${f.lenses === 1 ? '' : 'es'} listed), video ${f.video}, focus ${f.focus}, zoom ${f.zoom}, light ${f.torch}, exposure ${f.exposure}${lim ? ` (a plate 5 m away blurs if the phone turns faster than about ${lim < 10 ? lim.toFixed(1) : Math.round(lim)}° a second)` : ''}, short exposure ${f.shortExposure}, picture brightness ${cam.looks ? `${Math.round(cam.lum)} of 255 at the last look (under ${TTCapture.DIM} the reader is sent bursts, under ${TTCapture.DARK} Light is asked for)` : 'not measured yet'}, full-size photo ${f.still}, last tap ${f.burst || 'none yet'}, last read ${f.read || 'not timed yet'}.` : 'Turn the camera on once (Report) and this line shows what your phone gives the app: resolution, zoom, light, exposure.';
   $('#set-still').checked = settings.still !== false; $('#set-autolight').checked = !!settings.autoLight;
   const n = await misses.count(), mb = n ? (await misses.bytes()) / 1e6 : 0;
   $('#miss-note').textContent = n ? `${n} bad read${n === 1 ? '' : 's'} kept on this phone (${mb.toFixed(1)} MB). They stay here until you save or delete them.` : 'No bad reads kept. On the check screen, "Bad read" keeps the picture and what the reader said, on this phone only.';
