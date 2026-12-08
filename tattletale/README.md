@@ -35,34 +35,85 @@ Point your phone at a car blocking a bike lane, hydrant or crosswalk, tap what i
 
 ## Plate benchmark
 
-OpenALPR's public US end-to-end set: 222 photos, mostly California plates, the plate 63 to 141 px wide (about what a phone sees at 3 to 6 m). One Windows laptop, headless Chromium, one thread, `tools/bench/` (2026-12-08). "Before" is the general text reader alone, which is how the app read until the plate models were added; run it with `--reader text`.
+OpenALPR's public US end-to-end set: 222 photos, mostly California plates, most of them 1280 px wide, the plate 50 to 329 px wide and half of them between 76 and 111 px (about what a 1080p phone frame shows at 3 to 5 m; a 4K frame shows the same plate three times as wide). One Windows laptop, headless Chromium, one thread, `tools/bench/`, 2026-12-08. Nothing here was measured on a phone.
 
 | 222 photos as they are | Exactly right | Wrong | No read | Would send in one tap | Wrong among those | Median read |
 | --- | --- | --- | --- | --- | --- | --- |
-| Before, chosen or shared photo | 116 (52.3%) | 20 (9.0%) | 86 | 94 | 5 (5.3%; 95% range 2.3 to 11.9%) | 7.1 s |
-| After, chosen or shared photo | 197 (88.7%) | 22 (9.9%) | 3 | 86 | 1 (1.2%; 95% range 0.2 to 6.3%) | 0.3 s |
-| Before, live camera stood in for by two frames | 115 (51.8%) | 14 (6.3%) | 93 | 98 | 4 (4.1%; 95% range 1.6 to 10.0%) |  |
-| After, live camera stood in for by two frames | 196 (88.3%) | 23 (10.4%) | 3 | 84 | 1 (1.2%; 95% range 0.2 to 6.4%) | 0.6 s for both |
+| General text reader alone (the app until 2026-12-08), chosen photo | 116 (52.3%) | 20 (9.0%) | 86 | 94 | 5 (5.3%; 95% range 2.3 to 11.9%) | 7.1 s |
+| Plate models, `tt-v12` (live since 2026-12-08), chosen photo | 197 (88.7%) | 22 (9.9%) | 3 | 86 | 1 (1.2%; 95% range 0.2 to 6.3%) | 0.3 s |
+| This release, `tt-v13`, chosen photo | 196 (88.3%) | 23 (10.4%) | 3 | 51 | 0 (0.0%; 95% range 0.0 to 7.0%) | 0.3 s |
+| `tt-v12`, live camera stood in for by two frames | 193 (86.9%) | 25 (11.3%) | 4 | 89 | 3 (3.4%; 95% range 1.2 to 9.4%) |  |
+| `tt-v13`, live camera stood in for by two frames | 194 (87.4%) | 24 (10.8%) | 4 | 47 | 0 (0.0%; 95% range 0.0 to 7.6%) | 0.6 s for both |
 
-The target is under 2% wrong among plates that go out in one tap. Before, the reader missed it (5.3%). After, 1 of 86 is wrong, which is under 2% as a figure but not yet shown: the whole 95% range has to be under 2%, and that takes at least 189 one-tap plates with none wrong. The "wrong" column counts plates shown on the review screen with a warning as well; those are not sent in one tap. The right plate now appears in the reader's raw output for 90.5% of photos, up from 64%.
+The target is under 2% wrong among plates that go out in one tap. `tt-v13` adds one rule to get there: a plate under 90 px wide is never sent in one tap, because every wrong one-tap read on these photos was a plate under 85 px wide, where both readers can agree on the same wrong character (B for 5, 4 for A, M for W). 51 one-tap plates with none wrong is under 2% as a figure but still not shown: the whole 95% range has to be under 2%, and that takes at least 189 one-tap plates with none wrong. The rule costs one-tap sends on this set, whose plates are small (34 clear reads are held back with "zoom in or step closer"); on a phone that gives 4K video a plate is 90 px wide from about 9 m. The "wrong" column counts plates shown on the review screen with a warning as well; those are not sent in one tap. The live rows were re-measured for both releases with this round's harness, which moves each frame a few pixels as a hand does; under it `tt-v12` sends 3 wrong plates in one tap, not the 1 reported on 2026-12-08 with still frames.
 
-Phone-like versions of 45 of the photos, made in the browser from the same pixels (`--variants`): the photo at 60% and 45% size inside the frame, squeezed and sheared, smeared, and darkened with noise. They are stand-ins, not phone photos. Chosen-photo path, exactly right / wrong / no read, then one tap:
+Phone-like versions of 45 of the photos, made in the browser from the same pixels (`--variants`). They are stand-ins, not phone photos. A tap that stops on the check screen, or a chosen photo: exactly right / wrong / no read, then one tap.
 
-| Version | Before | After |
+| Version | General reader alone | `tt-v12` | `tt-v13`, as the app now shoots |
+| --- | --- | --- | --- |
+| Further away (60% size) | 20 / 6 / 19; one tap 15, 3 wrong | 39 / 5 / 1; one tap 13, 0 wrong | 40 / 4 / 1; one tap 3, 0 wrong |
+| Further still (45% size) | 12 / 7 / 26; one tap 10, 1 wrong | 31 / 9 / 5; one tap 10, 1 wrong | 33 / 7 / 5; one tap 2, 0 wrong |
+| From the side (about 45 degrees) | 14 / 6 / 25; one tap 6, 2 wrong | 43 / 1 / 1; one tap 8, 0 wrong | 43 / 1 / 1; one tap 5, 0 wrong |
+| A moving phone (10 px smear in every frame) | 7 / 1 / 37; one tap 6, 0 wrong | 9 / 2 / 34; one tap 6, 0 wrong | 9 / 1 / 35; one tap 6, 0 wrong |
+| Dusk | 24 / 5 / 16; one tap 18, 2 wrong | 37 / 3 / 5; one tap 15, 0 wrong | 37 / 4 / 4; one tap 10, 0 wrong |
+| Night | 8 / 4 / 33; one tap 7, 1 wrong | 10 / 7 / 28; one tap 5, 0 wrong | 23 / 8 / 14; one tap 9, 0 wrong |
+| All six (270) | 85 / 29 / 156; one tap 62, 9 wrong | 169 / 27 / 74; one tap 57, 1 wrong | 185 / 25 / 60; one tap 35, 0 wrong |
+
+In the dark the app now sends the reader four frames at a time, and the reader lines them up and averages them. That is the whole of the night gain: one frame of the night version reads 8 of 45 in `tt-v13`, four read 23. For the live camera the night figures are 9 of 45 in `tt-v12` and 25 in `tt-v13` (one tap 4 and 8, 0 wrong); dusk is 39 and 37. The frames in a burst differ only in their noise and by a few pixels of hand movement: a phone's own frames also smear, and a phone may already clean up its video, so the real gain will be smaller. Across the 222 photos and the six versions, one-tap sends went from 2 wrong in 143 (`tt-v12`) to 0 wrong in 86.
+
+A smear that is the same in every frame (the "moving phone" row) cannot be fixed by choosing a frame, and stays unreadable. A shaking hand is different: some frames are nearly sharp. With every frame smeared by its own amount (10 px on average, the same as that row), and the sharpest frame of the burst read:
+
+| A shaking hand, 45 photos | Exactly right / wrong / no read | One tap |
 | --- | --- | --- |
-| Further away (60% size) | 20 / 6 / 19; one tap 15, 3 wrong | 39 / 5 / 1; one tap 13, 0 wrong |
-| Further still (45% size) | 12 / 7 / 26; one tap 10, 1 wrong | 31 / 9 / 5; one tap 10, 1 wrong |
-| From the side (about 45 degrees) | 14 / 6 / 25; one tap 6, 2 wrong | 43 / 1 / 1; one tap 8, 0 wrong |
-| A moving phone (10 px smear) | 7 / 1 / 37; one tap 6, 0 wrong | 9 / 3 / 33; one tap 6, 0 wrong |
-| Dusk | 24 / 5 / 16; one tap 18, 2 wrong | 37 / 3 / 5; one tap 15, 0 wrong |
-| Night | 8 / 4 / 33; one tap 7, 1 wrong | 10 / 7 / 28; one tap 5, 0 wrong |
-| All six (270) | 85 / 29 / 156; one tap 62, 9 wrong | 169 / 28 / 73; one tap 57, 1 wrong |
+| The one frame the tap lands on | 10 / 4 / 31 | 5, 0 wrong |
+| The sharpest of three (how `tt-v12` shoots) | 15 / 8 / 22 | 4, 0 wrong |
+| The sharpest of a burst of up to nine, six as a rule (how `tt-v13` shoots) | 20 / 4 / 21 | 7, 0 wrong |
 
-A smeared frame is still unreadable (9 of 45), which is why the app skips smeared frames and keeps the sharpest of three; and at night most plates are not found, which is what Light is for. Across everything measured here, one-tap sends went from 14 wrong in 156 before to 2 wrong in 143 after.
+All three rows are read by this release's reader; only the choice of frame differs.
 
-**There is still no number for New York and New Jersey plates.** A search in December 2026 found no public photo set of them with typed plate text under a licence that allows research use without an account. "Bad read" in the app is how a rider's own misses become that test set.
+**What limits the reader.** On both weak cases the detector still finds the plate (45 of 45 smeared, 41 of 45 at night); it is reading the characters that fails. Feeding the plate reader the detector's box on 45 photos, one thing changed at a time (40 right with nothing changed):
+
+| Changed | Exactly right of 45 |
+| --- | --- |
+| Smear of 3, 5, 7, 10 px (the plates are about 90 px wide) | 37, 16, 8, 2 |
+| Noise alone, light to heavy | 39, 38, 34, 27 |
+| Darkness alone: 35%, 22%, 12% brightness | 38, 36, 29 |
+| The same with a dark plate stretched to the full range before reading (kept) | 39, 39, 37 |
+| Night (dark, noisy, slightly soft): 1 frame; 4 frames averaged; 8 frames (lined up perfectly; the app's own lining up gets 23 from four) | 7, 27, 33 |
+
+So smear is what the reader cannot stand: it must stay under about 3% of the plate's width, which for a plate 5 m away and a 1/30 s exposure means the phone turning slower than about 3 degrees a second. Noise it tolerates. That is why the app picks frames for sharpness, why Anti-blur trades light for a shorter exposure, and why dark frames are averaged rather than brightened.
+
+### Synthetic New York and New Jersey plates
+
+**Synthetic, not real.** There is still no public photo set of New York or New Jersey plates with typed plate text that can be used without an account. As a first number, `--synth ny` and `--synth nj` paint a drawn plate in each state's current design over the plate in every benchmark photo, with an invented number starting `TST`, in the light the real plate was in (drawn in Bahnschrift, a condensed sans-serif standing in for the states' own lettering). This measures how the readers cope with that layout and those letter shapes in these scenes. It does not measure real plates on real streets: no plate frames, dirt, bolts, peeling or odd fonts, and the numbers vary only in their digits and, for New Jersey, the last letter. The real number comes from "Bad read" exports off a phone.
+
+| Synthetic plates: exactly right / wrong / no read; one tap | New York (TST-1234) | New Jersey (TST-12A) |
+| --- | --- | --- |
+| The 222 photos as they are | 222 / 0 / 0; one tap 108, 0 wrong | 222 / 0 / 0; one tap 107, 0 wrong |
+| Further away (60% size) | 45 / 0 / 0; one tap 3, 0 wrong | 45 / 0 / 0; one tap 3, 0 wrong |
+| Further still (45% size) | 41 / 4 / 0; one tap 2, 0 wrong | 42 / 3 / 0; one tap 2, 0 wrong |
+| From the side (about 45 degrees) | 45 / 0 / 0; one tap 6, 0 wrong | 45 / 0 / 0; one tap 6, 0 wrong |
+| A moving phone (10 px smear in every frame) | 31 / 12 / 2; one tap 10, 0 wrong | 22 / 12 / 11; one tap 9, 0 wrong |
+| Dusk (bursts of four) | 45 / 0 / 0; one tap 25, 0 wrong | 45 / 0 / 0; one tap 26, 0 wrong |
+| Night (bursts of four) | 42 / 3 / 0; one tap 23, 0 wrong | 40 / 4 / 1; one tap 22, 0 wrong |
+
+Read these as a ceiling, not an estimate: a clean drawn plate is much easier than a real one. At night the same 45 photos read 42 (New York) and 40 (New Jersey) of 45 with drawn plates, against 23 of 45 with their real California plates; smeared, 31 and 22 against 9. What the runs do show: nothing in either state's layout, colours or lettering trips either reader, and no synthetic plate went out wrong in one tap (0 of 352 across both states and every version). The state was recognised on 107 of the 222 New York plates, from the plate's own words (too small to read on the rest; the app starts from NY when it cannot tell), and on all 222 New Jersey plates, there from the pattern of the number.
 
 Earlier releases, on the same 222 photos (headless Chrome on a 2-core machine): first release rules 18.9% exactly right and 3.6% wrong; the general reader's first pass 42.8% and 2.7%; with its second look 53.2% and 9.9%. Forcing reads into state formats by swapping lookalike characters (O/0, I/1, Z/2) was tested then and dropped: it pushed wrong reads to 27 to 49%. Formats are now used only to decide whether a read may go out unchecked, never to change a character.
+
+## First visit
+
+Measured with `tools/tests/firstrun.playwright.mjs`: the app served the way GitHub Pages serves it (gzip), through one shared link, with a drawn plate played as the camera, on the laptop (2026-12-08). Seconds from opening the page.
+
+| | `tt-v12`, 5 Mbit/s | `tt-v13`, 5 Mbit/s | `tt-v12`, 1.6 Mbit/s | `tt-v13`, 1.6 Mbit/s |
+| --- | --- | --- | --- | --- |
+| The page works (a report can be typed) | 2.9 | 0.4 | 0.6 | 1.4 |
+| **First plate read from the camera** | 55.1 (after 29.0 MB) | **26.3** (after 14.7 MB) | 154.8 | **77.5** |
+| Everything downloaded (29.0 MB) | 54.5 | 51.3 | 154.2 | 152.8 |
+| A plate sure enough for one tap | 55.9 | 51.8 | 155.6 | 153.2 |
+| Then, network off and the page reloaded: is a plate read? | **No** (the reader's own script was not kept) | Yes, after 1.5 s, nothing fetched | not run | not run |
+
+The camera no longer waits for the general text reader, so the first plate is read in half the time; a plate read before that reader arrives always stops on the check screen. The download itself is the same 29 MB (28 MB of reader, as GitHub Pages sends it: runtime 2.9, plate models 6.8 and 4.0, general reader 4.4 and 10.0). The offline row is a fault in `tt-v12`: on a first visit the reader's files are asked for before the service worker is in charge of the page, so they were not kept, and a phone that lost its signal before a second visit could not read plates. From `tt-v13` the reader keeps its own files in a cache of their own (`tt-models-1`), which also means a new release of the app does not download them again. The progress line used to say "of 40 MB" and stood still while the plate models came down; it now counts the bytes actually sent, part by part.
 
 ## Tests
 

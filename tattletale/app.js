@@ -896,6 +896,9 @@ async function fromGallery(file, via) {
   if (/^video\//.test(file.type)) { go('idling'); startIdling(file); return; }
   const meta = await photoMeta(file), justNow = via === 'camera';
   let gps = meta.lat != null ? { lat: meta.lat, lon: meta.lon, src: 'photo', acc: meta.acc, ts: 0 } : null;
+  // a photo taken a moment ago: where the phone is now (a fix under a minute old) beats the place the camera app
+  // wrote into the file, which can be its last known one
+  if (justNow && here.lat != null && Date.now() - here.ts < 60000) gps = { lat: here.lat, lon: here.lon, src: 'current', acc: here.acc, ts: here.ts };
   const when = meta.when || toLocalInput(new Date(justNow ? Date.now() : file.lastModified || Date.now()));
   const fresh = justNow || (!!meta.when && Date.now() - fromLocalInput(meta.when) < 15 * 60 * 1000); // only trust the photo's own clock
   if (!gps && fresh && here.lat != null && Date.now() - here.ts < 60000) gps = { lat: here.lat, lon: here.lon, src: 'current', acc: here.acc, ts: here.ts };

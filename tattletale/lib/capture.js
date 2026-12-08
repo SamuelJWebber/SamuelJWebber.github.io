@@ -3,11 +3,12 @@
    module.exports under Node, so tools/tests and tools/bench use the same rules as the phone.
 
    What the benchmark showed (tools/bench, 45 photos, 2026-12-08), and why these rules exist:
-   - The plate reader shrugs off sensor noise (38 of 40 still right with heavy noise) but not smear: a smear of 3% of
-     the plate's width costs little, 5% halves the reads, 10% leaves almost none. So a frame is chosen for sharpness
-     first, and a short exposure with more noise beats a long one.
+   - The plate reader shrugs off sensor noise (38 right under heavy noise, 40 with none) but not smear: a smear of 3%
+     of the plate's width costs little (37), 5% more than halves the reads (16), 10% leaves almost none (2). So a
+     frame is chosen for sharpness first, and a short exposure with more noise beats a long one.
    - In the dark it is noise against a faint plate that fails. Four frames lined up and averaged took the night
-     stand-in from 7 to 26 exactly-right reads of 45. So a dim camera sends short bursts, not single frames. */
+     stand-in from 8 to 23 exactly-right reads of 45 on a tap, and from 10 to 25 for the live view. So a dim camera
+     sends short bursts, not single frames. */
 (function (root) {
   'use strict';
 
