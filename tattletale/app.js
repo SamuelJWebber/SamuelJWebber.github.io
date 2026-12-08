@@ -330,7 +330,8 @@ async function sharpFrame() {
     const loser = s > top ? best : b; if (s > top) { best = b; top = s; }
     if (loser) { if (cam.dim) rest.push(loser); else loser.close?.(); }
     while (rest.length > spare) rest.shift().close?.();
-    if (TTCapture.burstDone(sharps, cam.sharpBest)) break;
+    // in dim light the read wants STACK.tap frames to average, however sharp the first three were
+    if (sharps.length >= (cam.dim ? TTCapture.STACK.tap : 0) && TTCapture.burstDone(sharps, cam.sharpBest)) break;
     await sleep(TTCapture.BURST.gapMs);
   }
   cam.facts.burst = `${sharps.length} frames, the sharpest kept` + (rest.length ? `, ${rest.length + 1} averaged for the read` : '');
@@ -424,7 +425,7 @@ async function onViolationTap(vkey) {
   let c = canvasFrom(frame, 1920);
   lastShot = { canvas: c, box: null, full: frame };
   const r = newReport(vkey, { place: here.place, lat: fix?.lat ?? here.lat, lon: fix?.lon ?? here.lon, plate: lp?.plate, state: lp?.state || 'NY', thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7), fix });
-  r.plateUnsure = !!lp?.unsure; if (lp?.rivals) r.plateNote = 'rivals';
+  r.plateUnsure = !!lp?.unsure; if (lp?.rivals) r.plateNote = 'rivals'; else if (lp && !ocr.full) r.plateNote = 'partial';
   if (lp) r._read = { plate: lp.plate, score: +lp.score.toFixed(2), agree: lp.agree, unsure: lp.unsure, via: 'live' };
   const gate = TTReport.sendGate(r, TTReport.fixOf(r), Date.now());
   const ready = r.street && r.plate && !r.plateUnsure && gate.ok && isPhone() && !settings.review;
@@ -472,7 +473,7 @@ async function readShot(src, more) {
       else if (TTCapture.betterRead(res, alt) === alt) res = { ...alt, box: null, lines: res.lines, rows: res.rows, ms: (res.ms || 0) + (alt.ms || 0) };
     }
     if (draft && res.plate && res.score >= 3.4 && !draft.plateTouched) {
-      draft.plate = res.plate; draft.plateUnsure = !TTReport.plateSureAlone(res); draft.plateNote = res.rivals ? 'rivals' : ''; if (res.state) draft.plateState = res.state;
+      draft.plate = res.plate; draft.plateUnsure = !TTReport.plateSureAlone(res); draft.plateNote = res.rivals ? 'rivals' : res.partial ? 'partial' : ''; if (res.state) draft.plateState = res.state;
       if (lastShot && res.box) lastShot.box = { x1: res.box.x1 * k, y1: res.box.y1 * k, x2: res.box.x2 * k, y2: res.box.y2 * k };
     }
     if (draft && !(res.plate && res.score >= 3.4)) draft._noPlate = true;
@@ -672,7 +673,7 @@ function fld(key, label, o = {}) {
 }
 function checksFor(r) {
   const out = [];
-  out.push(r.plate && r.plateAI ? ['ok', `Plate ${r.plate} (${r.plateState}), double-checked by ${AI.LABEL[r.plateAIModel] || 'AI'} (${Math.round(100 * r.plateAI)}%).`] : r.plate && r.plateUnsure ? ['warn', r.plateNote === 'rivals' ? `Plate ${r.plate} (${r.plateState})? There is more than one plate in the picture: check this is the right car.` : `Plate ${r.plate} (${r.plateState})? The reader is not sure of it: check every character against the photo.`] : r.plate ? ['ok', `Plate ${r.plate} (${r.plateState}). Check it against the photo.`] : r._reading ? ['warn', 'Reading the plate…'] : ['warn', 'Plate not readable. Type it, or send without it.']);
+  out.push(r.plate && r.plateAI ? ['ok', `Plate ${r.plate} (${r.plateState}), double-checked by ${AI.LABEL[r.plateAIModel] || 'AI'} (${Math.round(100 * r.plateAI)}%).`] : r.plate && r.plateUnsure ? ['warn', r.plateNote === 'rivals' ? `Plate ${r.plate} (${r.plateState})? There is more than one plate in the picture: check this is the right car.` : r.plateNote === 'partial' ? `Plate ${r.plate} (${r.plateState})? The second reader that double-checks plates is still downloading, so check every character against the photo.` : `Plate ${r.plate} (${r.plateState})? The reader is not sure of it: check every character against the photo.`] : r.plate ? ['ok', `Plate ${r.plate} (${r.plateState}). Check it against the photo.`] : r._reading ? ['warn', 'Reading the plate…'] : ['warn', 'Plate not readable. Type it, or send without it.']);
   const locNote = { photo: " (from the photo's GPS)", current: ' (your current location)', signs: r.gpsBlanked ? " (Android removed the photo's GPS, so this was read from the street signs: check it)" : ' (read from the street signs: check it)' }[r.locSource] || '';
   out.push(r.street ? [r.locSource === 'signs' ? 'warn' : 'ok', `Location: ${where(r)}${locNote}`] : r._locating ? ['warn', 'Finding where you are…'] : ['bad', r.gpsBlanked ? 'Android removed this photo\'s location. Pick it with "Choose photos" (it opens Files, which keeps it), or type the address.' : r.fromPhoto ? 'No location in this photo. Type the address.' : here.denied ? 'Location is off for this site. Type the address, or allow location in your browser settings.' : 'No GPS fix yet. Type the address.']);
   // the location gate: why this one did not go out in one tap

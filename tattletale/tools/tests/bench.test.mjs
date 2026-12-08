@@ -89,3 +89,19 @@ test('bench: by state', () => {
   assert.deepEqual(Object.keys(st), ['NY', 'NJ']);
   assert.deepEqual([st.NY.n, st.NY.right, st.NJ.right], [2, 1, 1]);
 });
+
+test('bench: the plate box beside a photo, for the synthetic sets', () => {
+  assert.deepEqual(S.sidecarBox('photo.jpg\t935\t362\t99\t49\tTST1234\n'), [935, 362, 99, 49]);
+  assert.equal(S.sidecarBox('TST1234 NY'), null, 'a plain label has no box');
+  assert.equal(S.sidecarBox('photo.jpg\t935\t362\t0\t49\tTST1234'), null, 'a box with no width is no box');
+  assert.equal(S.sidecarBox(''), null);
+});
+
+test('bench: synthetic plates are invented, start TST, and follow the state\'s pattern', () => {
+  const ny = Array.from({ length: 222 }, (_, i) => S.synthPlate('NY', i)), nj = Array.from({ length: 222 }, (_, i) => S.synthPlate('nj', i));
+  for (const p of ny) assert.match(p, /^TST\d{4}$/);
+  for (const p of nj) assert.match(p, /^TST\d{2}[A-HJ-NPR-Z]$/, 'the older New Jersey pattern, with no I, O or Q');
+  assert.ok(new Set(ny).size > 200, 'the digits vary from photo to photo');
+  assert.ok(new Set(nj.map(p => p[5])).size >= 20, 'the last letter runs through the alphabet');
+  assert.equal(S.synthPlate('NY', 7), S.synthPlate('NY', 7), 'the same photo always gets the same plate');
+});

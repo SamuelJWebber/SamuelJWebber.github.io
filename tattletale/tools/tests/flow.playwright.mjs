@@ -21,9 +21,12 @@ const step = async (name, fn) => { const t = Date.now(); try { await fn(); resul
 // A small static server in this process. Python's http.server, used before, refused connections on Windows when the
 // page, the service worker and the model loader all asked at once, and a whole run failed with "store is not defined".
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm', '.png': 'image/png', '.txt': 'text/plain' };
-const server = http.createServer((req, res) => {
+const asked = []; let hold = null; // hold: a promise the general reader's two files wait for (a slow download, on demand)
+const server = http.createServer(async (req, res) => {
   const name = decodeURIComponent(new URL(req.url, 'http://x').pathname), file = path.resolve(APP, '.' + (name.endsWith('/') ? name + 'index.html' : name));
   if (!(file + path.sep).startsWith(APP + path.sep)) { res.writeHead(403); res.end(); return; }
+  asked.push(name);
+  if (hold && /\/models\/(det|rec)\.onnx$/.test(name)) await hold;
   fs.readFile(file, (err, buf) => { if (err) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream' }); res.end(buf); });
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -186,6 +189,133 @@ try {
       assert.ok(t.checks.some(c => /The reader is not sure of it/.test(c)), t.checks.join(' | '));
       await page.click('[data-act="discard"]');
     }
+  });
+
+  // a drawn plate on a car-coloured panel, as a JPEG the app can be handed (an invented TST plate)
+  const drawnPlate = (pg, plate) => pg.evaluate(plate => {
+    const c = document.createElement('canvas'); c.width = 1600; c.height = 1200; const g = c.getContext('2d');
+    g.fillStyle = '#6d7379'; g.fillRect(0, 0, 1600, 1200); g.fillStyle = '#2e3236'; g.fillRect(200, 250, 1200, 600);
+    g.fillStyle = '#f7f3e3'; g.fillRect(560, 620, 480, 220); g.strokeStyle = '#111'; g.lineWidth = 8; g.strokeRect(560, 620, 480, 220);
+    g.fillStyle = '#12306b'; g.font = 'bold 40px Arial'; g.textAlign = 'center'; g.fillText('NEW YORK', 800, 668); g.font = 'bold 120px Arial'; g.fillText(plate, 800, 800);
+    return c.toDataURL('image/jpeg', 0.9).split(',')[1];
+  }, plate);
+
+  await step('dim light: four noisy frames that moved between shots are lined up and read as one plate', async () => {
+    const out = await page.evaluate(async () => {
+      // the drawn plate at night: darkened to 22%, new noise in every frame, and the phone moved a few pixels each time
+      const base = document.createElement('canvas'); base.width = 1600; base.height = 1200; const g = base.getContext('2d');
+      g.fillStyle = '#6d7379'; g.fillRect(0, 0, 1600, 1200); g.fillStyle = '#2e3236'; g.fillRect(200, 250, 1200, 600);
+      g.fillStyle = '#f7f3e3'; g.fillRect(660, 560, 280, 130); g.strokeStyle = '#111'; g.lineWidth = 5; g.strokeRect(660, 560, 280, 130);
+      g.fillStyle = '#12306b'; g.font = 'bold 24px Arial'; g.textAlign = 'center'; g.fillText('NEW YORK', 800, 588); g.font = 'bold 70px Arial'; g.fillText('TST4567', 800, 666);
+      const frame = (k, dx, dy) => {
+        const c = document.createElement('canvas'); c.width = 1600; c.height = 1200; const h = c.getContext('2d', { willReadFrequently: true });
+        h.filter = 'brightness(0.22) contrast(0.8)'; h.drawImage(base, dx, dy); h.filter = 'none';
+        const im = h.getImageData(0, 0, 1600, 1200), d = im.data; let s = (k * 7919 + 11) >>> 0;
+        for (let i = 0; i < d.length; i += 4) { s = (s * 1664525 + 1013904223) >>> 0; const n = ((s >>> 16) / 65535 - 0.5) * 60; d[i] += n; d[i + 1] += n; d[i + 2] += n; }
+        h.putImageData(im, 0, 0); return createImageBitmap(c);
+      };
+      const moves = [[0, 0], [7, -4], [-9, 6], [13, 9]];
+      const one = await ocr.read(await frame(0, 0, 0), { zoom: true });
+      const four = await ocr.read(await frame(0, 0, 0), { zoom: true, frames: await Promise.all(moves.slice(1).map(([dx, dy], i) => frame(i + 1, dx, dy))) });
+      const pick = r => ({ plate: r.plate || '', stacked: r.stacked || 0, pmin: r.pmin ?? null, agree: r.agree ?? null, ms: r.ms });
+      return { one: pick(one), four: pick(four) };
+    });
+    console.log(`  dim burst: one frame read "${out.one.plate}" (weakest character ${out.one.pmin}); four averaged read "${out.four.plate}" (${out.four.pmin}) in ${out.four.ms} ms`);
+    assert.equal(out.four.stacked, 4, 'all four frames were lined up and used: ' + JSON.stringify(out.four));
+    assert.equal(out.four.plate, 'TST4567');
+    assert.equal(out.one.stacked, 0);
+    if (out.one.plate === 'TST4567') assert.ok(out.four.pmin >= out.one.pmin - 0.05, 'averaging does not make a readable plate worse');
+  });
+
+  await step('dim light on the camera: the live view sends bursts, the tap keeps its spare frames, Light is asked for', async () => {
+    await page.evaluate(() => { location.hash = 'report'; });
+    await page.waitForFunction(() => cam.on, null, { timeout: 15000 });
+    await ctx.setGeolocation({ ...POINT, accuracy: 8 }); await fixWith(8);
+    await page.evaluate(() => {
+      window.__realQuality = frameQuality; frameQuality = () => ({ sharp: 100, lum: 30 }); // the fake camera is bright: say it is not
+      window.__reads = []; const read = ocr.read.bind(ocr); window.__realRead = ocr.read; ocr.read = (b, o = {}) => { window.__reads.push({ live: !!o.live, zoom: !!o.zoom, frames: (o.frames || []).length }); return read(b, o); };
+      cam.canTorch = true; cam.lightOff = false; // as on a phone with a light
+    });
+    await page.waitForFunction(() => window.__reads.some(r => r.live && r.frames === TTCapture.STACK.live - 1), null, { timeout: 20000 });
+    await page.waitForFunction(() => document.querySelector('#vf-tools [data-torch]')?.classList.contains('ask'), null, { timeout: 10000 });
+    assert.match(await page.evaluate(() => { cam.live = null; updateChips(); return document.querySelector('#chip-plate').textContent; }), /^Dark: tap Light, or use Phone camera$/);
+    // a tap with a plate the reader is unsure of: the check screen read gets the burst
+    await page.evaluate(() => { window.__curbTest.sms = null; window.__reads.length = 0; cam.live = { plate: 'TST7777', state: 'NY', score: 5, agree: 1, unsure: true, ts: Date.now() }; });
+    await page.click('#vgrid [data-v="hydrant"]');
+    await page.waitForFunction(() => location.hash === '#result' && draft && !draft._reading && draft._read, null, { timeout: 60000 });
+    const t = await page.evaluate(() => ({ reads: window.__reads.filter(r => r.zoom), cam: draft.camera, sms: window.__curbTest.sms }));
+    assert.equal(t.sms, null);
+    assert.ok(t.reads.some(r => r.frames === TTCapture.STACK.tap - 1), 'the read on the check screen was given the spare frames: ' + JSON.stringify(t.reads));
+    assert.match(t.cam.burst, /^\d+ frames, the sharpest kept, 4 averaged for the read$/); assert.equal(t.cam.brightness, 30);
+    await page.evaluate(() => { frameQuality = window.__realQuality; ocr.read = window.__realRead; cam.canTorch = false; });
+    await page.click('[data-act="discard"]');
+  });
+
+  await step('Anti-blur: offered only where the camera lets a page set the exposure, lengthens when the frame goes black, then gives up', async () => {
+    await page.evaluate(() => { location.hash = 'report'; });
+    await page.waitForFunction(() => cam.on && document.querySelector('#vf-tools [data-zoom]'), null, { timeout: 15000 });
+    assert.equal(await page.evaluate(() => !!document.querySelector('#vf-tools [data-fast]')), false, 'the fake camera offers no manual exposure, so no button');
+    await page.evaluate(() => {
+      window.__asked = []; cam.track.applyConstraints = c => { window.__asked.push(c.advanced[0]); return Promise.resolve(); };
+      cam.shutter = TTCapture.shutterPlan({ exposureMode: ['continuous', 'manual'], exposureTime: { min: 1, max: 5000 }, iso: { min: 50, max: 3200 } }); renderCamTools();
+    });
+    await page.click('#vf-tools [data-fast]');
+    assert.deepEqual(await page.evaluate(() => window.__asked.pop()), { exposureMode: 'manual', exposureTime: 20, iso: 3200 });
+    const steps = await page.evaluate(() => { const seen = []; for (let i = 0; i < 12 && cam.fast; i++) { tendShutter(4); seen.push(cam.fast ? cam.shutter.steps[cam.fastStep] : 'off'); } return { seen, last: window.__asked.pop(), on: document.querySelector('#vf-tools [data-fast]').classList.contains('on') }; });
+    assert.deepEqual([...new Set(steps.seen)], [20, 40, 83, 167, 'off'], 'three dark looks at each exposure, then the next longer one: ' + steps.seen.join(','));
+    assert.deepEqual(steps.last, { exposureMode: 'continuous' }); assert.equal(steps.on, false);
+    assert.equal(await page.evaluate(() => { tendShutter(200); return cam.fast; }), false);
+  });
+
+  await step('Phone camera: a photo from the phone\'s own camera is taken as now and here, and read at full size', async () => {
+    const b64 = await drawnPlate(page, 'TST4567');
+    await page.evaluate(() => { location.hash = 'report'; window.__curbTest.sms = null; });
+    await ctx.setGeolocation({ ...POINT, accuracy: 8 }); await fixWith(8);
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#btn-native')]);
+    assert.equal(await chooser.element().getAttribute('capture'), 'environment');
+    await chooser.setFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(b64, 'base64') }); // no time or place inside it
+    await page.waitForFunction(() => location.hash === '#result' && draft && !draft._reading && !draft._locating && draft._read, null, { timeout: 60000 });
+    const d = await page.evaluate(() => ({ plate: draft.plate, time: draft.timeSource, loc: draft.locSource, street: draft.street, cam: draft.camera, age: Date.now() - TTReport.fromLocalInput(draft.observedAt), checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent) }));
+    assert.equal(d.plate, 'TST4567'); assert.equal(d.time, 'camera'); assert.equal(d.loc, 'current'); assert.ok(d.street, 'the block comes from where the phone is');
+    assert.ok(d.age >= 0 && d.age < 120000, `taken now, not at the file's date: ${d.age} ms`);
+    assert.deepEqual(d.cam, { source: 'phone camera', photo: '1600x1200' });
+    assert.ok(d.checks.some(c => /just now, with the phone's camera/.test(c)), d.checks.join(' | '));
+    await page.click('[data-act="discard"]');
+  });
+
+  await step('first visit: plates are read once the first part is down, the rest follows, and it all works with the network off', async () => {
+    let release; hold = new Promise(ok => { release = ok; });
+    const ctx2 = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'] });
+    try {
+      await ctx2.route(u => !/^http:\/\/(127\.0\.0\.1|localhost)/.test(u.href), r => r.abort());
+      await ctx2.addInitScript(() => { window.__curbTest = {}; });
+      const p2 = await ctx2.newPage(); const errs = []; p2.on('pageerror', e => errs.push(e.message));
+      await p2.goto(url);
+      await p2.waitForFunction(() => typeof ocr !== 'undefined' && ocr.ready, null, { timeout: 90000 });
+      const early = await p2.evaluate(() => ({ full: ocr.full, done: ocr.done, note: document.querySelector('#ocr-note').textContent, bar: !document.querySelector('#ocr-progress').hidden }));
+      assert.equal(early.full, false); assert.equal(early.done, false); assert.ok(early.bar, 'the bar stays up for the second part');
+      assert.match(early.note, /^Plates can be read now\. Getting the second reader that double-checks them: \d+% of about 14 MB\. Until it is in, every plate stops for a check\.$/);
+      const b64 = await drawnPlate(p2, 'TST4567');
+      const readIt = () => p2.evaluate(async b => { const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const r = await ocr.read(await createImageBitmap(new Blob([u], { type: 'image/jpeg' })), { zoom: true, textWaitMs: 300 }); return { plate: r.plate, sure: !!r.sure, agree: !!r.agree, partial: !!r.partial, unsure: !TTReport.plateSureAlone(r) }; }, b64);
+      const first = await readIt();
+      assert.deepEqual(first, { plate: 'TST4567', sure: false, agree: false, partial: true, unsure: true }, 'read by the plate models alone, and never sure');
+      assert.match(await p2.evaluate(() => { cam.on = true; cam.live = { plate: 'TST4567', state: 'NY', score: 4, agree: 2, unsure: true, ts: Date.now() }; updateChips(); const t = document.querySelector('#chip-plate').textContent; cam.on = false; cam.live = null; return t; }), /TST4567 NY · will need a check/);
+      release(); hold = null;
+      await p2.waitForFunction(() => ocr.done && ocr.full, null, { timeout: 90000 });
+      assert.equal(await p2.evaluate(() => document.querySelector('#ocr-note').textContent), '');
+      const second = await readIt();
+      assert.equal(second.plate, 'TST4567'); assert.equal(second.agree, true); assert.equal(second.partial, false);
+      // the five big files are kept under their own name, whoever was in charge of the page when they were asked for
+      await p2.waitForFunction(async () => (await (await caches.open('tt-models-1')).keys()).length === 5, null, { timeout: 30000 });
+      await p2.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30000 });
+      await ctx2.setOffline(true); const before = asked.length;
+      await p2.reload();
+      await p2.waitForFunction(() => typeof ocr !== 'undefined' && ocr.done && ocr.full, null, { timeout: 90000 });
+      const off = await readIt();
+      assert.equal(off.plate, 'TST4567'); assert.equal(off.agree, true);
+      assert.equal(asked.length, before, 'nothing was asked of the server with the network off');
+      assert.deepEqual(errs, []);
+    } finally { hold = null; release && release(); await ctx2.close(); }
   });
 
   await step('My reports and About: opened/sent labels, Save photo, storage line', async () => {

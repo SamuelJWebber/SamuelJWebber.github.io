@@ -10,7 +10,7 @@ const worker = new Worker('ocr-worker.js'); let seq = 0; const pend = new Map();
 const ready = new Promise((res, rej) => {
   worker.onmessage = e => {
     const m = e.data;
-    if (m.type === 'ready') res();
+    if (m.type === 'ready' && (m.part || 2) === 2) res(); // part 1 is the plate models alone; the lab compares the whole reader
     else if (m.type === 'error' && m.id == null) rej(new Error(m.message));
     else if (m.id != null && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); }
   };

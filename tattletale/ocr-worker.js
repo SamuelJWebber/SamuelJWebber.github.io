@@ -12,14 +12,24 @@ ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardw
 let det = null, rec = null, CHARS = null, ALLOWED = null, ready = null;
 const PLATE_DET = 'models/plate-det.onnx', PLATE_REC = 'models/plate-rec.onnx', PLATE_S = 384;
 
+// The reader's big files are kept in a cache of their own (the same name as in sw.js), read from it when they are
+// there and written to it when they are not. Doing it here, not only in the service worker, matters on a first visit:
+// these downloads start before the service worker is in charge of the page, and would otherwise not be kept.
+const MODEL_CACHE = 'tt-models-1';
 async function fetchWithProgress(url, onBytes) {
-  const res = await fetch(url);
+  const abs = new URL(url, self.location).href, cache = self.caches ? await caches.open(MODEL_CACHE).catch(() => null) : null;
+  const kept = cache ? await cache.match(abs).catch(() => null) : null, res = kept || await fetch(url);
   if (!res.ok) throw new Error('Could not load ' + url);
-  if (!res.body || !res.body.getReader) { const b = await res.arrayBuffer(); onBytes(b.byteLength); return b; }
-  const reader = res.body.getReader(); const chunks = []; let n = 0;
-  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); n += value.length; onBytes(value.length); }
-  const out = new Uint8Array(n); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; }
-  return out.buffer;
+  let buf;
+  if (!res.body || !res.body.getReader) { buf = await res.arrayBuffer(); onBytes(buf.byteLength); }
+  else {
+    const reader = res.body.getReader(); const chunks = []; let n = 0;
+    for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); n += value.length; onBytes(value.length); }
+    const out = new Uint8Array(n); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; }
+    buf = out.buffer;
+  }
+  if (cache && !kept) cache.put(abs, new Response(buf.slice(0), { headers: { 'content-type': res.headers.get('content-type') || 'application/octet-stream', 'content-length': String(buf.byteLength) } })).catch(() => {});
+  return buf;
 }
 
 // The reader arrives in two parts, so the camera can read a plate before everything is down:
