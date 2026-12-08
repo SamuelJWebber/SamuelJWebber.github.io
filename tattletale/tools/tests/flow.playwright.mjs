@@ -21,11 +21,11 @@ const step = async (name, fn) => { const t = Date.now(); try { await fn(); resul
 // A small static server in this process. Python's http.server, used before, refused connections on Windows when the
 // page, the service worker and the model loader all asked at once, and a whole run failed with "store is not defined".
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm', '.png': 'image/png', '.txt': 'text/plain' };
-const asked = []; let hold = null; // hold: a promise the general reader's two files wait for (a slow download, on demand)
+const asked = [], asked2 = []; let hold = null; // hold: a promise the general reader's two files wait for (a slow download, on demand)
 const server = http.createServer(async (req, res) => {
   const name = decodeURIComponent(new URL(req.url, 'http://x').pathname), file = path.resolve(APP, '.' + (name.endsWith('/') ? name + 'index.html' : name));
   if (!(file + path.sep).startsWith(APP + path.sep)) { res.writeHead(403); res.end(); return; }
-  asked.push(name);
+  asked.push(name); if (req.headers['x-tt-test'] === 'first-visit') asked2.push(name);
   if (hold && /\/models\/(det|rec)\.onnx$/.test(name)) await hold;
   fs.readFile(file, (err, buf) => { if (err) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream' }); res.end(buf); });
 });
@@ -228,13 +228,14 @@ try {
   });
 
   await step('dim light on the camera: the live view sends bursts, the tap keeps its spare frames, Light is asked for', async () => {
+    const STACK = await page.evaluate(() => TTCapture.STACK);
     await page.evaluate(() => { location.hash = 'report'; });
     await page.waitForFunction(() => cam.on, null, { timeout: 15000 });
     await ctx.setGeolocation({ ...POINT, accuracy: 8 }); await fixWith(8);
     await page.evaluate(() => {
       window.__realQuality = frameQuality; frameQuality = () => ({ sharp: 100, lum: 30 }); // the fake camera is bright: say it is not
       window.__reads = []; const read = ocr.read.bind(ocr); window.__realRead = ocr.read; ocr.read = (b, o = {}) => { window.__reads.push({ live: !!o.live, zoom: !!o.zoom, frames: (o.frames || []).length }); return read(b, o); };
-      cam.canTorch = true; cam.lightOff = false; // as on a phone with a light
+      window.__realTorch = cam.canTorch; cam.canTorch = true; cam.torch = false; cam.lightOff = false; // as on a phone with a light, switched off
     });
     await page.waitForFunction(() => window.__reads.some(r => r.live && r.frames === TTCapture.STACK.live - 1), null, { timeout: 20000 });
     await page.waitForFunction(() => document.querySelector('#vf-tools [data-torch]')?.classList.contains('ask'), null, { timeout: 10000 });
@@ -245,16 +246,27 @@ try {
     await page.waitForFunction(() => location.hash === '#result' && draft && !draft._reading && draft._read, null, { timeout: 60000 });
     const t = await page.evaluate(() => ({ reads: window.__reads.filter(r => r.zoom), cam: draft.camera, sms: window.__curbTest.sms }));
     assert.equal(t.sms, null);
-    assert.ok(t.reads.some(r => r.frames === TTCapture.STACK.tap - 1), 'the read on the check screen was given the spare frames: ' + JSON.stringify(t.reads));
-    assert.match(t.cam.burst, /^\d+ frames, the sharpest kept, 4 averaged for the read$/); assert.equal(t.cam.brightness, 30);
-    await page.evaluate(() => { frameQuality = window.__realQuality; ocr.read = window.__realRead; cam.canTorch = false; });
+    await page.evaluate(() => { frameQuality = window.__realQuality; ocr.read = window.__realRead; cam.canTorch = window.__realTorch; });
+    assert.ok(t.reads.some(r => r.frames === STACK.tap - 1), 'the read on the check screen was given the spare frames: ' + JSON.stringify(t.reads));
+    assert.match(t.cam.burst, new RegExp('^[0-9]+ frames, the sharpest kept, ' + STACK.tap + ' averaged for the read$')); assert.equal(t.cam.brightness, 30);
     await page.click('[data-act="discard"]');
   });
 
   await step('Anti-blur: offered only where the camera lets a page set the exposure, lengthens when the frame goes black, then gives up', async () => {
     await page.evaluate(() => { location.hash = 'report'; });
     await page.waitForFunction(() => cam.on && document.querySelector('#vf-tools [data-zoom]'), null, { timeout: 15000 });
-    assert.equal(await page.evaluate(() => !!document.querySelector('#vf-tools [data-fast]')), false, 'the fake camera offers no manual exposure, so no button');
+    // Chromium's fake camera says whether it takes a manual exposure. The button must be there exactly when it does.
+    const real = await page.evaluate(() => { const c = cam.track.getCapabilities(); return { plan: TTCapture.shutterPlan(c), button: !!document.querySelector('#vf-tools [data-fast]'), mode: c.exposureMode || null, time: c.exposureTime || null }; });
+    assert.equal(real.button, !!real.plan, JSON.stringify(real));
+    if (real.plan) { // the real thing, on the fake camera: the track must end up in manual mode at the plan's shortest time, and back
+      await page.click('#vf-tools [data-fast]');
+      await page.waitForFunction(() => cam.fast && cam.track.getSettings().exposureMode === 'manual' && cam.track.getSettings().exposureTime === cam.shutter.steps[0], null, { timeout: 5000 });
+      const st = await page.evaluate(() => ({ t: cam.track.getSettings().exposureTime, steps: cam.shutter.steps, fact: cam.facts.exposure, on: document.querySelector('#vf-tools [data-fast]').classList.contains('on') }));
+      assert.ok(st.on); assert.equal(st.t, st.steps[0]);
+      await page.click('#vf-tools [data-fast]'); // off again (this test camera has no automatic mode to go back to, so only the app's side is checked)
+      assert.equal(await page.evaluate(() => cam.fast), false);
+      console.log(`  Anti-blur on Chromium's test camera: it took a manual exposure of ${st.t / 10} ms (steps offered: ${st.steps.map(x => x / 10 + ' ms').join(', ')})`);
+    }
     await page.evaluate(() => {
       window.__asked = []; cam.track.applyConstraints = c => { window.__asked.push(c.advanced[0]); return Promise.resolve(); };
       cam.shutter = TTCapture.shutterPlan({ exposureMode: ['continuous', 'manual'], exposureTime: { min: 1, max: 5000 }, iso: { min: 50, max: 3200 } }); renderCamTools();
@@ -285,7 +297,7 @@ try {
 
   await step('first visit: plates are read once the first part is down, the rest follows, and it all works with the network off', async () => {
     let release; hold = new Promise(ok => { release = ok; });
-    const ctx2 = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'] });
+    const ctx2 = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'], extraHTTPHeaders: { 'x-tt-test': 'first-visit' } });
     try {
       await ctx2.route(u => !/^http:\/\/(127\.0\.0\.1|localhost)/.test(u.href), r => r.abort());
       await ctx2.addInitScript(() => { window.__curbTest = {}; });
@@ -308,12 +320,13 @@ try {
       // the five big files are kept under their own name, whoever was in charge of the page when they were asked for
       await p2.waitForFunction(async () => (await (await caches.open('tt-models-1')).keys()).length === 5, null, { timeout: 30000 });
       await p2.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30000 });
-      await ctx2.setOffline(true); const before = asked.length;
+      await ctx2.setOffline(true); const before = asked2.length;
       await p2.reload();
       await p2.waitForFunction(() => typeof ocr !== 'undefined' && ocr.done && ocr.full, null, { timeout: 90000 });
       const off = await readIt();
       assert.equal(off.plate, 'TST4567'); assert.equal(off.agree, true);
-      assert.equal(asked.length, before, 'nothing was asked of the server with the network off');
+      assert.equal(asked2.length, before, 'nothing was asked of the server with the network off');
+      assert.ok(asked2.filter(n => /\.onnx$|\.wasm$/.test(n)).length === 5, 'each big file was downloaded once: ' + asked2.filter(n => /\.onnx$|\.wasm$/.test(n)).join(', '));
       assert.deepEqual(errs, []);
     } finally { hold = null; release && release(); await ctx2.close(); }
   });

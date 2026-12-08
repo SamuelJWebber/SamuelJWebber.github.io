@@ -79,6 +79,8 @@ test('capture: a short exposure is offered only where the camera lets a page set
   assert.deepEqual(p, { steps: [20, 40, 83, 167], iso: 3200, auto: 'continuous' });
   const narrow = C.shutterPlan({ exposureMode: ['manual'], exposureTime: { min: 50, max: 100 } });
   assert.deepEqual(narrow, { steps: [50, 83, 100], iso: null, auto: null }, 'kept inside what the camera allows, no repeats');
+  const stepped = C.shutterPlan({ exposureMode: ['manual', 'continuous'], exposureTime: { min: 10, max: 100, step: 5 } });
+  assert.deepEqual(stepped.steps, [20, 40, 85, 100], 'on the steps the camera lists (the test camera in Chromium counts in fives)');
   // the loop: stay while the frame can be read, lengthen when it is nearly black, give up at the longest
   assert.equal(C.shutterNext(p, 0, 40), 0);
   assert.equal(C.shutterNext(p, 0, 5), 1);

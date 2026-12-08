@@ -108,7 +108,7 @@ try {
     });
     w.postMessage({ type: 'init' });
     const read = (bmp, opts) => new Promise(res => { const id = ++seq; pend.set(id, res); w.postMessage({ type: 'read', id, bitmap: bmp, ...opts }, [bmp, ...(opts.frames || [])]); });
-    const slim = r => r.type === 'error' ? { error: r.message } : { plate: r.plate || '', score: r.score || 0, zoomed: !!r.zoomed, sure: r.sure, via: r.via || 'text', plates: r.plates ?? null, state: r.state || '', ms: r.ms, stacked: r.stacked || 0,
+    const slim = r => r.type === 'error' ? { error: r.message } : { plate: r.plate || '', score: r.score || 0, zoomed: !!r.zoomed, sure: r.sure, via: r.via || 'text', plates: r.plates ?? null, state: r.state || '', ms: r.ms, stacked: r.stacked || 0, small: !!r.small, width: r.width ?? null,
       cands: [...new Set([...(r.lines || []).map(l => l.plate), ...(r.cands || [])].filter(p => p && p.length >= 4 && p.length <= 8))] };
     // app.js canvasFrom(): scale so the longer side is at most maxSide; keepH drops the app's caption strip
     function canvasOf(bmp, maxSide, keepH) {
@@ -248,11 +248,13 @@ try {
   await page.evaluate(() => window.ttReady);
   const extra = reader && reader !== true ? { reader } : {};
   const font = synth ? await page.evaluate(() => window.ttFont()) : null;
+  // one drawn plate beside the results, so anyone can see what was painted into the photos
+  if (synth) { fs.mkdirSync(outDir, { recursive: true }); fs.writeFileSync(path.join(outDir, `synthetic-${synth}-example.png`), Buffer.from((await page.evaluate(([t, st]) => window.ttPlateArt(t, st), [S.synthPlate(synth, 0), synth])).split(',')[1], 'base64')); }
   console.log(`Plate reader ready in ${((Date.now() - t0) / 1000).toFixed(1)} s. Modes: ${modes.join(', ')}. Reader: ${extra.reader || "the app's own choice"}. Frames per look: ${burst}.${synth ? ` Synthetic ${synth} plates, drawn in ${font}.` : ''}`);
 
   const score = (name, truth, state, r) => {
     const row = { file: name, truth, state, w: r.w, h: r.h };
-    if (r.photo && !r.photo.error) { row.photo = S.photoRead(r.photo); row.photoMs = r.photo.ms; row.inRaw = truth ? r.photo.cands.includes(truth) : null; row.readState = r.photo.state; row.via = r.photo.via; row.plates = r.photo.plates; row.frames = r.photoFrames; row.stacked = r.photo.stacked; }
+    if (r.photo && !r.photo.error) { row.photo = S.photoRead(r.photo); row.photoMs = r.photo.ms; row.inRaw = truth ? r.photo.cands.includes(truth) : null; row.readState = r.photo.state; row.via = r.photo.via; row.plates = r.photo.plates; row.frames = r.photoFrames; row.stacked = r.photo.stacked; row.width = r.photo.width; row.small = r.photo.small; }
     if (r.live && !r.live.some(x => x.error)) { row.live = S.liveRead(r.live); row.liveMs = r.live.reduce((t, x) => t + (x.ms || 0), 0); }
     return row;
   };
@@ -299,6 +301,7 @@ for (const run of runs) {
     const lab = rows.filter(r => r.truth && r.photo), raw = lab.filter(r => r.inRaw).length;
     if (lab.length) text.push(`The typed plate appears somewhere in the reader's raw output for ${raw} of ${lab.length} (${S.pct(raw / lab.length)}).`);
     const m = med(rows.map(r => r.photoMs)); if (m != null) text.push(`Median time, photo read: ${(m / 1000).toFixed(1)} s (this machine, headless Chromium, one thread).`);
+    const sm = rows.filter(r => r.small).length; if (sm) text.push(`Read clearly but too small in the frame to send in one tap (the rider is told to zoom in): ${sm}.`);
     const st4 = rows.filter(r => r.stacked > 1).length; if (st4) text.push(`Read from several frames averaged: ${st4} of ${rows.length}.`);
     if (run.variant === 'shake') { const fr = med(rows.map(r => r.frames)); text.push(`Frames taken per tap (median): ${fr}.`); }
     if (synth) { const lab = rows.filter(r => r.photo && r.photo.plate), ok = lab.filter(r => r.readState === synth).length; text.push(`State read as ${synth} (from the plate's own words or its format) for ${ok} of ${lab.length} plates read. The app starts from NY when it cannot tell.`); }
@@ -325,8 +328,8 @@ if (selftest) {
 }
 fs.mkdirSync(outDir, { recursive: true });
 const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-const cols = ['variant', 'file', 'truth', 'state', 'photo_plate', 'photo_outcome', 'photo_one_tap', 'photo_zoomed', 'photo_via', 'photo_plates', 'photo_score', 'photo_ms', 'photo_frames', 'photo_stacked', 'truth_in_raw', 'read_state', 'live_plate', 'live_outcome', 'live_one_tap', 'live_agree', 'live_ms', 'error'];
-const flat = (v, r) => ({ variant: v, file: r.file, truth: r.truth, state: r.state, photo_plate: r.photo?.plate, photo_outcome: r.truth && r.photo ? S.outcome(r.photo.plate, r.truth) : '', photo_one_tap: r.photo ? +r.photo.oneTap : '', photo_zoomed: r.photo ? +r.photo.zoomed : '', photo_via: r.via, photo_plates: r.plates, photo_score: r.photo ? r.photo.score.toFixed(2) : '', photo_ms: r.photoMs, photo_frames: r.frames, photo_stacked: r.stacked, truth_in_raw: r.inRaw == null ? '' : +r.inRaw, read_state: r.readState, live_plate: r.live?.plate, live_outcome: r.truth && r.live ? S.outcome(r.live.plate, r.truth) : '', live_one_tap: r.live ? +r.live.oneTap : '', live_agree: r.live?.agree, live_ms: r.liveMs, error: r.error });
+const cols = ['variant', 'file', 'truth', 'state', 'photo_plate', 'photo_outcome', 'photo_one_tap', 'photo_zoomed', 'photo_via', 'photo_plates', 'photo_score', 'photo_ms', 'photo_frames', 'photo_stacked', 'photo_plate_px', 'photo_small', 'truth_in_raw', 'read_state', 'live_plate', 'live_outcome', 'live_one_tap', 'live_agree', 'live_ms', 'error'];
+const flat = (v, r) => ({ variant: v, file: r.file, truth: r.truth, state: r.state, photo_plate: r.photo?.plate, photo_outcome: r.truth && r.photo ? S.outcome(r.photo.plate, r.truth) : '', photo_one_tap: r.photo ? +r.photo.oneTap : '', photo_zoomed: r.photo ? +r.photo.zoomed : '', photo_via: r.via, photo_plates: r.plates, photo_score: r.photo ? r.photo.score.toFixed(2) : '', photo_ms: r.photoMs, photo_frames: r.frames, photo_stacked: r.stacked, photo_plate_px: r.width, photo_small: r.small == null ? '' : +r.small, truth_in_raw: r.inRaw == null ? '' : +r.inRaw, read_state: r.readState, live_plate: r.live?.plate, live_outcome: r.truth && r.live ? S.outcome(r.live.plate, r.truth) : '', live_one_tap: r.live ? +r.live.oneTap : '', live_agree: r.live?.agree, live_ms: r.liveMs, error: r.error });
 fs.writeFileSync(path.join(outDir, 'results.csv'), [cols.join(','), ...runs.flatMap(run => run.rows.map(r => { const f = flat(run.variant, r); return cols.map(c => q(f[c])).join(','); }))].join('\n') + '\n');
 fs.writeFileSync(path.join(outDir, 'summary.txt'), text.join('\n') + '\n');
 fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify({ photos: files.length, reader: reader && reader !== true ? reader : 'app', burst, synthetic: synth, variants: Object.fromEntries(runs.map(run => [run.variant, { modes: Object.fromEntries(modes.map(m => [m, S.summarize(run.rows, m)])), byState: modes.includes('photo') ? S.byState(run.rows, 'photo') : {} }])) }, null, 1) + '\n');

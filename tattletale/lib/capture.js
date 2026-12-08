@@ -79,7 +79,9 @@
   function shutterPlan(caps) {
     const t = caps && caps.exposureTime, modes = caps && caps.exposureMode;
     if (!t || !(t.max > t.min) || !Array.isArray(modes) || !modes.includes('manual')) return null;
-    const steps = [...new Set([20, 40, 83, 167].map(v => Math.max(t.min, Math.min(t.max, v))))].sort((a, b) => a - b);
+    // kept inside the camera's range and on its own steps: Chrome refuses a setting the camera did not list
+    const fit = v => { const c = Math.max(t.min, Math.min(t.max, v)); return t.step > 0 ? Math.min(t.max, t.min + Math.round((c - t.min) / t.step) * t.step) : c; };
+    const steps = [...new Set([20, 40, 83, 167].map(fit))].sort((a, b) => a - b);
     return { steps, iso: caps.iso && caps.iso.max > caps.iso.min ? caps.iso.max : null, auto: modes.includes('continuous') ? 'continuous' : null };
   }
   // The loop that keeps a short exposure usable: at step i with frames of brightness lum, which step next?

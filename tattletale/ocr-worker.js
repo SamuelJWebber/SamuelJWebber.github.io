@@ -280,6 +280,11 @@ async function textOnCrop(bitmap, b, lift = true) {
   return lines;
 }
 const SURE_MIN = 0.8; // the weakest character must be at least this likely before a plate may go out with no second look
+// ...and the plate must be at least this many pixels wide in the frame the reader was given. Smaller than that a
+// character is under 10 px wide, and both readers can agree on the same wrong one (5 for B, A for 4, W for M): every
+// wrong one-tap read on the benchmark's 222 photos was a plate under 85 px wide. A 4K phone frame shows a plate this
+// wide from about 9 m; zooming or stepping closer makes a small one big enough.
+const SURE_MIN_W = 90;
 const READ_MIN = 0.5; // below this the plate reader is guessing. No plate is better than a wrong one to correct: on the
                       // benchmark's phone-like variants this floor removed 49 of 71 wrong guesses and 4 of 167 right ones
 const boxArea = b => (b.x2 - b.x1) * (b.y2 - b.y1);
@@ -289,13 +294,16 @@ function plateRank(b, W, H) { const d = Math.hypot((b.x1 + b.x2) / 2 - W / 2, (b
 const knownFormat = s => PATTERNS.some(([re]) => re.test(s));
 // What the two readers make of one plate box.
 //   plate: the plate reader's text when it is a plausible length, else the general reader's best line, else ''.
-//   sure:  both readers read the same characters, the weakest is likely enough, and the plate has a known format.
+//   sure:  both readers read the same characters, the weakest is likely enough, the plate has a known format,
+//          and it is big enough in the frame.
+//   small: it would have been sure but for its size.
 // Formats never change a character here. They only decide whether a read may go out without a person checking it.
 function judgePlate(b, r, lines) {
   const t = r.text, okLen = t.length >= 4 && t.length <= 8, linePlates = lines.map(l => l.plate).filter(Boolean);
   const agree = okLen && t.length >= 5 && linePlates.includes(t);
   if (okLen && (agree || r.min >= READ_MIN)) {
-    return { plate: t, agree, sure: agree && r.min >= SURE_MIN && knownFormat(t) && b.score >= 0.5, pmin: r.min, pconf: r.mean, score: 3.4 + 1.2 * r.min + (agree ? 0.8 : 0), alts: linePlates.filter(x => x !== t && x.length >= 4 && x.length <= 8) };
+    const clear = agree && r.min >= SURE_MIN && knownFormat(t) && b.score >= 0.5, big = b.x2 - b.x1 >= SURE_MIN_W;
+    return { plate: t, agree, sure: clear && big, small: clear && !big, pmin: r.min, pconf: r.mean, score: 3.4 + 1.2 * r.min + (agree ? 0.8 : 0), alts: linePlates.filter(x => x !== t && x.length >= 4 && x.length <= 8) };
   }
   const p = pickPlate(lines); // the plate reader gave no usable text: fall back to the general reader's view of the same crop
   if (p.plate && p.score >= 3.4) return { plate: p.plate, agree: false, sure: false, pmin: p.pmin ?? 0, pconf: p.pconf, score: Math.min(p.score, 4.2), alts: [] };
@@ -343,7 +351,7 @@ async function plateRead(bitmap, o) {
   let state = ''; for (const [k, st] of STATES) if (joined.includes(k)) { state = st; break; }
   if (!state) state = (FORMAT_STATE.find(([re]) => re.test(best.plate)) || [])[1] || '';
   // partial: the general reader has not arrived yet, so nothing here could be sure
-  return { plate: best.plate, sure: best.sure && !rivals, agree: best.agree, score: best.score, pconf: best.pconf, pmin: best.pmin, box: best.box, state, plates: kept.length, rivals, chars: best.chars, cands: [...new Set(cands)], via: 'plate', stacked, partial: !textOK };
+  return { plate: best.plate, sure: best.sure && !rivals, small: !!best.small && !rivals, width: Math.round(best.box.x2 - best.box.x1), agree: best.agree, score: best.score, pconf: best.pconf, pmin: best.pmin, box: best.box, state, plates: kept.length, rivals, chars: best.chars, cands: [...new Set(cands)], via: 'plate', stacked, partial: !textOK };
 }
 
 // Raw outputs for tuning the rules (tools/bench). Never called by the app.
