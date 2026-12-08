@@ -17,7 +17,8 @@ const results = [];
 const step = async (name, fn) => { const t = Date.now(); try { await fn(); results.push(['ok', name, Date.now() - t]); } catch (e) { results.push(['FAIL', name, Date.now() - t, e.message]); } };
 
 const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: APP, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 800));
+// wait until the local server answers: on a busy machine a fixed pause is sometimes too short
+for (let i = 0; i < 60; i++) { try { await fetch(`http://127.0.0.1:${PORT}/config.js`); break; } catch { await new Promise(r => setTimeout(r, 250)); } }
 const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 try {
   const ctx = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'] });
@@ -92,6 +93,34 @@ try {
     assert.ok(await page.$(`[data-log="photo"][data-id="${id}"]`), 'Save photo button in the editor');
     await page.evaluate(() => { location.hash = 'about'; });
     await page.waitForFunction(() => /stored on this phone, in this browser only/.test(document.querySelector('#storage-note').textContent));
+  });
+
+  await step('Stats: street complaints apart from station houses, drawn from canned city rows (no live request)', async () => {
+    const CITY = /data\.cityofnewyork\.us/, urls = [];
+    const D = { s: 'The Police Department issued a summons in response to the complaint.', n: 'The Police Department responded to the complaint and determined that police action was not necessary.' };
+    await ctx.route(CITY, r => {
+      const u = decodeURIComponent(r.request().url()); urls.push(u);
+      const zoned = /'station',true,'street'\)/.test(u), z = (zone, row) => (zoned ? { zone, ...row } : row);
+      const timing = [z('street', { n: '80000', f5: '640', f10: '2400', s1: '40000', s3: '24000' }), ...(zoned ? [z('station', { n: '2000', f5: '700', f10: '900', s1: '300', s3: '100' })] : [])];
+      const outcomes = [z('street', { resolution_description: D.s, status: 'Closed', n: '2300' }), z('street', { resolution_description: D.n, status: 'Closed', n: '7700' }), ...(zoned ? [z('station', { resolution_description: D.n, status: 'Closed', n: '699' }), z('station', { resolution_description: D.s, status: 'Closed', n: '1' })] : [])];
+      return r.fulfill({ contentType: 'application/json', body: JSON.stringify(/sum\(case/.test(u) ? timing : outcomes) });
+    });
+    await page.evaluate(() => { location.hash = 'stats'; });
+    await page.waitForFunction(() => /Left out: 2,000 complaints/.test(document.querySelector('#s-time')?.textContent || ''), null, { timeout: 15000 });
+    await page.waitForFunction(() => /Left out: 700 complaints/.test(document.querySelector('#s-city')?.textContent || ''), null, { timeout: 15000 });
+    const t = await page.evaluate(() => ({ text: document.querySelector('#view-stats').innerText, tiles: [...document.querySelectorAll('#s-time .tile b')].map(b => b.textContent), note: document.querySelector('#s-note').textContent }));
+    assert.match(t.text, /640 of 80,000 street complaints were closed within 5 minutes of 311 logging them \(0\.8%\)/);
+    assert.match(t.text, /700 of those \(35%\) were closed within 5 minutes\. Counting them, the figure would be 1\.6%\./);
+    assert.match(t.text, /1 of those \(0\.1%\) were ticketed, against 23% of street complaints/);
+    assert.deepEqual(t.tiles, ['0.8%', '3.0%', '30%'], 'the tiles are the street figures');
+    assert.match(t.note, /7 police station houses \(the 94th, 108th, 114th, 76th, 88th, 84th and 28th Precincts\)/);
+    assert.ok(!/too fast for anyone/.test(t.text), 'no claim about what officers did');
+    const citywide = urls.filter(u => !/within_circle\(location,[\d.-]+,[\d.-]+,400\)/.test(u));
+    assert.equal(citywide.length, 2, 'one outcomes request and one timing request citywide');
+    assert.ok(citywide.every(u => /,100\) OR .+,'station',true,'street'\) as zone/.test(u)), 'both carry the station-house zone');
+    assert.ok(urls.length <= 4, `${urls.length} requests`);
+    await ctx.unroute(CITY);
+    await page.evaluate(() => { location.hash = 'report'; });
   });
 
   await step('Chromium: 500 reports with a 200 KB photo each save without a quota error', async () => {
