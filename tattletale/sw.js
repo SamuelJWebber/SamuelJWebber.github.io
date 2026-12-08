@@ -1,5 +1,5 @@
 /* TattleTale NYC service worker: works offline after the first visit. */
-const VERSION = 'tt-v13';
+const VERSION = 'tt-v14';
 const SHELL = ['./', 'index.html', 'app.js', 'ocr-worker.js', 'lib/exifr.lite.umd.js', 'lib/geocode.js', 'lib/mp4meta.js', 'lib/ai.js', 'lib/report.js', 'lib/store.js', 'lib/queue.js', 'lib/backup.js', 'lib/misses.js', 'config.js', 'manifest.webmanifest', 'geo/intersections.json', 'icons/icon-192.png', 'icons/icon-512.png', 'geo/index.json', 'geo/station-houses.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => /^(tt|curb)-/.test(k) && k !== VERSION && k !== 'tt-share').map(k => caches.delete(k)))).then(() => self.clients.claim())); });

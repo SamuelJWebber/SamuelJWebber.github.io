@@ -15,7 +15,7 @@ Point your phone at a car blocking a bike lane, hydrant or crosswalk, tap what i
 - **Bad read.** When the plate is wrong or missing, "Bad read" on the review screen keeps that picture, what the reader said and the plate you then type, on the phone only. About can save them as a .zip that `tools/bench` replays, so real misses become the test set. Nothing leaves the phone unless you save that file.
 - **311 website fallback.** "Let me check before texting" shows a review screen that can copy the description and open 311's illegal-parking form.
 - **Idling reward (DEP).** Checks a timestamp-camera video against DEP's rules (length, plate, company name, timestamp), reads the plate and company, saves the two stills DEP asks for, and lays out DEP's form fields.
-- **Stats.** Live numbers from NYC Open Data on what NYPD did with each complaint type, citywide and near you.
+- **Stats.** Live numbers from NYC Open Data on what NYPD did with each complaint type, citywide and near you. Complaints logged within 100 m of seven police station houses are counted apart from street complaints, and a sentence says whether leaving them out moves the figure. For sidewalk parking it does: 8.3% of complaints closed in under 5 minutes overall, 0.56% on the street (12 months to November 2026). For bike lanes it does not: 13 of 19,883 complaints were at those station houses and none closed that fast, so the street figure equals the overall one (1.34%). The 266 bike-lane complaints that did close in under 5 minutes are spread over 39 precincts and about 200 addresses; the split cannot explain them.
 - **Installable.** Works as a home-screen app and offline after the first visit (the plate reader is a one-time ~40 MB download).
 
 ## How the models fit
