@@ -4,9 +4,10 @@ Written 2026-12-08 by a Claude Code session: round 2 of the plate work (night, s
 The site-wide HANDOFF is `../HANDOFF.md`. Rewrite this file, don't append. Nothing personal.
 
 ## State on 2026-12-08
-- **Live on `main` since 2026-12-08 16:20 UTC: the plate models, sw `tt-v12`** (merge 3cc60ab of `claude/tt-plates-1`).
-- Newest branch: **`claude/tt-plates-2`** (sw `tt-v13`), cut from main ff04521. It changes only `tattletale/`.
-  `claude/tt-r2-3b` (sw `tt-v14`) = main + the parked Stats split. Neither is merged; no PR. A merge publishes.
+- **Live on `main` since 2026-12-08 (merge 7bb70f9): sw `tt-v14`**, which is `claude/tt-plates-2` (d102add, night, shake,
+  first visit, offline reader) plus `claude/tt-r2-3b` (1ce7794, the Stats split). README.md and sw.js were merged by
+  hand and the app.js version stamp moved to `tt-v14`; 80 unit tests and 23 browser steps passed on the merged tree.
+  Below, `tt-v12` means the release that was live until then, and the `tt-v13` figures are the reader now live.
 - **Nothing has been seen on a phone, by anyone.** Every number is from a laptop or a fixture. Nothing went to 311.
 
 ## Plate numbers (2026-12-08, one laptop, `tools/bench`, both releases under the same harness)
