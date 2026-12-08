@@ -1,11 +1,16 @@
-/* On-device text reader for TattleTale NYC: PP-OCRv4 detection + recognition via onnxruntime-web.
-   Runs entirely in the browser. Messages in: {type:'init'} | {type:'read', id, bitmap, mode}
-   Messages out: {type:'progress', loaded, total} | {type:'ready'} | {type:'result', id, ...} | {type:'error', id, message} */
+/* On-device plate and text reader for TattleTale NYC: a plate detector and a plate reader, with PP-OCRv4 text
+   detection + recognition as the second opinion, all on onnxruntime-web. Runs entirely in the browser.
+   Messages in:  {type:'init'} | {type:'read', id, bitmap, frames?, live?, zoom?, ...} | {type:'state', id}
+   Messages out: {type:'progress', part, loaded, total, allLoaded, allTotal}
+                 {type:'ready', part: 1}   the plate models are in: plates can be read, none of them sure yet
+                 {type:'ready', part: 2, plateModels, textReader}   everything that is going to load has loaded
+                 {type:'result', id, ...} | {type:'error', id, message} | {type:'error', message} (nothing can read) */
 importScripts('vendor/ort.wasm.min.js');
 ort.env.wasm.wasmPaths = new URL('vendor/', self.location).href;
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
 
 let det = null, rec = null, CHARS = null, ALLOWED = null, ready = null;
+const PLATE_DET = 'models/plate-det.onnx', PLATE_REC = 'models/plate-rec.onnx', PLATE_S = 384;
 
 async function fetchWithProgress(url, onBytes) {
   const res = await fetch(url);
@@ -17,23 +22,51 @@ async function fetchWithProgress(url, onBytes) {
   return out.buffer;
 }
 
+// The reader arrives in two parts, so the camera can read a plate before everything is down:
+//   part 1: the runtime and the two plate models (24 MB as files; about 14 MB as GitHub Pages sends them)
+//   part 2: the general text reader, the second opinion a one-tap send needs (16 MB; about 14 MB sent)
+// Until part 2 is in, a plate is shown but always stops for a check. Sizes are the files' own, so the bar is honest.
+const SESSION_OPTS = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
+const WASM = 'vendor/ort-wasm-simd-threaded.wasm';
+const BYTES = { [WASM]: 11210254, 'models/plate-det.onnx': 7771218, 'models/plate-rec.onnx': 5262230, 'models/det.onnx': 4745517, 'models/rec.onnx': 10822323 };
+const PARTS = [[WASM, 'models/plate-det.onnx', 'models/plate-rec.onnx'], ['models/det.onnx', 'models/rec.onnx']];
+const partBytes = PARTS.map(p => p.reduce((s, f) => s + BYTES[f], 0)), got = [0, 0];
+let wasmReady = null, platePart = null, textPart = null, plateOK = false, textOK = false;
+const tick = part => n => { got[part] = Math.min(partBytes[part], got[part] + n); postMessage({ type: 'progress', part: part + 1, loaded: got[part], total: partBytes[part], allLoaded: got[0] + got[1], allTotal: partBytes[0] + partBytes[1] }); };
+// the runtime is fetched here, not by the library, so its bytes show on the bar and it is asked for once
+function runtime(onBytes) {
+  wasmReady ||= fetchWithProgress(WASM, onBytes).then(buf => { ort.env.wasm.wasmBinary = buf; }).catch(e => { wasmReady = null; throw e; });
+  return wasmReady;
+}
+function initPlate() {
+  platePart ||= (async () => {
+    const t = tick(0), [, db, rb] = await Promise.all([runtime(t), fetchWithProgress(PLATE_DET, t), fetchWithProgress(PLATE_REC, t)]);
+    const d = await ort.InferenceSession.create(db, SESSION_OPTS), r = await ort.InferenceSession.create(rb, SESSION_OPTS);
+    sessions.set(PLATE_DET, Promise.resolve(d)); sessions.set(PLATE_REC, Promise.resolve(r)); plateOK = true;
+    postMessage({ type: 'ready', part: 1 });
+  })().catch(e => { platePart = null; throw e; });
+  return platePart;
+}
+function initText() {
+  textPart ||= (async () => {
+    const t = tick(1); await runtime(tick(0));
+    const [keys, detBuf, recBuf] = await Promise.all([fetch('models/keys.txt').then(r => { if (!r.ok) throw new Error('Could not load models/keys.txt'); return r.text(); }), fetchWithProgress('models/det.onnx', t), fetchWithProgress('models/rec.onnx', t)]);
+    CHARS = ['', ...keys.split('\n'), ' '];
+    ALLOWED = [0]; CHARS.forEach((c, i) => { if (/^[A-Z0-9]$/.test(c)) ALLOWED.push(i); });
+    det = await ort.InferenceSession.create(detBuf, SESSION_OPTS);
+    rec = await ort.InferenceSession.create(recBuf, SESSION_OPTS); textOK = true;
+  })().catch(e => { textPart = null; throw e; });
+  return textPart;
+}
+// Everything, plate models first. The plate models may fail (an old cache, a dropped download) and the general reader
+// carries on alone; the general reader may fail and the plate models carry on, never sure. Both failing is an error.
 function init() {
   if (ready) return ready;
   ready = (async () => {
-    const files = [['models/det.onnx', 4745517], ['models/rec.onnx', 10822323]];
-    const total = files.reduce((s, f) => s + f[1], 0) + 11210254 + PLATE_BYTES; let loaded = 0;
-    const tick = n => { loaded += n; postMessage({ type: 'progress', loaded, total }); };
-    const keys = (await (await fetch('models/keys.txt')).text()).split('\n');
-    CHARS = ['', ...keys, ' '];
-    ALLOWED = [0]; CHARS.forEach((c, i) => { if (/^[A-Z0-9]$/.test(c)) ALLOWED.push(i); });
-    const [detBuf, recBuf] = await Promise.all(files.map(f => fetchWithProgress(f[0], tick)));
-    const opts = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
-    det = await ort.InferenceSession.create(detBuf, opts);
-    tick(11210254);
-    rec = await ort.InferenceSession.create(recBuf, opts);
-    // the plate models: without them (an old cache, a failed download) the general reader carries on alone
-    const [pd, pr] = await Promise.all([session(PLATE_DET), session(PLATE_REC)]); tick(PLATE_BYTES);
-    postMessage({ type: 'ready', plateModels: !!(pd && pr) });
+    const plateErr = await initPlate().then(() => null, e => e);
+    const textErr = await initText().then(() => null, e => e);
+    if (plateErr && textErr) throw textErr;
+    postMessage({ type: 'ready', part: 2, plateModels: plateOK, textReader: textOK });
   })();
   ready.catch(e => { ready = null; postMessage({ type: 'error', message: String(e && e.message || e) }); });
   return ready;
@@ -44,6 +77,60 @@ function pixels(bitmap, sx, sy, sw, sh, w, h) {
   g.imageSmoothingQuality = 'high';
   g.drawImage(bitmap, sx, sy, sw, sh, 0, 0, w, h);
   return g.getImageData(0, 0, w, h).data;
+}
+// A dark crop (its brightest part below mid-grey) is stretched to the full range before it is read: both readers
+// learned from normally exposed plates. On the benchmark photos darkened to 22% this took exactly-right reads from 36
+// to 39 of 45. It does nothing for noise, so a picture already averaged from several frames is left alone.
+function liftDark(px) {
+  const hist = new Uint32Array(256), n = px.length / 4;
+  for (let i = 0; i < px.length; i += 4) hist[(px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8]++;
+  let lo = 0, hi = 255, acc;
+  for (acc = hist[0]; lo < 255 && acc < n * 0.02; acc += hist[++lo]);
+  for (acc = hist[255]; hi > 0 && acc < n * 0.02; acc += hist[--hi]);
+  if (hi >= 100 || hi - lo < 8) return false;
+  const k = 255 / (hi - lo);
+  for (let i = 0; i < px.length; i += 4) { px[i] = (px[i] - lo) * k; px[i + 1] = (px[i + 1] - lo) * k; px[i + 2] = (px[i + 2] - lo) * k; }
+  return true;
+}
+
+// ---------- low light: the same plate in several frames, lined up and averaged ----------
+// Sensor noise changes from frame to frame and the plate does not, so the average of K frames carries 1/sqrt(K) of the
+// noise. Frames are lined up first, because a hand-held phone moves between them: a coarse search over +-48 px of the
+// frame, then a fine one. A frame that moved further than the search reaches is left out.
+const STACK_REACH = 48, STACK_W = 320;
+function lumOf(px) { const n = px.length >> 2, out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]; return out; }
+// Where img, a (w + 2R) x (h + 2R) patch around the same place, best matches ref (w x h): the shift in patch pixels.
+// edge: the best match sat on the rim of the search, so the true shift is probably beyond it.
+function shiftOf(ref, w, h, img, R) {
+  const iw = w + 2 * R; let best = Infinity, bx = 0, by = 0;
+  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+    let s = 0;
+    for (let y = 0; y < h; y++) { const ro = y * w, io = (y + dy + R) * iw + dx + R; for (let x = 0; x < w; x++) { const d = ref[ro + x] - img[io + x]; s += d * d; } if (s >= best) break; }
+    if (s < best) { best = s; bx = dx; by = dy; }
+  }
+  return { dx: bx, dy: by, edge: Math.abs(bx) === R || Math.abs(by) === R };
+}
+// The region r of the first frame, averaged with the same place in the other frames. -> { image, sx, sy, used } or
+// null when no other frame could be lined up. The image is at most STACK_W wide: a plate needs no more to be read.
+function stackRegion(ref, others, r) {
+  let tw = Math.min(r.w, STACK_W), th = Math.max(8, Math.round(tw * r.h / r.w));
+  const f = Math.max(1, Math.round(tw / 64)), cw = Math.max(8, Math.round(tw / f)), ch = Math.max(4, Math.round(th / f));
+  tw = cw * f; th = ch * f;
+  const sx = tw / r.w, sy = th / r.h, R = Math.max(2, Math.ceil(STACK_REACH * sx / f));
+  // frame fr, the region moved by (ox, oy) target pixels, with e extra target pixels all round, drawn at 1/div size
+  const grab = (fr, ox, oy, e, div) => pixels(fr, r.x + (ox - e) / sx, r.y + (oy - e) / sy, (tw + 2 * e) / sx, (th + 2 * e) / sy, (tw + 2 * e) / div, (th + 2 * e) / div);
+  const first = grab(ref, 0, 0, 0, 1), acc = Float32Array.from(first), refC = lumOf(grab(ref, 0, 0, 0, f)), refF = f > 1 ? lumOf(first) : refC;
+  let used = 1;
+  for (const fr of others) {
+    if (fr.width !== ref.width || fr.height !== ref.height) continue;
+    const c = shiftOf(refC, cw, ch, lumOf(grab(fr, 0, 0, R * f, f)), R); if (c.edge) continue;
+    let dx = c.dx * f, dy = c.dy * f;
+    if (f > 1) { const fine = shiftOf(refF, tw, th, lumOf(grab(fr, dx, dy, f, 1)), f); dx += fine.dx; dy += fine.dy; }
+    const px = grab(fr, dx, dy, 0, 1); for (let i = 0; i < acc.length; i++) acc[i] += px[i]; used++;
+  }
+  if (used < 2) return null;
+  const image = new ImageData(tw, th); for (let i = 0; i < acc.length; i++) image.data[i] = (i & 3) === 3 ? 255 : acc[i] / used;
+  return { image, sx, sy, used };
 }
 
 async function detect(bitmap, maxSide) {
@@ -122,14 +209,29 @@ function letterbox(bitmap, r, S) {
   const c = new OffscreenCanvas(S, S), g = c.getContext('2d', { willReadFrequently: true });
   g.fillStyle = 'rgb(114,114,114)'; g.fillRect(0, 0, S, S); g.imageSmoothingQuality = 'high';
   g.drawImage(bitmap, r.x, r.y, r.w, r.h, px0, py0, nw, nh);
-  const px = g.getImageData(0, 0, S, S).data, plane = S * S, data = new Float32Array(3 * plane);
-  for (let i = 0; i < plane; i++) { data[i] = px[i * 4] / 255; data[plane + i] = px[i * 4 + 1] / 255; data[2 * plane + i] = px[i * 4 + 2] / 255; }
-  return { data, k, px0, py0 };
+  return { px: g.getImageData(0, 0, S, S).data, k, px0, py0 };
 }
-// plate boxes in the bitmap's own pixels, found inside region r (default: the whole frame)
-async function findPlates(sess, S, bitmap, r) {
+// Several frames of the same scene as one detector input: each is lined up with the first by its middle half
+// (to +-6 px at the detector's size, about +-60 px of a 4K frame) and averaged in. In place, on the first frame's pixels.
+function averageInto(px, others, S) {
+  const h = S >> 1, o = S >> 2, R = 6, mid = (l, m) => { const w = h + 2 * m, out = new Float32Array(w * w); for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) out[y * w + x] = l[(y + o - m) * S + x + o - m]; return out; };
+  const ref = mid(lumOf(px), 0), acc = Float32Array.from(px), cnt = new Uint8Array(S * S).fill(1);
+  for (const q of others) {
+    const s = shiftOf(ref, h, h, mid(lumOf(q), R), R); if (s.edge) continue;
+    for (let y = Math.max(0, -s.dy); y < Math.min(S, S - s.dy); y++) for (let x = Math.max(0, -s.dx); x < Math.min(S, S - s.dx); x++) {
+      const i = (y * S + x) * 4, j = ((y + s.dy) * S + x + s.dx) * 4; acc[i] += q[j]; acc[i + 1] += q[j + 1]; acc[i + 2] += q[j + 2]; cnt[y * S + x]++;
+    }
+  }
+  for (let p = 0; p < S * S; p++) { const i = p * 4; px[i] = acc[i] / cnt[p]; px[i + 1] = acc[i + 1] / cnt[p]; px[i + 2] = acc[i + 2] / cnt[p]; }
+}
+// plate boxes in the bitmap's own pixels, found inside region r (default: the whole frame). others: more frames of the
+// same scene, averaged in to quieten a dark, noisy picture before the detector sees it.
+async function findPlates(sess, S, bitmap, r, others) {
   r = r || { x: 0, y: 0, w: bitmap.width, h: bitmap.height };
-  const lb = letterbox(bitmap, r, S);
+  const lb = letterbox(bitmap, r, S), px = lb.px, plane = S * S, data = new Float32Array(3 * plane);
+  if (others && others.length) averageInto(px, others.filter(f => f.width === bitmap.width && f.height === bitmap.height).map(f => letterbox(f, r, S).px), S);
+  for (let i = 0; i < plane; i++) { data[i] = px[i * 4] / 255; data[plane + i] = px[i * 4 + 1] / 255; data[2 * plane + i] = px[i * 4 + 2] / 255; }
+  lb.data = data;
   const out = await sess.run({ [sess.inputNames[0]]: new ort.Tensor('float32', lb.data, [1, 3, S, S]) });
   const t = out[sess.outputNames[0]], d = t.data, boxes = [];
   for (let i = 0; i < t.dims[0]; i++) { // each row: batch, x1, y1, x2, y2, class, score
@@ -140,8 +242,9 @@ async function findPlates(sess, S, bitmap, r) {
   return boxes;
 }
 // the plate reader's answer for one box: text, the weakest character's probability, and each character with its runner-up
-async function readPlateCrop(sess, bitmap, b) {
+async function readPlateCrop(sess, bitmap, b, lift = true) {
   const px = pixels(bitmap, b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1, PLATE_W, PLATE_H), data = new Uint8Array(PLATE_W * PLATE_H * 3);
+  if (lift) liftDark(px);
   for (let i = 0, j = 0; i < px.length; i += 4) { data[j++] = px[i]; data[j++] = px[i + 1]; data[j++] = px[i + 2]; }
   const out = await sess.run({ [sess.inputNames[0]]: new ort.Tensor('uint8', data, [1, PLATE_H, PLATE_W, 3]) });
   const p = out.plate.data, C = PLATE_ALPHABET.length, chars = []; let text = '', min = 1, sum = 0, padMin = 1;
@@ -154,18 +257,18 @@ async function readPlateCrop(sess, bitmap, b) {
   return { text, min: text ? min : 0, mean: text ? sum / text.length : 0, padMin, chars };
 }
 // the general text reader on the same plate, enlarged: every line it finds, plus the crop read as one line
-async function textOnCrop(bitmap, b) {
+async function textOnCrop(bitmap, b, lift = true) {
   const w = b.x2 - b.x1, h = b.y2 - b.y1, ex = 0.12, rx = Math.max(0, b.x1 - w * ex), ry = Math.max(0, b.y1 - h * ex);
   const rw = Math.min(bitmap.width - rx, w * (1 + 2 * ex)), rh = Math.min(bitmap.height - ry, h * (1 + 2 * ex)), S = Math.max(1, Math.min(8, 160 / rh));
   const c = new OffscreenCanvas(Math.max(32, Math.round(rw * S)), Math.max(32, Math.round(rh * S))), g = c.getContext('2d');
   g.imageSmoothingQuality = 'high'; g.drawImage(bitmap, rx, ry, rw, rh, 0, 0, c.width, c.height);
+  if (lift) { const im = g.getImageData(0, 0, c.width, c.height); if (liftDark(im.data)) g.putImageData(im, 0, 0); }
   const crop = await createImageBitmap(c), lines = [];
   for (const bb of (await detect(crop, 640)).sort((p, q) => (q.y2 - q.y1) - (p.y2 - p.y1)).slice(0, 4)) { const r = await recognize(crop, bb); if (r && r.text) lines.push(r); }
   const whole = await recognize(crop, { x1: 0, y1: 0, x2: crop.width, y2: crop.height, score: 1 }); if (whole && whole.text) lines.push({ ...whole, whole: true });
   crop.close && crop.close();
   return lines;
 }
-const PLATE_DET = 'models/plate-det.onnx', PLATE_REC = 'models/plate-rec.onnx', PLATE_S = 384, PLATE_BYTES = 7771218 + 5262230;
 const SURE_MIN = 0.8; // the weakest character must be at least this likely before a plate may go out with no second look
 const READ_MIN = 0.5; // below this the plate reader is guessing. No plate is better than a wrong one to correct: on the
                       // benchmark's phone-like variants this floor removed 49 of 71 wrong guesses and 4 of 167 right ones
@@ -190,36 +293,47 @@ function judgePlate(b, r, lines) {
 }
 // Find the plate with the plate detector and read it with both readers. deep: a still photo, worth a closer look.
 // -> null when the plate models are not loaded; otherwise { plate, sure, score, box, state, plates, cands, via: 'plate' }
+// frames: more frames of the same scene (a dark camera sends a short burst). They are averaged in, for the detector
+// and for the plate that ranks first.
 async function plateRead(bitmap, o) {
   const det = await session(PLATE_DET), prec = await session(PLATE_REC); if (!det || !prec) return null;
-  const W = bitmap.width, H = bitmap.height;
-  let boxes = await findPlates(det, PLATE_S, bitmap);
+  const W = bitmap.width, H = bitmap.height, frames = (o.frames || []).filter(f => f.width === W && f.height === H);
+  let boxes = await findPlates(det, PLATE_S, bitmap, null, frames);
   if (!boxes.some(b => b.score >= 0.4)) {
     // nothing clear in the whole frame: look closer, the middle first, then (for a photo) four overlapping quarters
     const regions = [{ x: W * 0.25, y: H * 0.25, w: W * 0.5, h: H * 0.5 }];
     if (o.deep) for (const [fx, fy] of [[0, 0], [0.4, 0], [0, 0.4], [0.4, 0.4]]) regions.push({ x: W * fx, y: H * fy, w: W * 0.6, h: H * 0.6 });
     // a full-size phone photo (12 MP and up) has room for a plate too small for the quarters: nine overlapping ninths
     if (o.deep && Math.max(W, H) > 2600) for (const fy of [0, 0.3, 0.6]) for (const fx of [0, 0.3, 0.6]) regions.push({ x: W * fx, y: H * fy, w: W * 0.4, h: H * 0.4 });
-    for (const r of regions) { if (performance.now() > o.deadline) break; boxes.push(...await findPlates(det, PLATE_S, bitmap, r)); if (boxes.some(b => b.score >= 0.5)) break; }
+    for (const r of regions) { if (performance.now() > o.deadline) break; boxes.push(...await findPlates(det, PLATE_S, bitmap, r, frames)); if (boxes.some(b => b.score >= 0.5)) break; }
   }
   boxes.sort((a, b) => b.score - a.score);
   const kept = []; for (const b of boxes) if (b.score >= 0.3 && !kept.some(k => iou(k, b) > 0.45)) kept.push(b);
   if (!kept.length) return { plate: '', plates: 0, cands: [], via: 'plate' };
   kept.sort((a, b) => plateRank(b, W, H) - plateRank(a, W, H));
-  let best = null; const cands = [];
+  let best = null, stacked = 0; const cands = [];
   for (const b of kept.slice(0, 2)) {
     if (best && performance.now() > o.deadline) break;
-    const r = await readPlateCrop(prec, bitmap, b), lines = await textOnCrop(bitmap, b), v = judgePlate(b, r, lines);
+    let src = bitmap, bb = b, made = null;
+    if (frames.length && b === kept[0]) {
+      // the plate and a third of its size all round, from every frame, as one quieter picture
+      const mw = (b.x2 - b.x1) * 0.3, mh = (b.y2 - b.y1) * 0.3, x = Math.max(0, Math.floor(b.x1 - mw)), y = Math.max(0, Math.floor(b.y1 - mh));
+      const r = { x, y, w: Math.min(W, Math.ceil(b.x2 + mw)) - x, h: Math.min(H, Math.ceil(b.y2 + mh)) - y }, st = r.w >= 16 && r.h >= 8 ? stackRegion(bitmap, frames, r) : null;
+      if (st) { src = made = await createImageBitmap(st.image); bb = { x1: (b.x1 - r.x) * st.sx, y1: (b.y1 - r.y) * st.sy, x2: (b.x2 - r.x) * st.sx, y2: (b.y2 - r.y) * st.sy, score: b.score }; stacked = st.used; }
+    }
+    const r = await readPlateCrop(prec, src, bb, !made), lines = textOK ? await textOnCrop(src, bb, !made) : [], v = judgePlate(b, r, lines);
+    made && made.close && made.close();
     if (v.plate) cands.push(v.plate, ...v.alts);
     if (v.plate && !best) { best = { ...v, box: b, lines, chars: r.chars }; if (!o.deep) break; }
   }
-  if (!best) return { plate: '', plates: kept.length, cands: [...new Set(cands)], via: 'plate' };
+  if (!best) return { plate: '', plates: kept.length, cands: [...new Set(cands)], via: 'plate', stacked };
   // another plate of much the same size in view: which car is meant is the person's call, not the reader's
   const rivals = kept.filter(b => b !== best.box && b.score >= 0.5 && boxArea(b) >= 0.4 * boxArea(best.box)).length;
   const joined = best.lines.map(l => l.text.toUpperCase().replace(/[^A-Z]/g, '')).join(' ');
   let state = ''; for (const [k, st] of STATES) if (joined.includes(k)) { state = st; break; }
   if (!state) state = (FORMAT_STATE.find(([re]) => re.test(best.plate)) || [])[1] || '';
-  return { plate: best.plate, sure: best.sure && !rivals, agree: best.agree, score: best.score, pconf: best.pconf, pmin: best.pmin, box: best.box, state, plates: kept.length, rivals, chars: best.chars, cands: [...new Set(cands)], via: 'plate' };
+  // partial: the general reader has not arrived yet, so nothing here could be sure
+  return { plate: best.plate, sure: best.sure && !rivals, agree: best.agree, score: best.score, pconf: best.pconf, pmin: best.pmin, box: best.box, state, plates: kept.length, rivals, chars: best.chars, cands: [...new Set(cands)], via: 'plate', stacked, partial: !textOK };
 }
 
 // Raw outputs for tuning the rules (tools/bench). Never called by the app.
@@ -352,18 +466,26 @@ async function zoomPass(bitmap, trace, deadline = Infinity) {
 onmessage = async e => {
   const m = e.data;
   if (m.type === 'init') { init(); return; }
+  if (m.type === 'state') { postMessage({ type: 'state', id: m.id, plateModels: plateOK, textReader: textOK }); return; }
   if (m.type === 'probe') { try { postMessage({ type: 'result', id: m.id, ...(await probe(m)) }); } catch (err) { postMessage({ type: 'error', id: m.id, message: String(err && err.message || err) }); } return; }
   if (m.type === 'read') {
     try {
-      await init();
+      // The plate models are enough to start reading. The general reader keeps downloading behind them (init), and is
+      // waited for only when it is all there is: the plate models failed, or the caller asked for it alone.
+      init();
+      const plateErr = await initPlate().then(() => null, e => e);
+      if (plateErr || m.reader === 'text') await initText();
       const t0 = performance.now(), deadline = t0 + (m.budgetMs ?? (m.zoom ? 8000 : 1500));
       // 1. the plate models. m.reader 'text' skips them (how the app read before; kept for comparison in tools/bench)
-      const pr = m.reader === 'text' ? null : await plateRead(m.bitmap, { deadline, deep: !!m.zoom });
+      const pr = m.reader === 'text' ? null : await plateRead(m.bitmap, { deadline, deep: !!m.zoom, frames: m.frames });
       const found = pr && pr.plate;
       // 2. the general text reader: when they found nothing or are not loaded, and when the caller wants the other
       //    text in the picture too (street signs, a company name). Not on a live frame the plate models have
       //    already searched: it would take a second or more to say, at best, "maybe", while the rider is aiming.
-      const wantText = m.live && pr ? false : !found || m.wantText || m.maxLines > 16;
+      let wantText = m.live && pr ? false : !found || m.wantText || m.maxLines > 16;
+      // Still downloading? A live frame never waits for it. A photo waits a few seconds, then goes on without:
+      // the plate (if any) is shown for checking, and the result says it was partial.
+      if (wantText && !textOK) wantText = m.live ? false : await Promise.race([initText().then(() => true, () => false), new Promise(ok => setTimeout(() => ok(false), m.textWaitMs ?? 6000))]);
       const lines = wantText ? await readLines(m.bitmap, m.maxSide || 1280, m.maxLines || 24) : [];
       let plate = pickPlate(lines); const trace = m.debug ? [['base', plate.plate, +plate.score.toFixed(2)]] : null;
       if (!found && (m.zoom || m.refine) && !enough(plate)) {
@@ -387,11 +509,11 @@ onmessage = async e => {
         }
         cur && merged.push(cur);
       }
-      m.bitmap.close && m.bitmap.close();
+      m.bitmap.close && m.bitmap.close(); for (const f of m.frames || []) f.close && f.close();
       // a plate the plate models found wins. One only the general reader found, after the plate models looked and
       // saw no plate, is never sure on its own.
       if (found) plate = { ...pr, state: pr.state || plate.state };
-      else if (pr) plate = { ...plate, sure: false, via: 'text', plates: pr.plates, cands: pr.cands };
+      else if (pr) plate = { ...plate, sure: false, via: 'text', plates: pr.plates, cands: pr.cands, stacked: pr.stacked, partial: !wantText && !textOK };
       postMessage({ type: 'result', id: m.id, ...plate, lines: lines.map(l => ({ text: l.text, conf: l.conf, plate: l.plate, pconf: l.pconf, pmin: l.pmin, alts: l.alts, h: l.h, w: l.w, box: l.box })), rows: merged, trace, ms: Math.round(performance.now() - t0) });
     } catch (err) { postMessage({ type: 'error', id: m.id, message: String(err && err.message || err) }); }
   }

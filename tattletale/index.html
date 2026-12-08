@@ -64,7 +64,10 @@ main > *, .card > *, .grid2 > *, .grid3 > * { min-width: 0; }
 .vchip.ok { background: rgba(31,122,70,.9); }
 /* zoom and light buttons on the viewfinder, and the box drawn round the plate the reader found */
 .viewfinder { touch-action: pan-y; }
-.vtools { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; z-index: 2; }
+.vtools { position: absolute; top: 8px; right: 8px; max-width: calc(100% - 16px); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; z-index: 2; }
+.vtool.ask { border-color: #ffd400; box-shadow: 0 0 0 3px rgba(255,212,0,.55); animation: ask 1.2s ease-in-out infinite; }
+@keyframes ask { 50% { box-shadow: 0 0 0 7px rgba(255,212,0,.15); } }
+@media (prefers-reduced-motion: reduce) { .vtool.ask { animation: none; } }
 .vtool { min-width: 44px; min-height: 44px; padding: 0 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.55); background: rgba(0,0,0,.55); color: #fff; font-weight: 700; font-size: .9rem; cursor: pointer; }
 .vtool.on { background: #fff; color: #111; }
 .vbox { position: absolute; border: 3px solid #ffd400; border-radius: 4px; box-shadow: 0 0 0 2px rgba(0,0,0,.45); pointer-events: none; z-index: 1; }
@@ -183,8 +186,9 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
     </div>
     <div class="vgrid" id="vgrid" style="margin-top:12px"></div>
     <div class="row" style="justify-content:space-between">
-      <button class="btn small" type="button" id="btn-pick">Choose photos</button>
+      <span class="row" style="margin:0"><button class="btn small" type="button" id="btn-pick">Choose photos</button><button class="btn small" type="button" id="btn-native">Phone camera</button></span>
       <input id="in-photo" type="file" accept="image/*" hidden>
+      <input id="in-capture" type="file" accept="image/*" capture="environment" hidden>
       <input id="in-video-any" type="file" accept="video/*" hidden>
       <label class="cb small" for="set-review"><input type="checkbox" id="set-review"><span>Let me check before texting</span></label>
     </div>
@@ -238,6 +242,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
       <h3>The plate reader</h3>
       <p class="small" id="cam-facts"></p>
       <label class="cb small" for="set-still"><input type="checkbox" id="set-still"><span>When a plate needs checking, take a full-size photo for a better read (turn off if the camera freezes or stutters when you tap)</span></label>
+      <label class="cb small" for="set-autolight"><input type="checkbox" id="set-autolight"><span>Light comes on by itself when it is dark and no plate is being read</span></label>
       <p class="small" id="miss-note" role="status"></p>
       <div class="row"><button class="btn small" type="button" id="miss-export">Save bad reads as a .zip</button><button class="btn small" type="button" id="miss-clear">Delete them</button></div>
       <h3>Limits</h3>
@@ -255,6 +260,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
 <script src="config.js"></script>
 <script src="lib/ai.js"></script>
 <script src="lib/report.js"></script>
+<script src="lib/capture.js"></script>
 <script src="lib/store.js"></script>
 <script src="lib/queue.js"></script>
 <script src="lib/backup.js"></script>

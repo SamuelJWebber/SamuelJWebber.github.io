@@ -89,36 +89,50 @@ function hereNow(ms = 8000) {
 }
 
 // ---------- plate reader (web worker) ----------
+// The reader arrives in two parts (ocr-worker.js). ready: plates can be read. full: the second reader is in too, so
+// a plate can be sure. done: everything that is going to load has loaded.
 const ocr = {
-  w: null, ready: false, failed: false, loaded: 0, total: 0, seq: 0, pend: new Map(),
+  w: null, ready: false, full: false, done: false, textFailed: false, failed: false, part: 1, loaded: 0, total: 0, seq: 0, pend: new Map(),
   init() {
     if (this.w) return; try { this.w = new Worker('ocr-worker.js'); } catch { this.failed = true; return; }
     this.w.onmessage = e => {
       const m = e.data;
-      if (m.type === 'progress') { this.loaded = m.loaded; this.total = m.total; updateOcrProgress(); }
-      else if (m.type === 'ready') { this.ready = true; updateOcrProgress(); updateChips(); }
+      if (m.type === 'progress') { this.part = m.part || 1; this.loaded = m.loaded; this.total = m.total; updateOcrProgress(); }
+      else if (m.type === 'ready') {
+        this.ready = true;
+        if ((m.part || 2) === 2) { this.done = true; this.full = m.textReader !== false; this.textFailed = m.textReader === false; }
+        updateOcrProgress(); updateChips();
+      }
       else if (m.type === 'result' || (m.type === 'error' && m.id != null)) { const p = this.pend.get(m.id); this.pend.delete(m.id); p && (m.type === 'result' ? p.ok(m) : p.no(new Error(m.message))); }
       else if (m.type === 'error') { this.failed = true; updateOcrProgress(); }
     };
     this.w.postMessage({ type: 'init' });
   },
+  // opts.frames: more frames of the same scene, for the reader to line up and average (a dim camera)
   read(bitmap, opts = {}) {
     this.init(); const id = ++this.seq;
-    return new Promise((ok, no) => { this.pend.set(id, { ok, no }); this.w.postMessage({ type: 'read', id, bitmap, ...opts }, [bitmap]); });
+    return new Promise((ok, no) => { this.pend.set(id, { ok, no }); this.w.postMessage({ type: 'read', id, bitmap, ...opts }, [bitmap, ...(opts.frames || [])]); });
   },
 };
+// What each part weighs as GitHub Pages sends it (measured 2026-12-08). The bar itself moves with the real bytes.
+const READER_MB = [14, 14];
+const ocrPct = () => (ocr.total ? Math.min(100, Math.round(100 * ocr.loaded / ocr.total)) : 0);
 function updateOcrProgress() {
   const bar = $('#ocr-progress'), note = $('#ocr-note');
   if (ocr.failed) { bar.hidden = true; note.textContent = 'The plate reader could not start on this phone. You can still type the plate.'; return; }
-  if (ocr.ready) { bar.hidden = true; note.textContent = ''; return; }
-  if (ocr.total) { bar.hidden = false; bar.firstElementChild.style.width = Math.round(100 * ocr.loaded / ocr.total) + '%'; note.textContent = `Setting up the plate reader (${Math.round(ocr.loaded / 1e6)} of ${Math.round(ocr.total / 1e6)} MB, once only).`; }
+  if (ocr.done) { bar.hidden = true; note.textContent = ocr.textFailed ? 'The second plate reader did not download, so every plate will stop for a check. Reload the page to try again.' : ''; return; }
+  if (!ocr.total) return;
+  bar.hidden = false; bar.firstElementChild.style.width = ocrPct() + '%';
+  note.textContent = !ocr.ready
+    ? `Getting the plate reader: ${ocrPct()}% of about ${READER_MB[0]} MB, once only. The camera reads plates as soon as this is in.`
+    : `Plates can be read now. Getting the second reader that double-checks them: ${ocr.part === 2 ? ocrPct() : 0}% of about ${READER_MB[1]} MB. Until it is in, every plate stops for a check.`;
 }
 
 // ---------- camera and live plate scanning ----------
 // The reader is only as good as the frame it is given, so the camera is asked for all the detail it has, the reader
 // looks only at what the viewfinder shows, smeared frames are skipped, and the rider can zoom and light the plate.
 const video = $('#cam'), vf = $('#vf');
-const cam = { on: false, scanning: false, live: null, votes: [], track: null, zoom: 1, zoomRange: null, digital: false, canTorch: false, torch: false, capture: null, stillBad: 0, sharpBest: 0, blurry: 0, dark: false, lenses: [], facts: {} };
+const cam = { on: false, scanning: false, live: null, votes: [], track: null, zoom: 1, zoomRange: null, digital: false, canTorch: false, torch: false, capture: null, stillBad: 0, sharpBest: 0, blurry: 0, dark: false, dim: false, lum: 0, darkLooks: 0, lightOff: false, shutter: null, fast: false, fastStep: 0, fastDark: 0, looks: 0, lenses: [], facts: {} };
 async function openStream(lens) {
   // 4K first: a plate 5 m away is about 130 px wide in a 4K frame and half that at 1080p
   let err; const which = lens ? { deviceId: { exact: lens } } : { facingMode: { ideal: 'environment' } };
@@ -141,12 +155,14 @@ async function startCamera() {
     if (focus) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
     cam.zoomRange = caps.zoom && caps.zoom.max > caps.zoom.min ? { min: caps.zoom.min, max: caps.zoom.max } : null;
     cam.digital = !cam.zoomRange; cam.canTorch = !!caps.torch; cam.torch = false; cam.stillBad = 0; cam.sharpBest = 0;
+    cam.shutter = TTCapture.shutterPlan(caps); cam.fast = false; cam.darkLooks = 0; cam.lightOff = false;
     try { cam.capture = 'ImageCapture' in window ? new ImageCapture(track) : null; } catch { cam.capture = null; }
     const st = track.getSettings ? track.getSettings() : {};
     // a phone with several rear lenses lists them once the camera is allowed: the telephoto one, if listed, reads far plates best
     try { cam.lenses = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && /back|rear|environment/i.test(d.label)); } catch { cam.lenses = []; }
     cam.lensId = st.deviceId || '';
-    cam.facts = { lens: track.label || 'unnamed', lenses: cam.lenses.length, video: `${st.width || video.videoWidth}x${st.height || video.videoHeight}`, focus: focus ? 'continuous' : 'the camera\'s own', zoom: cam.zoomRange ? `${cam.zoomRange.min} to ${cam.zoomRange.max}x` : 'by cropping', torch: cam.canTorch ? 'yes' : 'no', still: cam.capture ? 'not taken yet' : 'not offered' };
+    cam.facts = { lens: track.label || 'unnamed', lenses: cam.lenses.length, video: `${st.width || video.videoWidth}x${st.height || video.videoHeight}`, focus: focus ? 'continuous' : 'the camera\'s own', zoom: cam.zoomRange ? `${cam.zoomRange.min} to ${cam.zoomRange.max}x` : 'by cropping', torch: cam.canTorch ? 'yes' : 'no', still: cam.capture ? 'not taken yet' : 'not offered',
+      exposure: TTCapture.exposureText(st) || 'not reported', shortExposure: cam.shutter ? `offered (${TTCapture.exposureText({ exposureTime: cam.shutter.steps[0] })} at the shortest)` : 'not offered' };
     cam.on = true; settings.camOK = true; saveSettings();
     $('#vf-start').hidden = true; $('#vf-overlay').hidden = false;
     setZoom(settings.zoom || 1, true);
@@ -157,7 +173,7 @@ async function startCamera() {
     return false;
   }
 }
-function stopCamera() { if (!cam.on) return; video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; video.style.transform = ''; cam.on = false; cam.track = null; cam.capture = null; cam.live = null; cam.votes = []; $('#vf-start').hidden = false; $('#vf-overlay').hidden = true; $('#vf-tools').innerHTML = ''; drawGuide(); }
+function stopCamera() { if (!cam.on) return; video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; video.style.transform = ''; cam.on = false; cam.track = null; cam.capture = null; cam.live = null; cam.votes = []; cam.torch = false; cam.fast = false; $('#vf-start').hidden = false; $('#vf-overlay').hidden = true; $('#vf-tools').innerHTML = ''; drawGuide(); }
 // Zoom: the camera's own where it offers one (real detail on a phone with a big sensor), else a crop of the frame.
 function setZoom(z, quiet) {
   const r = cam.zoomRange || { min: 1, max: 4 }; z = Math.max(r.min, Math.min(r.max, +z || 1)); cam.zoom = z;
@@ -166,15 +182,38 @@ function setZoom(z, quiet) {
   if (!quiet) { settings.zoom = z; saveSettings(); }
   cam.votes = []; cam.live = null; cam.sharpBest = 0; renderCamTools(); updateChips();
 }
-function setTorch(on) { if (!cam.canTorch || !cam.track) return; cam.torch = !!on; cam.track.applyConstraints({ advanced: [{ torch: cam.torch }] }).catch(() => { cam.torch = false; renderCamTools(); }); renderCamTools(); }
+// byRider: a tap on the button. Turning it off by hand stops it coming back on by itself for this camera session.
+function setTorch(on, byRider = true) { if (!cam.canTorch || !cam.track) return; cam.torch = !!on; if (byRider) cam.lightOff = !on; cam.track.applyConstraints({ advanced: [{ torch: cam.torch }] }).catch(() => { cam.torch = false; renderCamTools(); }); renderCamTools(); }
+// "Anti-blur": a short exposure, on cameras that let a page set one. Less smear from a moving phone, a darker and
+// noisier picture, which the reader copes with far better than smear (lib/capture.js). Off until the rider taps it.
+function applyShutter() {
+  const p = cam.shutter, c = { exposureMode: 'manual', exposureTime: p.steps[cam.fastStep] }; if (p.iso) c.iso = p.iso;
+  cam.track.applyConstraints({ advanced: [c] }).then(() => { cam.facts.exposure = TTCapture.exposureText(cam.track.getSettings()) || TTCapture.exposureText(c); }, () => { cam.fast = false; cam.shutter = null; toast('This camera would not take a short exposure.'); renderCamTools(); });
+}
+function setFast(on) {
+  const p = cam.shutter; if (!p || !cam.track) return;
+  cam.fast = !!on; cam.fastStep = 0; cam.fastDark = 0; cam.sharpBest = 0;
+  if (on) applyShutter(); else cam.track.applyConstraints({ advanced: [{ exposureMode: p.auto || 'continuous' }] }).catch(() => {});
+  renderCamTools();
+}
+// each look while it is on: a frame too dark to read means a longer exposure, and at the longest, giving up
+function tendShutter(lum) {
+  if (lum >= TTCapture.SHUTTER_MIN_LUM) { cam.fastDark = 0; return; }
+  if (++cam.fastDark < 3) return; cam.fastDark = 0;
+  const next = TTCapture.shutterNext(cam.shutter, cam.fastStep, lum);
+  if (next < 0) { setFast(false); toast('Too dark for a short exposure. Use Light, or the phone\'s camera.'); } else { cam.fastStep = next; applyShutter(); }
+}
+const lightAdvice = () => TTCapture.lightAdvice({ dark: cam.dark, canTorch: cam.canTorch, torch: cam.torch, autoLight: !!settings.autoLight, hasPlate: !!livePlate(), darkLooks: cam.darkLooks, userTurnedOff: cam.lightOff });
 function renderCamTools() {
   const el = $('#vf-tools'); if (!el) return;
-  const max = cam.zoomRange ? cam.zoomRange.max : 4, steps = [1, 2, 3, 5].filter(z => z <= max + 0.01);
+  const max = cam.zoomRange ? cam.zoomRange.max : 4, steps = [1, 2, 3, 5].filter(z => z <= max + 0.01), ask = cam.on && lightAdvice().prompt;
+  el.dataset.ask = ask ? '1' : '';
   el.innerHTML = steps.map(z => `<button type="button" class="vtool${Math.abs(cam.zoom - z) < 0.26 ? ' on' : ''}" data-zoom="${z}" aria-label="Zoom ${z} times">${z}×</button>`).join('')
-    + (cam.canTorch ? `<button type="button" class="vtool${cam.torch ? ' on' : ''}" data-torch="1" aria-pressed="${cam.torch}">Light</button>` : '')
+    + (cam.canTorch ? `<button type="button" class="vtool${cam.torch ? ' on' : ''}${ask ? ' ask' : ''}" data-torch="1" aria-pressed="${cam.torch}">Light</button>` : '')
+    + (cam.shutter ? `<button type="button" class="vtool${cam.fast ? ' on' : ''}" data-fast="1" aria-pressed="${cam.fast}" aria-label="Anti-blur: a short exposure, less smear from a moving phone, a darker picture">Anti-blur</button>` : '')
     + (cam.lenses.length > 1 ? `<button type="button" class="vtool" data-lens="1" aria-label="Switch rear lens">Lens ${Math.max(0, cam.lenses.findIndex(d => d.deviceId === cam.lensId)) + 1}/${cam.lenses.length}</button>` : '');
 }
-$('#vf-tools')?.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.zoom) setZoom(+b.dataset.zoom); else if (b.dataset.torch) setTorch(!cam.torch); else if (b.dataset.lens) nextLens(); });
+$('#vf-tools')?.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.zoom) setZoom(+b.dataset.zoom); else if (b.dataset.torch) setTorch(!cam.torch); else if (b.dataset.fast) setFast(!cam.fast); else if (b.dataset.lens) nextLens(); });
 async function nextLens() {
   if (cam.lenses.length < 2) return;
   const i = cam.lenses.findIndex(d => d.deviceId === cam.lensId), next = cam.lenses[(i + 1) % cam.lenses.length];
@@ -212,13 +251,10 @@ function frameQuality(src, r, at) {
   const g = qCanvas.getContext('2d', { willReadFrequently: true }), s = Math.max(16, Math.min(256, r.w, r.h));
   const cx = at ? at.x : r.x + r.w / 2, cy = at ? at.y : r.y + r.h / 2;
   g.drawImage(src, Math.max(r.x, Math.min(r.x + r.w - s, cx - s / 2)), Math.max(r.y, Math.min(r.y + r.h - s, cy - s / 2)), s, s, 0, 0, 256, 256);
-  const d = g.getImageData(0, 0, 256, 256).data, lum = new Float32Array(65536); let total = 0;
-  for (let i = 0; i < 65536; i++) total += lum[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
-  let sum = 0, sq = 0;
-  for (let y = 1; y < 255; y++) for (let x = 1; x < 255; x++) { const i = y * 256 + x, v = 4 * lum[i] - lum[i - 1] - lum[i + 1] - lum[i - 256] - lum[i + 256]; sum += v; sq += v * v; }
-  const n = 254 * 254;
-  return { sharp: sq / n - (sum / n) ** 2, lum: total / 65536 };
+  return TTCapture.patchStats(g.getImageData(0, 0, 256, 256).data, 256, 256);
 }
+// the next video frame (so a burst holds different frames), or 120 ms if the browser does not say when it comes
+const nextFrame = () => Promise.race([new Promise(ok => (video.requestVideoFrameCallback ? video.requestVideoFrameCallback(() => ok()) : setTimeout(ok, 40))), sleep(120)]);
 const boxCentre = b => (b ? { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 } : null);
 async function scanLoop() {
   if (cam.scanning) return; cam.scanning = true;
@@ -226,12 +262,20 @@ async function scanLoop() {
     const r = ocr.ready ? visibleRegion() : null;
     if (r) {
       try {
-        const q = frameQuality(video, r, boxCentre(cam.live?.box)); cam.dark = q.lum < 45;
+        const q = frameQuality(video, r, boxCentre(cam.live?.box)), wasAsking = lightAdvice().prompt;
+        cam.lum = q.lum; cam.dark = TTCapture.isDark(q.lum); cam.dim = TTCapture.isDim(q.lum); cam.darkLooks = cam.dark ? cam.darkLooks + 1 : 0;
+        if (cam.fast) tendShutter(q.lum);
+        const adv = lightAdvice();
+        if (adv.auto) { setTorch(true, false); toast('Light on: it is dark here. Tap Light to turn it off.'); } else if (adv.prompt !== wasAsking) renderCamTools();
+        if (++cam.looks % 8 === 1 && cam.track?.getSettings) { const e = TTCapture.exposureText(cam.track.getSettings()); if (e) cam.facts.exposure = e; }
         cam.sharpBest = Math.max(q.sharp, cam.sharpBest * 0.92); // the best seen lately, fading
-        // a smeared frame is not worth reading: wait for a steadier one (but never more than five in a row)
-        if (q.sharp < cam.sharpBest * 0.4 && ++cam.blurry < 5) { await sleep(120); continue; }
+        // a smeared frame is not worth reading: wait for a steadier one (but never more than four in a row)
+        if (TTCapture.skipFrame(q.sharp, cam.sharpBest, cam.blurry)) { cam.blurry++; await sleep(120); continue; }
         cam.blurry = 0;
-        const res = await ocr.read(await createImageBitmap(video, r.x, r.y, r.w, r.h), { refine: true, live: true });
+        // in dim light one frame is too noisy to read: send a short burst, which the reader lines up and averages
+        const first = await createImageBitmap(video, r.x, r.y, r.w, r.h), frames = [];
+        if (cam.dim) for (let i = 1; i < TTCapture.STACK.live; i++) { await nextFrame(); frames.push(await createImageBitmap(video, r.x, r.y, r.w, r.h)); }
+        const res = await ocr.read(first, { refine: true, live: true, frames });
         noteLive(res, r);
       } catch {}
       updateChips();
@@ -244,7 +288,7 @@ async function scanLoop() {
 // are sure of it and a second frame read the same (TTReport.plateUnsureLive).
 function noteLive(res, r) {
   const now = Date.now(); cam.votes = cam.votes.filter(v => now - v.ts < 4000);
-  if (res.ms) cam.facts.read = `${res.ms} ms${res.via === 'plate' ? '' : ' (no plate found)'}`;
+  if (res.ms) cam.facts.read = `${res.ms} ms${res.via === 'plate' ? '' : ' (no plate found)'}${res.stacked > 1 ? `, ${res.stacked} frames averaged` : ''}`;
   if (res.plate && res.score >= TTReport.PLATE_MIN_SCORE) {
     cam.votes.push({ plate: res.plate, ts: now });
     const agree = cam.votes.filter(v => v.plate === res.plate).length, b = res.box;
@@ -271,19 +315,26 @@ function updateChips() {
   else if (here.lat) { loc.textContent = 'Not on a NYC street'; loc.className = 'vchip'; }
   else { loc.textContent = 'Finding your block…'; loc.className = 'vchip'; }
   const lp = livePlate();
-  if (lp) { pl.textContent = `${lp.plate} ${lp.state || ''}`.trim() + (lp.rivals ? ' · two plates in view' : lp.unsure ? ' · hold steady' : ' ✓'); pl.className = lp.unsure ? 'vchip mono' : 'vchip mono ok'; }
-  else { pl.textContent = !ocr.ready ? 'Plate reader loading' : cam.dark && cam.canTorch && !cam.torch ? 'Dark: try Light, or move closer' : 'Plate: point at it, zoom if it is small'; pl.className = 'vchip mono'; }
+  if (lp) { pl.textContent = `${lp.plate} ${lp.state || ''}`.trim() + (lp.rivals ? ' · two plates in view' : !ocr.full ? ' · will need a check' : lp.unsure ? ' · hold steady' : ' ✓'); pl.className = lp.unsure ? 'vchip mono' : 'vchip mono ok'; }
+  else { pl.textContent = !ocr.ready ? (ocr.total ? `Plate reader loading: ${ocrPct()}%` : 'Plate reader loading') : cam.dark ? (cam.canTorch && !cam.torch ? 'Dark: tap Light, or use Phone camera' : 'Dark: move closer, or use Phone camera') : 'Plate: point at it, zoom if it is small'; pl.className = 'vchip mono'; }
   drawGuide();
 }
-// The sharpest of three quick frames, at the camera's own resolution: the frame a tap happens to land on is often smeared.
+// A short burst at the camera's own resolution, the sharpest frame kept: the frame a tap happens to land on is often
+// smeared, and a lens still finding focus gets a little longer (TTCapture.burstDone). In dim light the last few other
+// frames are kept as well, for the reader to average with it. -> { best, rest }
 async function sharpFrame() {
-  const r = visibleRegion() || { x: 0, y: 0, w: video.videoWidth, h: video.videoHeight }, at = boxCentre(cam.live?.box); let best = null, top = -1;
-  for (let i = 0; i < 3; i++) {
-    const b = await createImageBitmap(video), s = frameQuality(b, r, at).sharp;
-    if (s > top) { best?.close?.(); best = b; top = s; } else b.close?.();
-    if (i < 2) await sleep(60);
+  const r = visibleRegion() || { x: 0, y: 0, w: video.videoWidth, h: video.videoHeight }, at = boxCentre(cam.live?.box), sharps = [], spare = TTCapture.STACK.tap - 1;
+  let best = null, top = -1, rest = [];
+  for (;;) {
+    const b = await createImageBitmap(video), s = frameQuality(b, r, at).sharp; sharps.push(s);
+    const loser = s > top ? best : b; if (s > top) { best = b; top = s; }
+    if (loser) { if (cam.dim) rest.push(loser); else loser.close?.(); }
+    while (rest.length > spare) rest.shift().close?.();
+    if (TTCapture.burstDone(sharps, cam.sharpBest)) break;
+    await sleep(TTCapture.BURST.gapMs);
   }
-  return best;
+  cam.facts.burst = `${sharps.length} frames, the sharpest kept` + (rest.length ? `, ${rest.length + 1} averaged for the read` : '');
+  return { best, rest };
 }
 // A full-resolution still from the camera, when it gives one within ms. Several times the detail of a video frame on
 // most phones. Some phones are slow at it or refuse: two failures in a row and it is not asked again this session.
@@ -369,7 +420,7 @@ const liveFix = () => here.placeAt ? { ...here.placeAt, source: 'current' } : nu
 async function onViolationTap(vkey) {
   if (!cam.on) { const ok = await startCamera(); if (!ok) { toast('Camera is off. Pick a photo instead, or allow the camera in your browser settings.'); return; } await sleep(600); }
   const lp = livePlate(), fix = liveFix();
-  const frame = await sharpFrame();
+  const { best: frame, rest } = await sharpFrame();
   let c = canvasFrom(frame, 1920);
   lastShot = { canvas: c, box: null, full: frame };
   const r = newReport(vkey, { place: here.place, lat: fix?.lat ?? here.lat, lon: fix?.lon ?? here.lon, plate: lp?.plate, state: lp?.state || 'NY', thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7), fix });
@@ -382,18 +433,24 @@ async function onViolationTap(vkey) {
     r.message = smsBody(r); r.status = 'opened'; r.channel = 'sms'; r.sentAt = new Date().toISOString(); store.save(r); pendingSent = r.id;
     openSms(r.message);
     showSentBar(r);
+    rest.forEach(f => f.close?.());
     return;
   }
   // Not a one-tap. When the plate is missing or unsure, a full-resolution still is the best thing to read and to keep.
   const reread = !r.plate || r.plateUnsure, still = reread ? await grabStill() : null;
+  // the dim-light burst: averaged with the frame when that is what gets read; read beside the still when there is one
+  let burst = null;
+  if (reread && rest.length) burst = still ? [await createImageBitmap(frame), ...rest] : rest; else rest.forEach(f => f.close?.());
   if (still) { c = canvasFrom(still, 1920); lastShot = { canvas: c, box: null, full: still }; r.thumb = canvasFrom(c, 360).toDataURL('image/jpeg', 0.7); frame.close?.(); }
-  r.camera = { ...cam.facts, zoom: +cam.zoom.toFixed(1), torch: cam.torch, source: still ? 'still' : 'frame' };
+  r.camera = { ...cam.facts, zoom: +cam.zoom.toFixed(1), torch: cam.torch, antiBlur: cam.fast, brightness: Math.round(cam.lum), source: still ? 'still' : 'frame' };
   await within(keepPhoto(r, c), 2500);
   draft = r; go('result');
-  if (reread) readShot(lastShot.full);
+  if (reread) readShot(lastShot.full, burst ? { burst, still: !!still } : null);
 }
 // src: the photo or frame at its full size (a bitmap or a canvas). The AI assist is sent the display copy instead.
-async function readShot(src) {
+// more.burst: video frames from a dim camera. Without a still they are the same scene as src and are averaged with
+// it. With a still (more.still) they are read as their own stack, and the better of the two reads is kept.
+async function readShot(src, more) {
   if (!draft) return;
   const canvasOrBitmap = lastShot?.canvas || src;
   const d0 = draft, canAI = !!(d0.fromPhoto && canvasOrBitmap.getContext), primary = aiSource();
@@ -407,13 +464,19 @@ async function readShot(src) {
   let res = null;
   try {
     const bmp = await createImageBitmap(src), k = lastShot?.canvas ? lastShot.canvas.width / bmp.width : 1;
-    res = await ocr.read(bmp, { maxSide: 1600, zoom: true, wantText: !draft.street });
+    res = await ocr.read(bmp, { maxSide: 1600, zoom: true, wantText: !draft.street, frames: more?.burst && !more.still ? more.burst : [] });
+    if (more?.burst && more.still) {
+      const [f0, ...others] = more.burst, alt = res.sure ? null : await ocr.read(f0, { zoom: true, frames: others, budgetMs: 3000 }).catch(() => null);
+      if (!alt) more.burst.forEach(f => f.close?.());
+      // the stack's box is in the video frame's pixels, not the still's: drop it, keep the still's other text
+      else if (TTCapture.betterRead(res, alt) === alt) res = { ...alt, box: null, lines: res.lines, rows: res.rows, ms: (res.ms || 0) + (alt.ms || 0) };
+    }
     if (draft && res.plate && res.score >= 3.4 && !draft.plateTouched) {
       draft.plate = res.plate; draft.plateUnsure = !TTReport.plateSureAlone(res); draft.plateNote = res.rivals ? 'rivals' : ''; if (res.state) draft.plateState = res.state;
       if (lastShot && res.box) lastShot.box = { x1: res.box.x1 * k, y1: res.box.y1 * k, x2: res.box.x2 * k, y2: res.box.y2 * k };
     }
     if (draft && !(res.plate && res.score >= 3.4)) draft._noPlate = true;
-    if (draft) draft._read = { plate: res.plate || '', score: +(res.score || 0).toFixed(2), sure: res.sure ?? null, via: res.via || 'text', agree: res.agree ?? null, pmin: res.pmin != null ? +res.pmin.toFixed(3) : null, plates: res.plates ?? null, rivals: res.rivals ?? null, cands: (res.cands || []).slice(0, 6), chars: res.chars || null, ms: res.ms };
+    if (draft) draft._read = { plate: res.plate || '', score: +(res.score || 0).toFixed(2), sure: res.sure ?? null, via: res.via || 'text', agree: res.agree ?? null, pmin: res.pmin != null ? +res.pmin.toFixed(3) : null, plates: res.plates ?? null, rivals: res.rivals ?? null, cands: (res.cands || []).slice(0, 6), chars: res.chars || null, ms: res.ms, stacked: res.stacked || 0, partial: !!res.partial };
     if (draft && !draft.street) {
       const texts = [...(res.rows || []).map(r => r.text), ...(res.lines || []).map(l => l.text)];
       const x = await placeFromSigns(texts, here.lat != null ? { lat: here.lat, lon: here.lon } : null);
@@ -615,7 +678,7 @@ function checksFor(r) {
   // the location gate: why this one did not go out in one tap
   if (r.street && r.locSource && r.locSource !== 'signs' && !r.locEdited) for (const w of gateOf(r).warn) out.push(['warn', w]);
   out.push(r.photoKept ? ['ok', 'Full-size photo saved on this phone (Save photo in My reports).'] : ['warn', 'Photo not saved on this phone, so the text says "Photo not kept."']);
-  if (r.timeSource) out.push(r.timeSource === 'photo' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (from the photo)`] : ['warn', `No capture time in this photo; using ${fmtWhen(r.observedAt)}. Fix it below if that's wrong.`]);
+  if (r.timeSource) out.push(r.timeSource === 'photo' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (from the photo)`] : r.timeSource === 'camera' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (just now, with the phone's camera)`] : ['warn', `No capture time in this photo; using ${fmtWhen(r.observedAt)}. Fix it below if that's wrong.`]);
   out.push(...aiLines(r));
   if (r.violation === 'bike_lane' && r.mapChecked) out.push(r.hasBikeLane ? ['ok', `City map shows a ${r.bikeLane} on this block`] : ['warn', 'The city map shows no bike lane on this block.']);
   return out;
@@ -672,7 +735,7 @@ document.addEventListener('click', async e => {
     a.disabled = true;
     try {
       const c = canvasFrom(src, 4096), blob = await toBlob(c, 0.9);
-      const id = await misses.add({ blob, w: c.width, h: c.height, read: d._read || { plate: d.plate || '', via: 'live' }, shown: d.plate || '', truth: d.plateTouched ? d.plate : '', truthState: d.plateState || '', camera: d.camera || null, source: d.fromPhoto ? 'photo' : 'camera', app: 'tt-v12' });
+      const id = await misses.add({ blob, w: c.width, h: c.height, read: d._read || { plate: d.plate || '', via: 'live' }, shown: d.plate || '', truth: d.plateTouched ? d.plate : '', truthState: d.plateState || '', camera: d.camera || null, source: d.fromPhoto ? 'photo' : 'camera', app: 'tt-v13' });
       if (!id) toast(`Bad reads are full (${misses.MAX}). Save them as a .zip in About, then delete them.`);
       else { d._missId = id; toast('Kept on this phone. Type the right plate, then send as usual.'); }
     } catch { toast('Could not keep it: the phone refused to store the picture.'); }
@@ -824,13 +887,15 @@ async function placeFromSigns(texts, near) {
   }
   return best;
 }
+// via 'camera': taken a moment ago with the phone's own camera app (the "Phone camera" button), so it is now and here
+// even when the camera app wrote no time or place into the file.
 async function fromGallery(file, via) {
   if (!file) return;
   if (/^video\//.test(file.type)) { go('idling'); startIdling(file); return; }
-  const meta = await photoMeta(file);
+  const meta = await photoMeta(file), justNow = via === 'camera';
   let gps = meta.lat != null ? { lat: meta.lat, lon: meta.lon, src: 'photo', acc: meta.acc, ts: 0 } : null;
-  const when = meta.when || toLocalInput(new Date(file.lastModified || Date.now()));
-  const fresh = !!meta.when && Date.now() - fromLocalInput(meta.when) < 15 * 60 * 1000; // only trust the photo's own clock
+  const when = meta.when || toLocalInput(new Date(justNow ? Date.now() : file.lastModified || Date.now()));
+  const fresh = justNow || (!!meta.when && Date.now() - fromLocalInput(meta.when) < 15 * 60 * 1000); // only trust the photo's own clock
   if (!gps && fresh && here.lat != null && Date.now() - here.ts < 60000) gps = { lat: here.lat, lon: here.lon, src: 'current', acc: here.acc, ts: here.ts };
   const place = gps ? await reverseGeocode(gps.lat, gps.lon) : null;
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
@@ -838,8 +903,9 @@ async function fromGallery(file, via) {
   const c = canvasFrom(bmp, 2400);
   lastShot = { canvas: c, box: null, full: bmp };
   draft = newReport('bike_lane', { place, lat: gps?.lat, lon: gps?.lon, observedAt: when, thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7), fix: gps ? { acc: gps.acc, ts: gps.ts, source: gps.src } : null });
-  draft.timeSource = meta.when ? 'photo' : 'file';
+  draft.timeSource = meta.when ? 'photo' : justNow ? 'camera' : 'file';
   draft.locSource = gps ? gps.src : '';
+  if (justNow) draft.camera = { source: 'phone camera', photo: `${bmp.width}x${bmp.height}` };
   keepPhoto(draft, c).then(ok => { if (ok && draft && !draft.msgTouched) { draft.message = smsBody(draft); renderResult(); } });
   draft.gpsBlanked = meta.gpsBlanked;
   draft.fromPhoto = true;
@@ -1365,8 +1431,10 @@ function bindBackup() {
 async function renderReader() {
   const el = $('#cam-facts'); if (!el) return;
   const f = cam.facts || {};
-  el.textContent = f.video ? `This phone's camera, as the app got it: lens "${f.lens}" (${f.lenses} rear lens${f.lenses === 1 ? '' : 'es'} listed), video ${f.video}, focus ${f.focus}, zoom ${f.zoom}, light ${f.torch}, full-size photo ${f.still}, last read ${f.read || 'not timed yet'}.` : 'Turn the camera on once (Report) and this line shows what your phone gives the app: resolution, zoom, light.';
-  $('#set-still').checked = settings.still !== false;
+  // how fast the phone may turn at this exposure before a plate 5 m away smears too far to read
+  const expS = cam.track?.getSettings ? TTCapture.exposureSeconds(cam.track.getSettings()) : null, lim = TTCapture.steadyLimit(5, expS);
+  el.textContent = f.video ? `This phone's camera, as the app got it: lens "${f.lens}" (${f.lenses} rear lens${f.lenses === 1 ? '' : 'es'} listed), video ${f.video}, focus ${f.focus}, zoom ${f.zoom}, light ${f.torch}, exposure ${f.exposure}${lim ? ` (a plate 5 m away blurs if the phone turns faster than about ${lim < 10 ? lim.toFixed(1) : Math.round(lim)}° a second)` : ''}, short exposure ${f.shortExposure}, full-size photo ${f.still}, last tap ${f.burst || 'none yet'}, last read ${f.read || 'not timed yet'}.` : 'Turn the camera on once (Report) and this line shows what your phone gives the app: resolution, zoom, light, exposure.';
+  $('#set-still').checked = settings.still !== false; $('#set-autolight').checked = !!settings.autoLight;
   const n = await misses.count(), mb = n ? (await misses.bytes()) / 1e6 : 0;
   $('#miss-note').textContent = n ? `${n} bad read${n === 1 ? '' : 's'} kept on this phone (${mb.toFixed(1)} MB). They stay here until you save or delete them.` : 'No bad reads kept. On the check screen, "Bad read" keeps the picture and what the reader said, on this phone only.';
   $('#miss-export').disabled = $('#miss-clear').disabled = !n;
@@ -1374,6 +1442,7 @@ async function renderReader() {
 function bindReader() {
   const ex = $('#miss-export'); if (!ex) return;
   $('#set-still').onchange = e => { settings.still = e.target.checked; saveSettings(); };
+  $('#set-autolight').onchange = e => { settings.autoLight = e.target.checked; saveSettings(); };
   ex.onclick = async () => {
     ex.disabled = true;
     try {
@@ -1417,6 +1486,9 @@ $('#vgrid').innerHTML = VIOLATIONS.slice(0, 7).map((v, i) => `<button class="vbt
 $('#vgrid').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) onViolationTap(b.dataset.v); });
 $('#btn-start').onclick = async () => { startLocation(); await startCamera(); };
 $('#btn-pick').onclick = async () => { const fs = await pickMedia('image', true); if (fs?.length) openPicked(fs, 'picker'); };
+// The phone's own camera app, for when the live view cannot do it (night, a far plate, a moving phone): it has the
+// phone's night mode, steadying and every lens. The photo comes back here and is read at full size.
+$('#btn-native').onclick = () => { const inp = $('#in-capture'); inp.onchange = () => { const f = inp.files[0]; inp.value = ''; if (f) fromGallery(f, 'camera'); }; startLocation(); inp.click(); };
 async function takeShared() {
   try {
     const c = await caches.open('tt-share'), files = [];
