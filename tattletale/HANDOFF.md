@@ -1,124 +1,141 @@
 # HANDOFF: TattleTale NYC (`/tattletale/`)
 
-Written 2026-12-08 by a Claude Code session: the "finish" brief of 12-07, then the 12-08 priority (plates misread or
-not found on the phone). The site-wide HANDOFF is `../HANDOFF.md`. Rewrite this file, don't append. Nothing personal.
+Written 2026-12-08 by a Claude Code session: round 2 of the plate work (night, smear, first visit, licence, Stats).
+The site-wide HANDOFF is `../HANDOFF.md`. Rewrite this file, don't append. Nothing personal.
 
 ## State on 2026-12-08
-- Live on `main`: WO-1 only (`tattletale/` last changed at 88ef3ab, sw `tt-v5`). Nothing here is merged; no PR is open.
-- Newest branch: **`claude/tt-plates-1`** (sw `tt-v12`) = `claude/tt-all-1` + the plate work. It changes only
-  `tattletale/` and merges into `main` cleanly. `claude/tt-all-3` = the same + the parked Stats split.
-  A merge publishes.
-- Every number here is from fixtures or a laptop, **not from a phone**. Nothing was sent to 311.
+- **Live on `main` since 2026-12-08 16:20 UTC: the plate models, sw `tt-v12`** (merge 3cc60ab of `claude/tt-plates-1`).
+- Newest branch: **`claude/tt-plates-2`** (sw `tt-v13`), cut from main ff04521. It changes only `tattletale/`.
+  `claude/tt-r2-3b` (sw `tt-v14`) = main + the parked Stats split. Neither is merged; no PR. A merge publishes.
+- **Nothing has been seen on a phone, by anyone.** Every number is from a laptop or a fixture. Nothing went to 311.
 
-## Plate numbers
-OpenALPR's US photos (222, mostly California; plate 63 to 141 px wide, about what a phone sees at 3 to 6 m), one
-laptop, `tools/bench`. Before = the general text reader alone (as live today). After = this branch.
+## Plate numbers (2026-12-08, one laptop, `tools/bench`, both releases under the same harness)
+OpenALPR's US photos (222, mostly California, plate 50 to 329 px wide, half of them 76 to 111 px).
 
-| 222 photos as they are | Exactly right | Wrong | No read | One tap | Wrong among one-tap | Median read |
-| --- | --- | --- | --- | --- | --- | --- |
-| Before, chosen photo | 116 (52.3%) | 20 (9.0%) | 86 | 94 | 5 (5.3%; 95% range 2.3 to 11.9%) | 7.1 s |
-| **After, chosen photo** | **197 (88.7%)** | 22 (9.9%) | 3 | 86 | **1 (1.2%; 0.2 to 6.3%)** | 0.3 s |
-| Before, live stand-in (two frames) | 115 (51.8%) | 14 (6.3%) | 93 | 98 | 4 (4.1%; 1.6 to 10.0%) | |
-| **After, live stand-in** | **196 (88.3%)** | 23 (10.4%) | 3 | 84 | **1 (1.2%; 0.2 to 6.4%)** | 0.6 s |
+| 222 photos as they are | Exactly right | Wrong | No read | One tap | Wrong among one-tap (95% range) |
+| --- | --- | --- | --- | --- | --- |
+| `tt-v12` (live), tap or chosen photo | 197 (88.7%) | 22 | 3 | 86 | 1 (0.2 to 6.3%) |
+| **`tt-v13`**, tap or chosen photo | 196 (88.3%) | 23 | 3 | 51 | 0 (0.0 to 7.0%) |
+| `tt-v12`, live stand-in (two frames) | 193 (86.9%) | 25 | 4 | 89 | 3 (1.2 to 9.4%) |
+| **`tt-v13`**, live stand-in | 194 (87.4%) | 24 | 4 | 47 | 0 (0.0 to 7.6%) |
 
-Phone-like versions of 45 of those photos (made from the same pixels, not phone photos), chosen-photo path,
-exactly right / wrong / no read, then one-tap count and wrong among them:
+Phone-like versions of 45 of them (made from the same pixels, not phone photos). Exactly right / wrong / no read;
+one tap. `tt-v13` as the app now shoots: one frame in good light, four averaged in the dark.
 
-| Version | Before | After |
+| Version | `tt-v12` | `tt-v13` |
 | --- | --- | --- |
-| Further away (60% size) | 20 / 6 / 19; one tap 15, 3 wrong | 39 / 5 / 1; one tap 13, 0 wrong |
-| Further still (45% size) | 12 / 7 / 26; one tap 10, 1 wrong | 31 / 9 / 5; one tap 10, 1 wrong |
-| From the side (about 45 degrees) | 14 / 6 / 25; one tap 6, 2 wrong | 43 / 1 / 1; one tap 8, 0 wrong |
-| A moving phone (10 px smear) | 7 / 1 / 37; one tap 6, 0 wrong | 9 / 3 / 33; one tap 6, 0 wrong |
-| Dusk | 24 / 5 / 16; one tap 18, 2 wrong | 37 / 3 / 5; one tap 15, 0 wrong |
-| Night | 8 / 4 / 33; one tap 7, 1 wrong | 10 / 7 / 28; one tap 5, 0 wrong |
-| All six (270) | 85 / 29 / 156; one tap 62, 9 wrong | 169 / 28 / 73; one tap 57, 1 wrong |
+| Further away (60%) | 39 / 5 / 1; one tap 13, 0 wrong | 40 / 4 / 1; one tap 3, 0 wrong |
+| Further still (45%) | 31 / 9 / 5; one tap 10, 1 wrong | 33 / 7 / 5; one tap 2, 0 wrong |
+| From the side | 43 / 1 / 1; one tap 8, 0 wrong | 43 / 1 / 1; one tap 5, 0 wrong |
+| Smeared 10 px, every frame the same | 9 / 2 / 34; one tap 6, 0 wrong | 9 / 1 / 35; one tap 6, 0 wrong |
+| Dusk | 37 / 3 / 5; one tap 15, 0 wrong | 37 / 4 / 4; one tap 10, 0 wrong |
+| **Night** | 10 / 7 / 28; one tap 5, 0 wrong | **23 / 8 / 14; one tap 9, 0 wrong** |
+| All six (270) | 169 / 27 / 74; one tap 57, 1 wrong | 185 / 25 / 60; one tap 35, 0 wrong |
 
-- **The bar** (under 2% wrong among one-tap plates): before 5 of 94 (5.3%), a miss. After 1 of 86 (1.2%) on the
-  photos and 1 of 57 on the phone-like versions: 2 of 143 in all (1.4%; before 14 of 156, 9.0%). Under 2% as a
-  figure, not yet shown: that takes 189 one-tap plates with none wrong. "Wrong" in the tables includes plates
-  shown with a warning for checking. A smeared frame (9 of 45) and night (10 of 45) stay hard for any reader:
-  skipping smeared frames, the sharpest of three, zoom and Light are the answer there, and only a phone can show it.
-- The two one-tap misses after: a 5 read as B by both readers, and a V read as U at 45% size.
-- **One tap now needs:** the plate reader and the general reader read the same characters; the weakest is at least
-  80% likely; a known format; no second plate of similar size in view; on the live camera, a second frame that read
-  the same. Formats never change a character. Below 40% on the weakest character no plate is shown at all.
-- **Still no NY or NJ number.** No public set of them has typed plates under a usable licence without an account
-  (nearest: Roboflow `reported/license-plates-7rhxw`, MIT, needs a free account, which is Sam's).
-- **The app's own camera path, simulated** (a benchmark photo played as the camera, plate mid-frame), 30 scenes:
-  the plate shown was right in 27; 15 went out in one tap, none wrong, about 1.2 s after the camera saw the plate;
-  the 3 wrong ones (Z for 2, O for 0, 3 for E) all stopped on the check screen.
+- **Night:** 10 / 7 / 28 -> 23 / 8 / 14 on a tap; 9 / 9 / 27 -> 25 / 12 / 8 live, where one tap went 4, 0 wrong -> 8, 0 wrong.
+  All of it is the four-frame average: one frame in `tt-v13` still reads 8 / 4 / 33. Dusk does not move.
+- **A shaking hand** (every frame smeared by its own amount, 10 px on average; 45 photos): the frame the tap lands
+  on 10 / 4 / 31; the sharpest of three, as `tt-v12` shoots, 15 / 8 / 22; the new burst (six frames as a rule)
+  20 / 4 / 21. One tap 5, 4 and 7, none wrong. A smear that is the same in every frame stays unreadable.
+- **The bar** (under 2% wrong among one-tap plates): on a tap, over the 222 photos and the six versions, `tt-v13`
+  sends 0 wrong in 86 (`tt-v12`: 2 in 143). Under 2% as a figure, not shown at 95% (needs 189 clean). The new rule:
+  **a plate under 90 px wide never goes in one tap.** Every wrong one-tap read was under 85 px. Cost: fewer one-taps
+  on this small-plate set (34 clear reads held back with "zoom in"); at 4K a plate is 90 px wide from about 9 m.
+- The live rows differ from the 2026-12-08 morning report (1 wrong of 84): the harness now moves each frame a few
+  pixels, as a hand does, and under it `tt-v12` sends 3 wrong of 89. The reader did not change; the test got harder.
+- **What limits it (measured):** the detector still finds the plate (45 of 45 smeared, 41 of 45 night). Reading
+  fails. Smear of 3, 5, 7, 10 px on a 90 px plate: 37, 16, 8, 2 right of 40. Noise alone: 39 to 27. Darkness alone:
+  36, or 39 with the dark plate stretched (kept). So: smear under 3% of the plate's width, about 3 degrees a second
+  of phone movement at 1/30 s and 5 m; noise is tolerated; night is noise against a faint plate, which averaging fixes.
 
-## Why it failed on the phone (read from the code; no phone was in hand)
-1. The reader was handed the whole frame shrunk to 1280 px. A plate 5 m away is then 45 to 60 px wide and its
-   characters about 12 px tall: too small for a reader of general text.
-2. It asked the camera for 1920x1440, never for more, and never for a still: a tap read one video frame, sharp or not.
-3. It read parts of the frame the viewfinder does not show, so it could pick a car the rider was not looking at.
-4. A plate stayed "live" for 8 s, long enough to carry over to the next car. No zoom, no light, no sign of what it saw.
-5. The general text reader finds the right plate somewhere in its output for only 64% of these photos.
+## Synthetic New York and New Jersey plates: a first number, NOT real plates
+Drawn plates in each state's current design, invented `TST` numbers, painted over the plate in each benchmark photo
+(`--synth ny|nj`; drawn in Bahnschrift, a condensed sans-serif standing in for the states' own lettering).
+Layout and letter shapes only: no plate frames, dirt, bolts or real streets, and the numbers vary only in their
+digits (New Jersey: and the last letter).
+- New York, 222 photos: 222 / 0 / 0; one tap 108, 0 wrong. Night with bursts: 42 / 3 / 0; one tap 23, 0 wrong.
+- New Jersey, 222 photos: 222 / 0 / 0; one tap 107, 0 wrong. Night with bursts: 40 / 4 / 1; one tap 22, 0 wrong.
+- Read these as a ceiling, not an estimate: a clean drawn plate is much easier than a real one (night: 42 and 40 of
+  45 drawn, against 23 of 45 for the real California plates in the same photos; smeared: 31 and 22 against 9).
+- What they do show: nothing in either state's layout, colours or lettering trips either reader, and no synthetic
+  plate went out wrong in one tap (0 of 352 over both states and every version). The state was recognised on 107
+  of the 222 New York plates (from the plate's words, too small on the rest; the app starts from NY) and on all
+  222 New Jersey plates (from the number's pattern).
+- The real number still comes from Sam's "Bad read" exports.
 
-## What changed (`claude/tt-plates-1`)
-- **Reader:** a plate detector (YOLOv9-t 384, open-image-models, MIT, 7.8 MB) finds the plate; a plate reader
-  (fast-plate-ocr CCT-S v2, MIT, 5.3 MB) reads it; the old reader reads the same crop as a second opinion and is the
-  fallback. The plate that is large and central wins, not the surest box. First download is now about 40 MB.
-- **Camera:** asks for 4K and continuous focus; reads only what the viewfinder shows, at full detail; skips smeared
-  frames; keeps the sharpest of three on a tap; takes a full-size still when a plate needs checking; pinch or 2x/3x
-  to zoom (the camera's own zoom where offered, else a crop); Light; Lens when several rear lenses are listed; tap to
-  focus; a box round the plate found; a plate read expires after 3 s.
-- **Bad read:** a button on the check screen keeps the picture, the reader's answer and the plate then typed, on the
-  phone only (`lib/misses.js`, its own database). About saves them as a .zip that `tools/bench` replays.
-- `tools/bench`: `--variants` (phone-like versions), `--reader text` (the old reader, for before and after).
+## What changed (`claude/tt-plates-2`)
+- **Dark:** the live view and a tap send the reader four frames when the picture is dim; it lines them up (a search
+  of +-48 px) and averages them. Light is ringed in yellow when dark; About can let it come on by itself (off by
+  default). A dark plate crop is stretched to the full range before reading.
+- **Smear:** a tap takes 3 to 9 frames (longer while the lens is still focusing) and keeps the sharpest. "Anti-blur"
+  shows only where the camera lets a page set the exposure: 1/500 s, lengthening if the frame goes black, off by
+  default. The chip says "Shaky" when most frames are smeared.
+- **Phone camera** button: the phone's own camera app (night mode, steadying, every lens) takes the picture; it
+  comes back as now and here and is read at full size.
+- **First visit:** the reader arrives in two parts of about 14 MB each. Plates are read after the first; one tap
+  needs the second. The five big files have their own cache (`tt-models-1`), filled by the reader itself, so a first
+  visit works offline afterwards and a new release does not download them again. The bar moves with bytes sent.
+- `lib/capture.js` holds the capture rules (tested). `tools/bench`: `--burst`, `shake`, `--synth`.
+  `tools/tests/firstrun.playwright.mjs` times a first visit on a throttled link.
 
-## Only a real phone can tell (Sam, S24 Ultra, Chrome). About > "The plate reader" prints what the camera gave
-1. The video size granted (4K asked), which lens, and whether Lens lists a telephoto one.
-2. Whether zoom is the camera's own (real detail) or absent, and whether Light works.
-3. Whether the full-size still arrives in 1.2 s, its size, and whether the preview stutters (switch in About).
-4. How long one read takes (About shows the last one; 0.3 to 0.6 s on the laptop) and whether the phone gets hot.
-5. Whether plates at 3 to 8 m, at dusk and at night are now found: tap "Bad read" on every miss, then save the .zip.
+## First visit (laptop, the app served gzip as GitHub Pages does, a drawn plate as the camera)
+- 5 Mbit/s: first plate read from the camera 55.1 s after opening the page in `tt-v12` (it waits for all 29 MB) and
+  **26.3 s in `tt-v13`** (after 14.7 MB). 1.6 Mbit/s: 154.8 s and **77.5 s**. Everything is down at the same time as
+  before (51 s; 153 s), and only then can a plate go in one tap.
+- **Offline after one visit: `tt-v12`, live today, does NOT read plates** (its reader files are asked for before the
+  service worker is in charge, so they were not kept; a second online visit keeps them). `tt-v13` does: a plate
+  read 1.5 s after a reload with the network off, nothing fetched. The reader now keeps its own files.
+- As GitHub Pages sends them (gzip, checked on the live site): runtime 2.9 MB, plate models 6.8 + 4.0, general
+  reader 4.4 + 10.0. The old progress line said "of 40 MB" and stalled; the new one counts bytes sent.
 
-## Branches, all on origin, none merged
-- `claude/tt-plates-1`: everything below plus plates. Or piece by piece: `tt-finish-1` (review fixes), `tt-r2-2b`
-  (photo queue), `tt-export-1` (copy out and in), `tt-bench-1` (benchmark), together as `tt-all-1`.
-- **Parked, needs a decision:** `tt-r2-3`, the Stats split (street complaints apart from seven police station
-  houses). WO-3's test fails for bike lanes (266 of 19,883 closed in under 5 minutes either way; 13 complaints near
-  the station houses). For Blocked Sidewalk it matters: 8.3% under 5 minutes overall, 0.56% on the street (the app's
-  own query, seen live 12-08). Recommended: yes. `tt-all-3` has it with everything else.
+## The detector's licence: no switch, caveat sharpened
+- The detector's author says its weights were trained with his fork of the reference YOLOv9 code, which is GPL-3.0
+  (open-image-models issues 22 and 14, fast-alpr issue 47). His project's code is MIT; whether GPL training code
+  reaches the weights is unsettled and he does not say. `NOTICE.md` now states exactly this.
+- Two detectors whose weights, training code and data are all permissive were measured on the same 222 photos (is
+  the top box the labelled plate?). In the app: 219 of 222, 7.8 MB, 0.1 s a frame.
+  OpenCV LPD-YuNet (Apache-2.0, 4 MB, trained on Chinese plates): 107 at the same cost, 191 with nine tiles at 1.1 s.
+  RT-DETRv2-R18 fine-tuned on Open Images (Apache-2.0, on Hugging Face): 219, but 79 MB and 2.0 s a frame.
+  Neither is "no worse", so nothing was switched. Both files are in `code/.codex-temp/tt-models/`, outside the repo.
+- What would settle it: a small detector retrained with permissive code (RF-DETR nano or YOLOX-nano on Open Images
+  plates). That is a training job; none is published.
 
-## The other phone checks (only Sam)
-1. Send two or three real reports and paste the 311 numbers: does a text file the right complaint at the right
-   address? Never checked. Next day My reports should say "Matched by your 311 number" with no warning line.
-2. After a merge: three photos from one ride through "Choose photos" and the queue; About > "Save a copy".
+## Stats split (`claude/tt-r2-3b`): cannot pass WO-3's bike-lane test
+- The test wants the street-only share of bike-lane complaints closed in under 5 minutes to be lower than the
+  overall share. It is the same: 266 of 19,883 overall, 266 of 19,870 on the street (13 complaints at the seven
+  station houses, none of them fast). 12 months to 2026-11-30.
+- Where the 266 are (two more requests, 2026-12-08): 39 of 78 precincts (78th 43, 77th 36, 107th 20, 88th 18, 5th 14)
+  and about 200 addresses. One address has 19 (69-21 164 St, Queens: not a station house), two have 7, four have 4.
+  Only 76 and 78 Richmond Terrace (the 120th's own block, 8) are a station house; 461 Dean St (7) is behind the 78th's.
+- So fast closing of bike-lane complaints is a habit of some precincts, spread along the street. Listing all 77
+  station houses instead of seven could move the street figure by about 0.1 points at most: still "no difference".
+- Recommended as before: merge the split for sidewalks (8.3% overall, 0.56% on the street) and placards.
+  NYC Open Data: 18 of 20 requests used over both rounds (9 answered, 7 x 503, 2 lost in a network drop). No 429.
+
+## Only a real phone can tell (Sam, S24 Ultra, Chrome). About > "The plate reader" prints the camera's answers
+1. **Whether the dark rules fire at all.** They key on picture brightness (bursts under 70 of 255, Light under 45).
+   A phone brightens its own video at night, so the picture may never look dim. About shows the brightness.
+2. Whether four 4K frames at a time are too slow or too heavy, and whether real night frames gain from averaging.
+3. Whether the camera reports its exposure, whether Anti-blur is offered, and whether it leaves a usable picture.
+4. Phone camera: does the page survive the trip to the camera app, and does the photo come back with a plate read?
+5. Light: does it reach a plate at 5 m, and does a reflective plate wash out close up?
+6. Everything from round 1: the video size granted, zoom, the full-size still, read time, heat, plates at 3 to 8 m.
+7. Send two or three real reports and paste the 311 numbers (never checked). Tap "Bad read" on every miss.
 
 ## Unverified
-- Everything on a real phone, above all the camera. iOS Safari was never run. NY and NJ plates.
-- The new models' licences are MIT for both projects; the detector's architecture (YOLOv9) has a GPL reference
-  implementation, and which code trained these weights is not stated upstream. Flagged, not resolved.
-- NYC Open Data answered 503 to 6 of 15 requests on 12-07/08; the live Stats page may be failing for riders at times.
+- All of the above on a phone. iOS Safari was never run. Real NY and NJ plates.
+- The burst gain assumes frames differ by noise and a few pixels. Real frames also smear.
 - The idling video flow and the 311 form link were not exercised. Fonts still load from Google.
 
 ## Tests (2026-12-08, a Windows laptop, Chromium via Playwright 1.64.1; all pass)
-- `claude/tt-plates-1`: `node --test` 58, flow 17 steps, bench self-test OK. `claude/tt-all-3` (sw `tt-v13`): 67 and
-  18. Pages tests: 10 OK.
-- Earlier branches: `tt-finish-1` 25 / 9, `tt-r2-2b` 33 / 10, `tt-export-1` 36 / 8, `tt-bench-1` 32, `tt-r2-3`
-  34 / 8, `tt-all-1` 51 / 13, `tt-all-2` 60 / 14. On `tt-r2-2b`, `tt-export-1` and `tt-r2-3` the flow test still
-  uses Python's `http.server`, which drops connections under load: run it again if every step fails.
-- Setup: `cd tools/tests && npm install && npm install --no-save playwright && npx playwright install chromium`.
+- `claude/tt-plates-2`: `node --test` 71, flow 22 steps, bench self-test OK, Pages tests 10 OK.
+- `claude/tt-r2-3b`: `node --test` 67, flow 18 steps, Pages tests 10 OK (pushed, 1ce7794).
+- Setup: `cd tools/tests && npm install && npm install --no-save playwright@1.64 && npx playwright install chromium`.
+- Results and scripts outside the repo: `code/.codex-temp/tt-plates/` (`p2f-*`, `p2s-*`, `scripts/`).
 
-## Its own home: the plan (nothing executed)
-Storage belongs to a web address, and on `samueljwebber.github.io` every dashboard's scripts can read the plates.
-1. **Sam:** create the private repo `tattletale-nyc` and choose an address. A second Pages repo with no custom domain
-   is the same origin, so it needs a domain or another host (Cloudflare Pages, Netlify): an account or a purchase.
-2. Agent: copy the `tattletale/` tree to the new repo's `dist/`, tests to a top-level `tests/`, add CI, deploy.
-3. `/tattletale/` stays as a mover page, not a redirect: only a page at the old address can read the old reports.
-   It offers "Save a copy of everything" (built) and links to the new address for "Bring in a saved copy".
-
-## Design only: a pooled record of "closed, and the car was still there" (no backend built)
-- New: prior work shows complaints rarely end in tickets; nobody counts closures that a later photo contradicts.
-- A row, sent only when the rider opts in per report: block (no house number, no GPS point), type sent and type 311
-  filed, 311's logged time, NYPD's closing time and text, the re-check (minutes after closing; still there, gone or
-  unclear; metres moved), the 311 number, a hash of the photo. Never a plate, a photo, an id or notes.
-- "Gone" re-checks are stored too, or there is no denominator. The pool never sees the photo: a row is a claim.
-- Where: a small write-only service that checks each row against NYC Open Data, keeps no IP addresses and
-  publishes a dated CSV a week later. Risks: a rider's rows are a commute diary (publish late, round times, show
-  the precinct until a block has several riders); a block and a time can point at one car without a plate.
-- Needs first: test 1 passed, the app at its own address, Sam's yes to running a service.
+## Still open from before
+- **Its own home.** Storage belongs to a web address, and here every dashboard's scripts can read the plates. Sam
+  creates a private repo `tattletale-nyc` and picks an address (a domain or another host: an account or a purchase);
+  the agent copies `tattletale/` there; `/tattletale/` stays as a mover page with "Save a copy of everything".
+- **Pooled record of "closed, and the car was still there"** (design only, no backend): opt-in rows with the block,
+  the times, NYPD's closing text and the re-check, never a plate or photo; needs test 7 passed and Sam's yes.

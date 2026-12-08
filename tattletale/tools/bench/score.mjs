@@ -83,6 +83,21 @@ export function parseSidecar(text) {
   const parts = line.trim().split(/\s+/);
   return { plate: normPlate(parts[0]), state: parts[1] && /^[A-Za-z]{2}$/.test(parts[1]) ? parts[1].toUpperCase() : '' };
 }
+// the plate's box in the photo, from an OpenALPR sidecar (file, x, y, w, h, plate): [x, y, w, h], or null
+export function sidecarBox(text) {
+  const t = (String(text).trim().split(/\r?\n/)[0] || '').split('\t'); if (t.length < 6) return null;
+  const b = t.slice(1, 5).map(Number);
+  return b.every(Number.isFinite) && b[2] > 0 && b[3] > 0 ? b : null;
+}
+// An invented plate for the synthetic sets. It always starts TST, so it can never be a real car's.
+// NY: TST + four digits. NJ: TST + two digits + a letter (the 1993 to 2010 pattern, still on the road; today's
+// A12-BCD cannot start with TST). So these sets vary the digits and, for NJ, one letter: not the first three letters.
+const NJ_LAST = 'ABCDEFGHJKLMNPRSTUVWXYZ';
+export function synthPlate(state, i) {
+  const n = ((i + 1) * 7919 + 1234) % 10000;
+  if (String(state).toUpperCase() === 'NJ') return 'TST' + String(n % 100).padStart(2, '0') + NJ_LAST[(i * 7 + 3) % NJ_LAST.length];
+  return 'TST' + String(n).padStart(4, '0');
+}
 // The app names a saved photo tattletale-<PLATE>-<yyyymmddhhmm>.jpg. That plate is whatever the report held,
 // which is the reader's own answer unless you corrected it: a suggestion for a label, never the truth.
 export function plateFromAppName(name) {

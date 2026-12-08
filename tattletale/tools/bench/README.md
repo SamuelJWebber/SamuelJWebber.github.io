@@ -17,10 +17,22 @@ machine. No photo, plate or result is uploaded anywhere.
 Options: `--labels file.csv`, `--out folder` (default `<photos>/_tt-bench`), `--limit N` (an even sample),
 `--modes photo,live`, `--make-labels`, and:
 
-- `--variants far60,far45,angle,blur,dusk,night` reads phone-like versions of each photo as well as (or instead
-  of) the photo itself (`none`): the same picture at 60% or 45% size inside the frame (a car further away),
-  squeezed and sheared (seen from about 45 degrees), smeared 10 px (a moving phone), and darkened with noise
-  (dusk, night). They are made in the browser from the same pixels. They are stand-ins, not phone photos.
+- `--variants far60,far45,angle,blur,shake,dusk,night` reads phone-like versions of each photo as well as (or
+  instead of) the photo itself (`none`): the same picture at 60% or 45% size inside the frame (a car further away),
+  squeezed and sheared (seen from about 45 degrees), smeared 10 px (a moving phone), smeared by a different
+  amount in every frame (`shake`: a shaking hand, 10 px on average), and darkened with noise (dusk, night). They
+  are made in the browser from the same pixels. They are stand-ins, not phone photos.
+- `--burst N` gives the reader up to N frames for each look or tap, as the phone's camera does, and applies the
+  app's own rules (`lib/capture.js`) to them. In dim light the frames carry different noise and are a few pixels
+  apart, and the reader lines them up and averages them. With `shake` the sharpest frame of the burst is read.
+  `--burst 1` (the default) is one frame, which is how the app read until 2026-12-08: run both for a before and
+  after. A burst changes nothing for a bright, sharp photo.
+- `--synth ny` or `--synth nj` paints a drawn plate in the current New York or New Jersey design over the plate
+  in each photo (the photo's sidecar must give the plate's box), with an invented number starting `TST`, in the
+  light the real plate was in. Combine it with `--variants` and `--burst`. **The result is synthetic**: it says
+  how the readers cope with that layout and those letter shapes in these scenes, not how they do on real New
+  York or New Jersey plates on real streets. The numbers vary only in their digits (and, for NJ, the last
+  letter), so they say little about letters. An example of the drawn plate is saved beside the results.
 - `--reader text` reads with the general text reader alone, which is how the app read before the plate models
   were added. Run once with it and once without to get a before and after on the same photos.
 
@@ -55,8 +67,9 @@ Each photo is put through the same steps the app uses:
 
 - **Chosen or shared photo** (`fromGallery` then `readShot`): the photo at its own size, read with
   `{ zoom: true }`. It would go out in one tap only when the read is sure: the plate reader and the general
-  reader read the same characters off the plate, the weakest character is at least 80% likely, and the plate
-  has a known format.
+  reader read the same characters off the plate, the weakest character is at least 80% likely, the plate
+  has a known format, and it is at least 90 px wide in the picture. With `--burst` this is also the read a tap
+  gets when it stops on the check screen.
 - **Live camera** (`scanLoop`): the frame read with `{ refine: true, live: true }`, twice: the photo, then the same photo 4%
   smaller and moved slightly, standing in for the next frame of a hand-held phone. One tap needs a sure read
   and a second frame that read the same plate. A still photo is not a moving camera: treat this mode as a
