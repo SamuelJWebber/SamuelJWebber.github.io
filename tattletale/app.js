@@ -132,7 +132,7 @@ function updateOcrProgress() {
 // The reader is only as good as the frame it is given, so the camera is asked for all the detail it has, the reader
 // looks only at what the viewfinder shows, smeared frames are skipped, and the rider can zoom and light the plate.
 const video = $('#cam'), vf = $('#vf');
-const cam = { on: false, scanning: false, live: null, votes: [], track: null, zoom: 1, zoomRange: null, digital: false, canTorch: false, torch: false, capture: null, stillBad: 0, sharpBest: 0, blurry: 0, dark: false, dim: false, lum: 0, darkLooks: 0, lightOff: false, shutter: null, fast: false, fastStep: 0, fastDark: 0, looks: 0, lenses: [], facts: {} };
+const cam = { on: false, scanning: false, live: null, votes: [], track: null, zoom: 1, zoomRange: null, digital: false, canTorch: false, torch: false, capture: null, stillBad: 0, sharpBest: 0, blurry: 0, dark: false, dim: false, lum: 0, darkLooks: 0, lightOff: false, skips: [], shutter: null, fast: false, fastStep: 0, fastDark: 0, looks: 0, lenses: [], facts: {} };
 async function openStream(lens) {
   // 4K first: a plate 5 m away is about 130 px wide in a 4K frame and half that at 1080p
   let err; const which = lens ? { deviceId: { exact: lens } } : { facingMode: { ideal: 'environment' } };
@@ -180,7 +180,7 @@ function setZoom(z, quiet) {
   if (cam.zoomRange) cam.track?.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
   else video.style.transform = z > 1 ? `scale(${z})` : '';
   if (!quiet) { settings.zoom = z; saveSettings(); }
-  cam.votes = []; cam.live = null; cam.sharpBest = 0; renderCamTools(); updateChips();
+  cam.votes = []; cam.live = null; cam.sharpBest = 0; cam.skips = []; renderCamTools(); updateChips();
 }
 // byRider: a tap on the button. Turning it off by hand stops it coming back on by itself for this camera session.
 function setTorch(on, byRider = true) { if (!cam.canTorch || !cam.track) return; cam.torch = !!on; if (byRider) cam.lightOff = !on; cam.track.applyConstraints({ advanced: [{ torch: cam.torch }] }).catch(() => { cam.torch = false; renderCamTools(); }); renderCamTools(); }
@@ -270,7 +270,8 @@ async function scanLoop() {
         if (++cam.looks % 8 === 1 && cam.track?.getSettings) { const e = TTCapture.exposureText(cam.track.getSettings()); if (e) cam.facts.exposure = e; }
         cam.sharpBest = Math.max(q.sharp, cam.sharpBest * 0.92); // the best seen lately, fading
         // a smeared frame is not worth reading: wait for a steadier one (but never more than four in a row)
-        if (TTCapture.skipFrame(q.sharp, cam.sharpBest, cam.blurry)) { cam.blurry++; await sleep(120); continue; }
+        const skip = TTCapture.skipFrame(q.sharp, cam.sharpBest, cam.blurry); cam.skips.push(skip); if (cam.skips.length > 10) cam.skips.shift();
+        if (skip) { cam.blurry++; updateChips(); await sleep(120); continue; }
         cam.blurry = 0;
         // in dim light one frame is too noisy to read: send a short burst, which the reader lines up and averages
         const first = await createImageBitmap(video, r.x, r.y, r.w, r.h), frames = [];
@@ -316,7 +317,7 @@ function updateChips() {
   else { loc.textContent = 'Finding your block…'; loc.className = 'vchip'; }
   const lp = livePlate();
   if (lp) { pl.textContent = `${lp.plate} ${lp.state || ''}`.trim() + (lp.rivals ? ' · two plates in view' : !ocr.full ? ' · will need a check' : lp.unsure ? ' · hold steady' : ' ✓'); pl.className = lp.unsure ? 'vchip mono' : 'vchip mono ok'; }
-  else { pl.textContent = !ocr.ready ? (ocr.total ? `Plate reader loading: ${ocrPct()}%` : 'Plate reader loading') : cam.dark ? (cam.canTorch && !cam.torch ? 'Dark: tap Light, or use Phone camera' : 'Dark: move closer, or use Phone camera') : 'Plate: point at it, zoom if it is small'; pl.className = 'vchip mono'; }
+  else { pl.textContent = !ocr.ready ? (ocr.total ? `Plate reader loading: ${ocrPct()}%` : 'Plate reader loading') : cam.dark ? (cam.canTorch && !cam.torch ? 'Dark: tap Light, or use Phone camera' : 'Dark: move closer, or use Phone camera') : TTCapture.shaky(cam.skips) ? 'Shaky: hold still a moment, or use Phone camera' : 'Plate: point at it, zoom if it is small'; pl.className = 'vchip mono'; }
   drawGuide();
 }
 // A short burst at the camera's own resolution, the sharpest frame kept: the frame a tap happens to land on is often

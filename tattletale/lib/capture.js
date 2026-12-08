@@ -29,6 +29,9 @@
   // SKIP_MAX in a row, or a scene that has simply changed would never be read.
   const SKIP_BELOW = 0.4, SKIP_MAX = 4;
   const skipFrame = (sharp, recentBest, skippedInARow) => sharp < recentBest * SKIP_BELOW && skippedInARow < SKIP_MAX;
+  // skips: the last ten looks, true where the frame was skipped as smeared. Six or more: the phone is not being held
+  // still enough for the live view, and the rider is told so.
+  const shaky = skips => skips.length >= 10 && skips.slice(-10).filter(Boolean).length >= 6;
 
   // ---------- a tap: a short burst, the sharpest frame kept ----------
   // min frames always; stop early once a frame is as sharp as the scene has lately been; at max, stop unless each of
@@ -93,7 +96,7 @@
     return rank(b) > rank(a) ? b : a;
   }
 
-  const api = { patchStats, DARK, DIM, isDark, isDim, SKIP_BELOW, SKIP_MAX, skipFrame, BURST, burstDone, sharpestIndex, STACK, lightAdvice,
+  const api = { patchStats, DARK, DIM, isDark, isDim, SKIP_BELOW, SKIP_MAX, skipFrame, shaky, BURST, burstDone, sharpestIndex, STACK, lightAdvice,
     exposureSeconds, exposureText, SMEAR_SHARE, steadyLimit, shutterPlan, shutterNext, SHUTTER_MIN_LUM, betterRead };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTCapture = api;

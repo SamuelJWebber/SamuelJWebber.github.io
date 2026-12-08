@@ -29,6 +29,10 @@ test('capture: the live view skips a smeared frame, but never more than four in 
   assert.equal(C.skipFrame(45, 100, 0), false, 'sharp enough');
   assert.equal(C.skipFrame(30, 100, C.SKIP_MAX), false, 'the scene has changed: read it anyway');
   assert.equal(C.skipFrame(0, 0, 0), false, 'nothing to compare with yet');
+  const T = true, F = false;
+  assert.equal(C.shaky([T, T, T, T, F, T, T, T, T, F]), true, 'most frames smeared: say so');
+  assert.equal(C.shaky([F, F, T, F, F, F, T, F, F, F]), false, 'the odd smeared frame is normal');
+  assert.equal(C.shaky([T, T, T, T]), false, 'too few looks to say');
 });
 
 test('capture: a tap takes at least three frames, stops early on a sharp one, and waits for a lens still focusing', () => {
