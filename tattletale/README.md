@@ -8,8 +8,9 @@ Point your phone at a car blocking a bike lane, hydrant or crosswalk, tap what i
 - **Evidence kept.** Each report keeps the full photo (up to 1920 px, JPEG 0.85) with the plate, block and New York time printed in a strip underneath, in IndexedDB on the phone. "Save photo" shares or downloads it. The text says "I have a photo." only when that photo saved.
 - **Opened is not sent.** A report reads "opened" until you paste the 311 number, tap "I sent it", or the city's data shows that number. Stats count only confirmed sends.
 - **What 311 actually filed.** With a 311 number, "Did NYPD really come?" looks up exactly that service request and warns when 311 filed it under another descriptor or more than 150 m away. Without a number it shows the nearest complaint as a possible match, not confirmed.
-- **Share a photo, tap what's wrong.** Once installed, TattleTale appears in Android's share menu. Share any photo to it, new or old, tap what's wrong, and the text to 311 opens. It uses the time and GPS stored in the photo. Android removes GPS from shared photos, so for one taken in the last 15 minutes it uses where you are now, and for older ones it reads the street signs in the photo. "Choose a photo" opens the Files picker, which keeps the GPS. Anything uncertain (a location read from signs, a missing time or plate) stops on the review screen instead of texting. iPhone: Safari doesn't let web apps into the share menu, so use "Choose a photo".
+- **Share a photo, tap what's wrong.** Once installed, TattleTale appears in Android's share menu. Share any photo to it, new or old, tap what's wrong, and the text to 311 opens. It uses the time and GPS stored in the photo. Android removes GPS from shared photos, so for one taken in the last 15 minutes it uses where you are now, and for older ones it reads the street signs in the photo. "Choose photos" opens the Files picker, which keeps the GPS. Anything uncertain (a location read from signs, a missing time or plate) stops on the review screen instead of texting. iPhone: Safari doesn't let web apps into the share menu, so use "Choose photos".
 - **Ride now, report later (unverified until seen on a phone).** On the Report page, "Choose photos" takes several photos at once (on Android, sharing several photos to TattleTale does the same). Each becomes a queued draft with its time, GPS and plate, read one at a time; photos of one plate within 10 minutes and 50 m merge into one draft, the later ones kept as re-checks. You step through the cars: one tap opens that car's text, you press Send in Messages, and the next car opens when you come back. Skip and Discard are always there, and a car with no address or an unsure plate stops on the review screen instead. Nothing is sent for you, one Send per car.
+- **A copy of everything (unverified until seen on a phone).** About has "Save a copy of everything": one .zip with every report, its full-size photos and a spreadsheet. "Bring in a saved copy" adds what is missing and never deletes; where both sides hold a report, the one saved last is kept. Storage belongs to one web address in one browser on one phone, so this is how reports move to another phone, browser or address, and how they outlive the browser clearing its storage. Settings and keys are never in a copy.
 - **311 website fallback.** "Let me check before texting" shows a review screen that can copy the description and open 311's illegal-parking form.
 - **Idling reward (DEP).** Checks a timestamp-camera video against DEP's rules (length, plate, company name, timestamp), reads the plate and company, saves the two stills DEP asks for, and lays out DEP's form fields.
 - **Stats.** Live numbers from NYC Open Data on what NYPD did with each complaint type, citywide and near you.
@@ -38,11 +39,26 @@ OpenALPR's public US end-to-end set: 222 photos, mostly California plates. Times
 | Current rules, first pass | 42.8% | 2.7% | 0.9 s |
 | Current rules plus second look | 53.2% | 9.9% | 5.9 s |
 
+### How often a one-tap plate is wrong
+
+The table above counts every read. What matters for a rider is narrower: of the plates that would go out in one tap, how many are wrong? `tools/bench/` runs the same reader on a folder of photos and answers that. On the same 222 photos (2026-12-08, a Windows laptop, median read 7.1 s):
+
+| Path | Exactly right | Wrong | No read | Would send in one tap | Wrong among those |
+| --- | --- | --- | --- | --- | --- |
+| Chosen or shared photo | 116 (52.3%) | 20 (9.0%) | 86 | 94 | 5 (5.3%; 95% range 2.3% to 11.9%) |
+| Live camera, stood in for by two frames of each photo | 115 (51.8%) | 14 (6.3%) | 93 | 98 | 4 (4.1%; 95% range 1.6% to 10.0%) |
+
+The target is under 2%, so on these plates the reader misses it. The five were three single-character slips (7 for 1, B for 5, 3 for E), one two-letter slip, and one read of another car's plate in the same photo. Reads that needed the closer second look were wrong 15 times in 42, but those are flagged and never go out in one tap.
+
+**There is still no number for New York and New Jersey plates.** A search in December 2026 found no public photo set of them with typed plate text under a licence that allows research use without an account. Only 25 of the 222 photos have a plate in New York's `ABC1234` form (21 would send in one tap, 1 wrong). The harness is ready for a rider's own saved photos: see `tools/bench/README.md`. The 8-second cap on the second look makes the result depend on the machine, so compare runs only from the same one.
+
 The right plate appears somewhere in the reader's raw output for 64% of photos, so better plate picking has a ceiling; the rest needs a better detector or reader. Forcing reads into state formats by swapping lookalike characters (O/0, I/1, Z/2) was tested and dropped: it pushed wrong reads to 27 to 49%.
 
 ## Tests
 
-`tools/tests/`: `npm install` there once, then `node --test` (the rules in `lib/report.js` and the store in `lib/store.js` on fake-indexeddb), and `node tools/tests/flow.playwright.mjs` from this folder for one-tap, gate, migration and storage runs in headless Chromium. Synthetic data only.
+`tools/tests/`: `npm install` there once, then `node --test` (the rules in `lib/report.js`, the store, the photo queue, the copy out and in, and the benchmark's scoring, on fake-indexeddb), and `node tools/tests/flow.playwright.mjs` from this folder for one-tap, gate, migration, queue, copy and storage runs in headless Chromium (it needs Playwright: `npm install --no-save playwright` and `npx playwright install chromium`). Synthetic data only: invented `TST` plates and drawn images.
+
+`tools/bench/` scores the plate reader on a folder of real photos kept outside this repository; see its README.
 
 ## Deploy
 
