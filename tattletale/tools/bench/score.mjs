@@ -1,25 +1,21 @@
 // Scoring for the plate benchmark: pure functions, no browser, no files. Tested in tools/tests/bench.test.mjs.
-// The rules that decide "would this plate go out in one tap" are copied from app.js and named after it;
-// if app.js changes them, change them here and in the tests.
 
-export const MIN_SCORE = 3.4;        // app.js: a read counts only at score >= 3.4
-export const CLEAR_SCORE = 4.8;      // app.js scanLoop: one live read alone is trusted at >= 4.8 and not zoomed
+import { createRequire } from 'node:module';
+// The one-tap rules are the app's own (lib/report.js), so the benchmark cannot drift from what the phone does.
+const R = createRequire(import.meta.url)('../../lib/report.js');
+export const MIN_SCORE = R.PLATE_MIN_SCORE, CLEAR_SCORE = R.PLATE_CLEAR_SCORE;
 export const TARGET_WRONG = 0.02;    // the goal: under 2% wrong among plates that would send in one tap
 
 export const normPlate = s => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+export const accepted = R.plateAccepted, sureAlone = R.plateSureAlone, liveUnsure = R.plateUnsureLive;
 
-// what the app keeps from one read: the plate, or nothing
-export const accepted = res => (res && res.plate && res.score >= MIN_SCORE ? res.plate : '');
-
-// A chosen or shared photo (app.js readShot + solidDraft): the plate goes out in one tap only when the read
-// did not need the closer second look ("zoomed").
+// A chosen or shared photo (app.js readShot + solidDraft): one read, sure or not.
 export function photoRead(res) {
   const plate = accepted(res);
-  return { plate, oneTap: !!plate && !res.zoomed, zoomed: !!(plate && res.zoomed), score: res?.score ?? 0 };
+  return { plate, oneTap: !!plate && sureAlone(res), zoomed: !!(plate && res.zoomed), score: res?.score ?? 0 };
 }
 
 // The live camera (app.js scanLoop): each frame that reads a plate adds a vote; the chip shows the newest read.
-// It is "unsure" when it needed the second look and no other frame agrees, or when it is alone and not clear.
 // frames: worker results in time order. Returns what cam.live would hold after the last one.
 export function liveRead(frames) {
   const votes = []; let live = null;
@@ -27,7 +23,7 @@ export function liveRead(frames) {
     const plate = accepted(res); if (!plate) continue;
     votes.push(plate);
     const agree = votes.filter(v => v === plate).length;
-    live = { plate, agree, unsure: (!!res.zoomed && agree < 2) || (agree < 2 && res.score < CLEAR_SCORE), score: res.score };
+    live = { plate, agree, unsure: liveUnsure(res, agree), score: res.score };
   }
   return live ? { plate: live.plate, oneTap: !live.unsure, agree: live.agree, score: live.score } : { plate: '', oneTap: false, agree: 0, score: 0 };
 }

@@ -106,6 +106,88 @@ try {
     assert.deepEqual(after, { status: 'logged', sentAt: undefined, photo: true, bar: false });
   });
 
+  // ---- the camera path and the plate models ----
+  await step('camera: zoom buttons, the region the reader is given, and what the camera gave', async () => {
+    await page.evaluate(() => { location.hash = 'report'; });
+    await page.waitForFunction(() => cam.on && document.querySelectorAll('#vf-tools [data-zoom]').length >= 2, null, { timeout: 15000 });
+    const before = await page.evaluate(() => ({ r: visibleRegion(), vw: video.videoWidth, vh: video.videoHeight, facts: cam.facts }));
+    assert.ok(before.r.w <= before.vw && before.r.h <= before.vh && before.r.x >= 0 && before.r.y >= 0, JSON.stringify(before));
+    assert.match(before.facts.video, /^\d+x\d+$/);
+    await page.click('#vf-tools [data-zoom="2"]');
+    const after = await page.evaluate(() => ({ zoom: cam.zoom, digital: cam.digital, r: visibleRegion(), on: document.querySelector('#vf-tools [data-zoom="2"]').classList.contains('on'), saved: JSON.parse(localStorage.getItem('curb.settings.v1')).zoom }));
+    assert.equal(after.zoom, 2); assert.ok(after.on); assert.equal(after.saved, 2);
+    // a camera with no zoom of its own is cropped instead: the reader then gets half the width, at full detail
+    if (after.digital) assert.ok(Math.abs(after.r.w - before.r.w / 2) <= 2, `${after.r.w} vs ${before.r.w}`);
+    await page.click('#vf-tools [data-zoom="1"]');
+  });
+
+  await step('camera: a plate read expires after 3 s, and an unsure one stops on the check screen', async () => {
+    await page.evaluate(() => { cam.live = { plate: 'TST1234', state: 'NY', score: 5, agree: 2, unsure: false, ts: Date.now() - 3500 }; });
+    assert.equal(await page.evaluate(() => livePlate()), null, 'a read from 3.5 s ago is not this car any more');
+    await ctx.setGeolocation({ ...POINT, accuracy: 8 }); await fixWith(8); // a good fix, so the plate is the only reason to stop
+    await page.evaluate(() => { window.__curbTest.sms = null; cam.live = { plate: 'TST7777', state: 'NY', score: 5, agree: 1, unsure: true, ts: Date.now() }; });
+    await page.click('#vgrid [data-v="hydrant"]');
+    await page.waitForFunction(() => location.hash === '#result' && document.querySelector('#view-result .checks'), null, { timeout: 15000 });
+    const t = await page.evaluate(() => ({ sms: window.__curbTest.sms, checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent), cam: draft.camera }));
+    assert.equal(t.sms, null, 'no text opened for an unsure plate');
+    assert.ok(t.cam && /^\d+x\d+$/.test(t.cam.video), 'the report notes what the camera gave');
+    await page.waitForFunction(() => draft && !draft._reading, null, { timeout: 60000 });
+  });
+
+  await step('Bad read: keeps the picture and the reader\'s answer on the phone, takes the typed plate as the truth, exports a .zip', async () => {
+    await page.click('[data-act="badread"]');
+    await page.waitForFunction(() => draft && draft._missId, null, { timeout: 15000 });
+    await page.fill('#r-plate', 'TST7778');
+    await page.click('[data-act="save"]');
+    await page.waitForFunction(async () => { const l = await misses.list(); return l.length === 1 && l[0].truth === 'TST7778'; }, null, { timeout: 10000 });
+    const m = await page.evaluate(async () => { const [x] = await misses.list(); return { size: x.blob.size, type: x.blob.type, shown: x.shown, read: x.read, w: x.w, source: x.source, saved: store.all().find(r => r.plate === 'TST7778') }; });
+    assert.ok(m.size > 5000 && m.type === 'image/jpeg', JSON.stringify(m)); assert.equal(m.source, 'camera'); assert.ok(m.read);
+    assert.ok(m.saved && !('_missId' in m.saved) && !('_read' in m.saved), 'the report itself carries no bad-read fields');
+    await page.evaluate(() => { location.hash = 'about'; });
+    await page.waitForFunction(() => /1 bad read kept on this phone/.test(document.querySelector('#miss-note').textContent));
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#miss-export')]);
+    assert.match(dl.suggestedFilename(), /^tattletale-bad-reads-\d{4}-\d{2}-\d{2}\.zip$/);
+    const zip = fs.readFileSync(await dl.path()).toString('latin1');
+    assert.ok(zip.includes('labels.csv') && /miss-m[a-z0-9]+\.jpg,TST7778,NY,/.test(zip), 'labels.csv carries the typed plate');
+    await page.click('#miss-clear'); await page.click('#miss-clear');
+    await page.waitForFunction(() => /No bad reads kept/.test(document.querySelector('#miss-note').textContent));
+    assert.match(await page.evaluate(() => document.querySelector('#cam-facts').textContent), /video \d+x\d+/);
+  });
+
+  await step('plate models: a drawn TST plate in a chosen photo is found and read by both readers, and one tap follows their verdict', async () => {
+    await page.waitForFunction(() => ocr.ready, null, { timeout: 90000 });
+    const b64 = await page.evaluate(async () => {
+      const c = document.createElement('canvas'); c.width = 1600; c.height = 1200; const g = c.getContext('2d');
+      g.fillStyle = '#6d7379'; g.fillRect(0, 0, 1600, 1200); g.fillStyle = '#2e3236'; g.fillRect(200, 250, 1200, 600);
+      g.fillStyle = '#f7f3e3'; g.fillRect(560, 620, 480, 220); g.strokeStyle = '#111'; g.lineWidth = 8; g.strokeRect(560, 620, 480, 220);
+      g.fillStyle = '#12306b'; g.font = 'bold 40px Arial'; g.textAlign = 'center'; g.fillText('NEW YORK', 800, 668); g.font = 'bold 120px Arial'; g.fillText('TST4567', 800, 800);
+      return c.toDataURL('image/jpeg', 0.9).split(',')[1];
+    });
+    const when = await page.evaluate(() => TTReport.toLocalInput(new Date(Date.now() - 40 * 60000)));
+    const jpg = exifJpeg({ when, lat: POINT.latitude, lon: POINT.longitude, acc: 6 }, Buffer.from(b64, 'base64')).toString('base64');
+    await page.evaluate(() => { location.hash = 'report'; window.__curbTest.sms = null; });
+    await page.evaluate(async b => { const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); await fromGallery(new File([u], 'IMG_4567.jpg', { type: 'image/jpeg', lastModified: Date.now() }), 'picker'); }, jpg);
+    await page.waitForFunction(() => location.hash === '#result' && draft && !draft._reading && draft._read, null, { timeout: 60000 });
+    const d = await page.evaluate(() => ({ plate: draft.plate, unsure: !!draft.plateUnsure, state: draft.plateState, read: draft._read, box: !!lastShot.box, solid: solidDraft(draft) }));
+    assert.equal(d.plate, 'TST4567'); assert.equal(d.read.via, 'plate'); assert.equal(d.read.agree, true, JSON.stringify(d.read));
+    assert.equal(d.state, 'NY'); assert.ok(d.box, 'the plate box is drawn on the photo');
+    assert.equal(d.unsure, !d.read.sure, 'unsure exactly when the readers did not call it sure'); assert.equal(d.solid, d.read.sure);
+    console.log(`  plate models: read TST4567 in ${d.read.ms} ms (both readers agreed; weakest character ${d.read.pmin}; sure: ${d.read.sure})`);
+    // a drawn plate is not a real one, so the readers may or may not call it sure: either way the app must follow them
+    await page.click('#view-result [data-pick="bike_lane"]');
+    if (d.read.sure) {
+      await page.waitForFunction(() => window.__curbTest.sms, null, { timeout: 10000 });
+      assert.match(await page.evaluate(() => window.__curbTest.sms), /Vehicle: plate TST4567 \(NY\), parked in the bike lane/);
+      await page.waitForSelector('#sent-yes'); await page.click('#sent-yes');
+    } else {
+      await page.waitForTimeout(600);
+      const t = await page.evaluate(() => ({ sms: window.__curbTest.sms, hash: location.hash, checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent) }));
+      assert.equal(t.sms, null, 'no text for a plate the readers are not sure of'); assert.equal(t.hash, '#result');
+      assert.ok(t.checks.some(c => /The reader is not sure of it/.test(c)), t.checks.join(' | '));
+      await page.click('[data-act="discard"]');
+    }
+  });
+
   await step('My reports and About: opened/sent labels, Save photo, storage line', async () => {
     await page.evaluate(() => { location.hash = 'log'; });
     await page.waitForSelector('#view-log .item');

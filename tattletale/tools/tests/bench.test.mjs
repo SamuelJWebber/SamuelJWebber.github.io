@@ -24,6 +24,16 @@ test('bench: the live camera needs two agreeing frames, or one clear one', () =>
   assert.equal(S.liveRead([read('', 0), read('', 0)]).plate, '');
 });
 
+test('bench: with the plate models, a read says itself whether it is sure, and the live camera wants it twice', () => {
+  const pm = (plate, sure) => ({ plate, score: 5, sure, via: 'plate' });
+  assert.equal(S.photoRead(pm('TST1234', true)).oneTap, true);
+  assert.equal(S.photoRead(pm('TST1234', false)).oneTap, false, 'the two readers did not agree, or the format is unknown');
+  assert.equal(S.liveRead([pm('TST1234', true)]).oneTap, false, 'one frame is not enough');
+  assert.equal(S.liveRead([pm('TST1234', true), pm('TST1234', true)]).oneTap, true);
+  assert.equal(S.liveRead([pm('TST1234', false), pm('TST1234', false), pm('TST1234', false)]).oneTap, false, 'repeating an unsure read does not make it sure');
+  assert.equal(S.liveRead([pm('TST1234', true), pm('TST1284', true)]).oneTap, false, 'two frames that disagree');
+});
+
 test('bench: right, wrong and no read add up, and one-tap wrongs are counted apart', () => {
   const rows = [
     { truth: 'TST1111', photo: { plate: 'TST1111', oneTap: true } },

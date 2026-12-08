@@ -87,6 +87,20 @@
   // the fix a report was located with, rebuilt from what the report stored
   const fixOf = r => r && r.locSource ? { acc: r.acc, ts: r.locAt ? Date.parse(r.locAt) : 0, matchM: r.locMatchM, source: r.locSource === 'photo' ? 'photo' : 'live' } : null;
 
+  // ---------- when a plate read may go out in one tap ----------
+  // res: what ocr-worker.js returned for one frame. The plate models say themselves when a read is sure (two readers
+  // read the same characters, the weakest is likely enough, the format is a known one). The general text reader alone
+  // (the plate models did not load) keeps its older rules: sure when it did not need the closer second look.
+  const PLATE_MIN_SCORE = 3.4, PLATE_CLEAR_SCORE = 4.8;
+  const plateAccepted = res => (res && res.plate && res.score >= PLATE_MIN_SCORE ? res.plate : '');
+  // a still photo: there is one read and nothing to compare it with
+  const plateSureAlone = res => (res && res.sure != null ? !!res.sure : !(res && res.zoomed));
+  // the live camera: agree = how many recent frames read this same plate, this one included
+  function plateUnsureLive(res, agree) {
+    if (res.sure != null) return !(res.sure && agree >= 2);
+    return (!!res.zoomed && agree < 2) || (agree < 2 && res.score < PLATE_CLEAR_SCORE);
+  }
+
   // ---------- status ----------
   // opened: Messages (or the 311 website) was opened; nobody saw it sent. texted/web: confirmed sent.
   const SENT = ['texted', 'web'];
@@ -176,7 +190,7 @@
   }
 
   const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
-    where, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, isSent, isTracked, srDigits, confirmSent, migrateReport,
+    where, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, isSent, isTracked, srDigits, confirmSent, migrateReport,
     bucket, srQueryUrl, nearestQueryUrl, cityRecord, pickNearest, cityMismatch, toCSV, CSV_COLS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTReport = api;

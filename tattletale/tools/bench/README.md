@@ -1,6 +1,6 @@
 # Plate benchmark
 
-Scores the phone's own plate reader (`ocr-worker.js`, unchanged) on a folder of photos, and answers one
+Scores the phone's own plate reader (`ocr-worker.js`, as the app runs it) on a folder of photos, and answers one
 question: **of the plates that would go out in one tap, how many are wrong?** The target is under 2%.
 
 The photos are of real cars, so they stay outside this repository. The harness takes the folder by path,
@@ -15,7 +15,19 @@ machine. No photo, plate or result is uploaded anywhere.
     node tools/bench/bench.mjs D:/plates/ny-nj            # a folder of photos, anywhere outside the repo
 
 Options: `--labels file.csv`, `--out folder` (default `<photos>/_tt-bench`), `--limit N` (an even sample),
-`--modes photo,live`, `--make-labels`.
+`--modes photo,live`, `--make-labels`, and:
+
+- `--variants far60,far45,angle,blur,dusk,night` reads phone-like versions of each photo as well as (or instead
+  of) the photo itself (`none`): the same picture at 60% or 45% size inside the frame (a car further away),
+  squeezed and sheared (seen from about 45 degrees), smeared 10 px (a moving phone), and darkened with noise
+  (dusk, night). They are made in the browser from the same pixels. They are stand-ins, not phone photos.
+- `--reader text` reads with the general text reader alone, which is how the app read before the plate models
+  were added. Run once with it and once without to get a before and after on the same photos.
+
+**Replaying real misses from a phone.** "Bad read" on the app's check screen keeps the picture and the reader's
+answer on the phone; About > "Save bad reads as a .zip" writes a file with the pictures, a `labels.csv` and
+`misses.json`. Unzip it outside the repository, fill in any blank plates in `labels.csv` by looking at the
+pictures, and run the benchmark on that folder.
 
 ## The plate a person typed is the truth
 
@@ -41,13 +53,17 @@ the plate printed under the picture; the harness cuts that strip off before read
 
 Each photo is put through the same steps the app uses:
 
-- **Chosen or shared photo** (`fromGallery` then `readShot`): scaled to at most 2400 px, read with
-  `{ maxSide: 1600, zoom: true }`. A plate counts at score 3.4 or more. It would go out in one tap only when
-  the read did not need the closer second look.
-- **Live camera** (`scanLoop`): a 1920 px frame read with `{ maxSide: 1280, maxLines: 16, refine: true }`,
-  twice: the photo, then the same photo 4% smaller and moved slightly, standing in for the next frame of a
-  hand-held phone. One tap needs the two reads to agree, or a single read at score 4.8 or more that did not
-  need the second look. A still photo is not a moving camera: treat this mode as a rough stand-in.
+- **Chosen or shared photo** (`fromGallery` then `readShot`): the photo at its own size, read with
+  `{ zoom: true }`. It would go out in one tap only when the read is sure: the plate reader and the general
+  reader read the same characters off the plate, the weakest character is at least 80% likely, and the plate
+  has a known format.
+- **Live camera** (`scanLoop`): the frame read with `{ refine: true, live: true }`, twice: the photo, then the same photo 4%
+  smaller and moved slightly, standing in for the next frame of a hand-held phone. One tap needs a sure read
+  and a second frame that read the same plate. A still photo is not a moving camera: treat this mode as a
+  rough stand-in.
+
+With `--reader text` the older rules apply (photo: no closer second look needed; live: two frames agree, or one
+clear first-pass read). The rules themselves live in `lib/report.js` and are shared with the app.
 
 It reports exactly right, wrong and no read; the one-tap count and how many of those are wrong, with a 95%
 range (Wilson); the same by state when the labels have one; how often the true plate appears anywhere in the
@@ -63,5 +79,5 @@ plates. Keep them out of git.
 
 ## Tests
 
-`tools/tests/bench.test.mjs` (`node --test` in `tools/tests`) covers the scoring rules with invented plates.
-The rules mirror `app.js`; if the app's one-tap rules change, change `score.mjs` and that test with them.
+`tools/tests/bench.test.mjs` (`node --test` in `tools/tests`) covers the scoring with invented plates. The
+one-tap rules are not copied here: `score.mjs` takes them from `lib/report.js`, the same code the app runs.
