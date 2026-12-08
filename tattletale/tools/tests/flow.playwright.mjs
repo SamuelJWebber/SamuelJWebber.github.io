@@ -1,23 +1,32 @@
 // Flow test in headless Chromium: node tools/tests/flow.playwright.mjs (from tattletale/).
-// Serves the app on localhost, fakes the camera and GPS, and drives it through window.__curbTest.
+// Serves the app on localhost from this process, fakes the camera and GPS, and drives it through window.__curbTest.
 // Synthetic only: an invented TST plate injected as the live read, a fake camera frame, a made-up GPS point.
 // No request leaves the machine: every non-localhost request is aborted, so nothing reaches 311 or NYC Open Data.
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import http from 'node:http';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const PORT = 8000 + Math.floor(Math.random() * 900);
 const POINT = { latitude: 40.72260, longitude: -73.99820 }; // SoHo, Manhattan (the app maps it to Crosby St & Spring St)
 const results = [];
 const step = async (name, fn) => { const t = Date.now(); try { await fn(); results.push(['ok', name, Date.now() - t]); } catch (e) { results.push(['FAIL', name, Date.now() - t, e.message]); } };
 
-const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: APP, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 800));
+// A small static server in this process. Python's http.server, used before, refused connections on Windows when the
+// page, the service worker and the model loader all asked at once, and a whole run failed with "store is not defined".
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm', '.png': 'image/png', '.txt': 'text/plain' };
+const server = http.createServer((req, res) => {
+  const name = decodeURIComponent(new URL(req.url, 'http://x').pathname), file = path.resolve(APP, '.' + (name.endsWith('/') ? name + 'index.html' : name));
+  if (!(file + path.sep).startsWith(APP + path.sep)) { res.writeHead(403); res.end(); return; }
+  fs.readFile(file, (err, buf) => { if (err) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream' }); res.end(buf); });
+});
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const PORT = server.address().port;
 const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 try {
   const ctx = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'] });
@@ -133,7 +142,7 @@ try {
   });
   await step('no uncaught page errors', async () => { assert.deepEqual(pageErrors, []); });
 } finally {
-  await browser.close(); server.kill();
+  await browser.close(); server.close(); server.closeAllConnections?.();
 }
 for (const [s, n, ms, err] of results) console.log(`${s.padEnd(4)} ${n} (${ms} ms)${err ? '\n     ' + err : ''}`);
 const bad = results.filter(r => r[0] !== 'ok').length;
