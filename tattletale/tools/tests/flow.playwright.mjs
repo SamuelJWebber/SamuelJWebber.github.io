@@ -18,7 +18,8 @@ const results = [];
 const step = async (name, fn) => { const t = Date.now(); try { await fn(); results.push(['ok', name, Date.now() - t]); } catch (e) { results.push(['FAIL', name, Date.now() - t, e.message]); } };
 
 const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: APP, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 800));
+// wait until the local server answers: on a busy machine a fixed pause is sometimes too short
+for (let i = 0; i < 60; i++) { try { await fetch(`http://127.0.0.1:${PORT}/config.js`); break; } catch { await new Promise(r => setTimeout(r, 250)); } }
 const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 try {
   const ctx = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'] });
