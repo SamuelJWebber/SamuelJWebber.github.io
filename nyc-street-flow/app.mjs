@@ -2,6 +2,7 @@ import {bridgeData,avenues,amsterdam,names,titles,samples,pp,ppBikeDays,periods,
 import {initCommutes, writeCommuteParams} from './commutes.mjs';
 import {travelEvidence} from './outcomes.mjs';
 import {renderBikeTimes} from './ride-times.mjs';
+import baselines from './avenue-baselines.mjs';
 const $=s=>document.querySelector(s);
 const n=(x,d=0)=>Number(x).toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:d});
 const sgn=(x,d=0)=>(Math.abs(x)<0.5*10**(-d)?'':x<0?'−':'+')+n(Math.abs(x),d);
@@ -73,6 +74,14 @@ function prospectDates(time){
  const rows=ppBikeDays.map((d,i)=>[d.date,n(d[time]),i?sgn((d[time]-base)/hours,1):'Baseline']);
  return `<details class="audit-detail"><summary>Check all four post-conversion bicycle surveys</summary><div class="over-scroll">${countsTable(rows,['Field date','Cyclists in '+hours+' h','Change / h'])}</div><p>Against the single pre-conversion weekday, the change ranged from ${sgn(Math.min(...changes),1)} to ${sgn(Math.max(...changes),1)} cyclists per hour. The four-day average change was ${sgn(changes.reduce((a,b)=>a+b,0)/changes.length,1)}. Only October has a post-project motor count. Weather, season and daily variation remain possible explanations. The only pre-conversion weekday, June 9, 2009, had 1.83 inches of rain at Central Park, 0.70 inches of it during the 7–10 a.m. count; the 4–7 p.m. count was dry. ${link('ppraw')}.</p></details>`;
 }
+function avenueBaselines(id,time,after){
+ const c=config[id],rows=baselines.rows.filter(r=>r[0]===titles[id]),post=rows[0][3],windows=[...new Set(rows.map(r=>r[1]))];
+ const rule=`<strong>Which “before” survey?</strong> The default is the last survey before the conversion: ${c.before.at(-1)}, ahead of the ${c.year} opening.`;
+ if(!windows.includes(time)||after!==post)return `<p>${rule} The comparison with every earlier survey covers only the ${post} survey and the ${windows.map(w=>periods[w].text).join(' and ')} windows.</p>`;
+ const sel=rows.filter(r=>r[1]===time),years=sel.filter(r=>typeof r[2]==='number'),mean=sel.find(r=>typeof r[2]!=='number'),changes=years.map(r=>r[4]);
+ const table=countsTable([...years.map(r=>[String(r[2])+(r[2]===c.before.at(-1)?' · default':''),sgn(r[4],1)]),['Mean of the '+years.length+' surveys',sgn(mean[4],1)]],['Before survey','Change to '+post+' / h']);
+ return `<p>${rule} The choice matters: in the ${periods[time].text} window, the change ranges from ${sgn(Math.min(...changes),1)} to ${sgn(Math.max(...changes),1)} motor and bus riders per hour across the ${years.length} pre-conversion surveys, and is ${sgn(mean[4],1)} against their mean.</p><details class="audit-detail"><summary>Check every pre-conversion survey</summary><div class="over-scroll">${table}</div><p>Northbound motor occupants and bus riders counted at 60th Street, mean per hour in the window, from NYMTC’s hourly tables. The mean weights each survey year equally. ${link('hub')}.</p></details>`;
+}
 function updateResult(){
  const {project:id,time,before,after,occ0,occ1}=state, c=config[id],r=projectResult(id,time,before,after,occ0,occ1);
  if(!r){$('#study-result').textContent='This combination has no matched source counts.';return;}
@@ -96,7 +105,7 @@ function updateResult(){
   sourceNote='NYMTC Appendix III gives hourly motor-vehicle occupants and bicycles. DOT’s midbridge pedestrian count covers the same clock hours. There is no scheduled transit service on the Brooklyn Bridge in these tables.';}
  if(isAvenue){
   const threshold=net<0?`Cycling and walking at 60th Street together had to gain more than <b>${n(-net,1)} people per hour</b> for total northbound flow to increase, assuming other unmeasured modes held steady.`:net>0?`Motor and bus travel gained ${n(net,1)} people per hour. Total northbound flow would rise unless cycling and walking at 60th fell by at least that much.`:'Motor and bus travel stayed level. Any combined gain in cycling and walking at 60th would increase total flow.';
-  note=`<strong>What would it take for total flow to rise?</strong> ${threshold} We have no matched bicycle or pedestrian count at that crossing.<p><strong>Cycling at 50th Street, for context.</strong> ${n(b.nearbyBike/b.hours,1)} → ${n(post.nearbyBike/post.hours,1)} northbound cyclists per hour (${sgn(r.diff('nearbyBike'),1)}). This is outside the project section.</p>`;
+  note=`<strong>What would it take for total flow to rise?</strong> ${threshold} We have no matched bicycle or pedestrian count at that crossing.${avenueBaselines(id,time,after)}<p><strong>Cycling at 50th Street, for context.</strong> ${n(b.nearbyBike/b.hours,1)} → ${n(post.nearbyBike/post.hours,1)} northbound cyclists per hour (${sgn(r.diff('nearbyBike'),1)}). This is outside the project section.</p>`;
   sourceNote='NYMTC Appendix IV locates Manhattan bicycle counts at 50th Street and motor counts at 60th Street. The hourly tables group them under one sector. The 60th Street subtotal includes non-bus occupants and bus riders. The bicycle series appears separately.';
   if(id==='third'){const p0=avenuePoint('First Avenue',before,time),p1=avenuePoint('First Avenue',after,time),comp=p1.total/p1.hours-p0.total/p0.hours;
    note+=`<p><strong>On the redesigned section.</strong> DOT separately reported <b>79% more bicycle traffic</b> after the redesign. The release gives no count location, time window or absolute baseline. ${link('thirdEval')}.</p><p><strong>Two-avenue check at 60th.</strong> First Avenue changed by ${sgn(comp,1)} motor and bus riders per hour. Third and First together changed by <b>${sgn(net+comp,1)} per hour</b>. Traffic can move between avenues.</p>`;}
