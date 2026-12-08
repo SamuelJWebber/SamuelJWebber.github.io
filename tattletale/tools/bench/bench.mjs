@@ -79,12 +79,12 @@ const require = createRequire(path.join(APP, 'tools/tests/package.json'));
 let chromium;
 try { ({ chromium } = require('playwright')); } catch { server.close(); die('Playwright is not installed. In tools/tests run: npm install && npm install --no-save playwright && npx playwright install chromium'); }
 const browser = await chromium.launch();
-const rows = []; let failed = 0;
+const rows = []; let failed = 0, inARow = 0, stoppedAt = 0;
 try {
   const ctx = await browser.newContext();
   await ctx.route(u => !/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(u.href), r => r.abort());
   const page = await ctx.newPage();
-  await page.goto(`http://localhost:${PORT}/__bench`);
+  await page.goto(`http://127.0.0.1:${PORT}/__bench`);
   // In the page: the same worker the app uses, and the same steps app.js takes before it reads a photo.
   await page.evaluate(() => {
     const w = new Worker('/ocr-worker.js'); let seq = 0; const pend = new Map();
@@ -117,8 +117,10 @@ try {
       }
       return out;
     };
-    window.ttRunIndex = async (i, modes, keepH) => window.ttRun(await (await fetch('/__photo/' + i)).blob(), modes, keepH);
-    window.ttHeight = async i => (await createImageBitmap(await (await fetch('/__photo/' + i)).blob(), { imageOrientation: 'from-image' })).height;
+    // a photo is fetched from this machine; a network change can still break one request, so try three times
+    const photo = async i => { let err; for (let k = 0; k < 3; k++) { try { const r = await fetch('/__photo/' + i); if (!r.ok) throw new Error('photo ' + r.status); return await r.blob(); } catch (e) { err = e; await new Promise(r => setTimeout(r, 700)); } } throw err; };
+    window.ttRunIndex = async (i, modes, keepH) => window.ttRun(await photo(i), modes, keepH);
+    window.ttHeight = async i => (await createImageBitmap(await photo(i), { imageOrientation: 'from-image' })).height;
     // a drawn plate on a grey panel: an invented TST plate, for the self-test only
     window.ttRunDrawn = async (plate, variant, modes) => {
       const c = document.createElement('canvas'); c.width = 1600; c.height = 1200; const g = c.getContext('2d');
@@ -149,8 +151,10 @@ try {
       try {
         // a photo saved by the app carries the plate in its caption strip: read the picture only
         const keepH = S.isAppPhoto(f) ? S.pictureHeight(await page.evaluate(i => window.ttHeight(i), i)) : null;
-        rows.push(score(f, t.plate, t.state, await page.evaluate(([i, m, h]) => window.ttRunIndex(i, m, h), [i, modes, keepH])));
-      } catch (e) { failed++; rows.push({ file: f, truth: t.plate, state: t.state, error: String(e.message || e).slice(0, 120) }); }
+        rows.push(score(f, t.plate, t.state, await page.evaluate(([i, m, h]) => window.ttRunIndex(i, m, h), [i, modes, keepH]))); inARow = 0;
+      } catch (e) { failed++; inARow++; rows.push({ file: f, truth: t.plate, state: t.state, error: String(e.message || e).slice(0, 120) }); }
+      // five photos in a row that will not open is the machine (asleep, browser gone), not the photos: stop and keep what was read
+      if (inARow >= 5) { rows.splice(rows.length - inARow, inARow); failed -= inARow; stoppedAt = i + 1 - inARow; console.log(`  stopped after ${stoppedAt} photos: 5 in a row could not be opened`); break; }
       if ((i + 1) % 10 === 0 || i === files.length - 1) console.log(`  ${i + 1} of ${files.length} photos, ${((Date.now() - t0) / 1000).toFixed(0)} s`);
     }
   }
@@ -172,6 +176,8 @@ if (modes.includes('photo')) {
   }
 }
 if (failed) text.push(`${failed} photo${failed > 1 ? 's' : ''} could not be opened.`);
+if (stoppedAt) text.push(`INCOMPLETE: the run stopped after ${stoppedAt} of ${files.length} photos, when 5 in a row could not be opened. Run it again.`);
+text.push('The reader gives up its second look after 8 seconds, so a slower or busier machine reads fewer plates. Compare runs only from the same machine.');
 text.push(`To show a one-tap wrong rate under 2% at 95% confidence takes at least ${S.needForTarget()} one-tap plates with none wrong.`);
 console.log('\n' + text.join('\n'));
 
