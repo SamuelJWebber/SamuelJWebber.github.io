@@ -133,6 +133,11 @@ try {
     assert.equal(q.out.added.length, 5); assert.equal(q.out.merged.length, 0);
     assert.deepEqual(q.rows.map(r => r[0]), ['TST5000', 'TST5001', 'TST5002', 'TST5003', 'TST5004']);
     assert.ok(q.rows.every(r => r[1] === 'queued' && r[2] === true && r[3] === true), JSON.stringify(q.rows));
+    // on a 375 px phone each car's text has room beside its thumbnail and its buttons sit underneath, not on top of it
+    await page.setViewportSize({ width: 375, height: 812 });
+    const boxes = await page.$$eval('#view-queue .item', els => els.map(el => { const t = el.querySelector('.qhead > div').getBoundingClientRect(), b = el.querySelector('.row').getBoundingClientRect(); return [Math.round(t.width), b.top >= t.bottom - 1]; }));
+    assert.ok(boxes.every(([w, below]) => w >= 180 && below), JSON.stringify(boxes));
+    await page.setViewportSize({ width: 412, height: 915 });
     assert.equal(q.list, 5); assert.equal(q.nav, 'Queue (5)'); assert.equal(q.view, '#queue');
     assert.ok(ms < 60000, `${ms} ms`);
     console.log(`  queue: 5 fixture photos -> 5 drafts in ${ms} ms (OCR stubbed by the test hook; the plate reader itself is not run here)`);

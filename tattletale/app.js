@@ -756,8 +756,8 @@ function renderQueue() {
     ${!items.length && !qRun ? '<p>Nothing waiting. Choose several photos on the Report page to queue them.</p>' : ''}
     <div class="list">${items.map((r, i) => {
       const stops = TTQueue.stopsFor(r), more = (r.rechecks || []).length;
-      return `<div class="item"><div class="row" style="gap:10px;align-items:flex-start"><img src="${r.thumb}" alt="" style="width:72px;height:54px;object-fit:cover;border-radius:6px">
-        <div style="flex:1"><div><b class="mono">${esc(r.plate || 'No plate read')}</b> · ${esc(r.street ? where(r) : 'No address yet')}</div>
+      return `<div class="item q"><div class="qhead"><img src="${r.thumb}" alt="">
+        <div><div><b class="mono">${esc(r.plate || 'No plate read')}</b> · ${esc(r.street ? where(r) : 'No address yet')}</div>
         <div class="small muted">${esc(fmtWhen(r.observedAt))}${more ? ` · +${more} later photo${more > 1 ? 's' : ''}` : ''}</div>
         <div class="small ${stops.length ? 'muted' : ''}">${stops.length ? esc(stops[0]) + (stops.length > 1 ? ` (+${stops.length - 1})` : '') : 'Ready: one tap opens the text'}</div></div></div>
         <div class="row"><button class="btn small${i === 0 ? ' primary' : ''}" type="button" data-q="open" data-id="${esc(r.id)}">Review</button><button class="btn small" type="button" data-q="drop" data-id="${esc(r.id)}">Discard</button></div></div>`;
