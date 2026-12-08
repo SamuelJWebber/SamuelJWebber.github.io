@@ -230,7 +230,7 @@ let lastShot = null, pendingSent = null;
 // the fix behind here.place, as the send gate sees it
 const liveFix = () => here.placeAt ? { ...here.placeAt, source: 'current' } : null;
 async function onViolationTap(vkey) {
-  if (!cam.on) { const ok = await startCamera(); if (!ok) return; await sleep(600); }
+  if (!cam.on) { const ok = await startCamera(); if (!ok) { toast('Camera is off. Pick a photo instead, or allow the camera in your browser settings.'); return; } await sleep(600); }
   const c = canvasFrom(video, 1920);
   const thumb = canvasFrom(c, 360).toDataURL('image/jpeg', 0.7);
   lastShot = { canvas: c, box: null };
