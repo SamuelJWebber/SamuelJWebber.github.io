@@ -106,7 +106,8 @@
     const a = String(existing.updatedAt || ''), b = String(incoming.updatedAt || '');
     return b > a ? 'replace' : 'keep';
   }
-  // -> { added, updated, kept, photos, lostPhotos, skipped }. Nothing is ever deleted.
+  // -> { added, updated, kept, photos, lostPhotos, skipped, notSaved }. Nothing is ever deleted.
+  // lostPhotos: listed in the copy but missing from it, or refused by the phone's storage. notSaved: the report itself was refused.
   async function importZip(store, blob) {
     const entries = await readZip(blob), byName = new Map(entries.map(e => [e.name, e]));
     const me = byName.get(MANIFEST); if (!me) throw new Error('This .zip is not a TattleTale copy: it has no tattletale-export.json.');
@@ -114,7 +115,7 @@
     if (!m || m.format !== FORMAT || !Array.isArray(m.reports)) throw new Error('This .zip is not a TattleTale copy.');
     if (m.version > VERSION) throw new Error('This copy was made by a newer TattleTale. Update the app, then try again.');
     const photoMap = m.photos && typeof m.photos === 'object' ? m.photos : {};
-    const out = { added: 0, updated: 0, kept: 0, photos: 0, lostPhotos: 0, skipped: 0 };
+    const out = { added: 0, updated: 0, kept: 0, photos: 0, lostPhotos: 0, skipped: 0, notSaved: 0 };
     for (const raw of m.reports) {
       const r = sanitize(raw); if (!r) { out.skipped++; continue; }
       const verdict = mergeDecision(store.get(r.id), r), wins = verdict !== 'keep';
@@ -130,15 +131,14 @@
       if (!wins) { out.kept++; continue; }
       if (r.photoKept && !have.has(r.id)) r.photoKept = false;
       if (r.rechecks) r.rechecks = r.rechecks.map(k => (k.photo && !have.has(k.photo) ? { ...k, photo: '' } : k));
-      await store.put(r);
-      out[verdict === 'add' ? 'added' : 'updated']++;
+      if (await store.put(r)) out[verdict === 'add' ? 'added' : 'updated']++; else out.notSaved++;
     }
     return out;
   }
   function summary(o) {
     const n = (k, one, many) => (k ? `${k} ${k === 1 ? one : many}` : '');
     const bits = [n(o.added, 'report added', 'reports added'), n(o.updated, 'report updated', 'reports updated'), n(o.kept, 'already here', 'already here'), n(o.photos, 'photo', 'photos')].filter(Boolean);
-    const warn = [o.lostPhotos ? `${n(o.lostPhotos, 'photo was', 'photos were')} missing from the copy` : '', o.skipped ? `${n(o.skipped, 'entry', 'entries')} could not be read` : ''].filter(Boolean);
+    const warn = [o.notSaved ? `${n(o.notSaved, 'report', 'reports')} could not be saved (is the phone's storage full?)` : '', o.lostPhotos ? `${n(o.lostPhotos, 'photo', 'photos')} could not be brought in` : '', o.skipped ? `${n(o.skipped, 'entry', 'entries')} could not be read` : ''].filter(Boolean);
     return (bits.length ? bits.join(', ') + '.' : 'The copy held no reports.') + (warn.length ? ' ' + warn.join('; ') + '.' : '');
   }
 
