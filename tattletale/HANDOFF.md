@@ -97,7 +97,8 @@ exactly right / wrong / no read, then one-tap count and wrong among them:
 - The idling video flow and the 311 form link were not exercised. Fonts still load from Google.
 
 ## Tests (2026-12-08, a Windows laptop, Chromium via Playwright 1.64.1; all pass)
-- `claude/tt-plates-1`: `node --test` 58, flow 17 steps, bench self-test OK. Pages tests: 10 OK.
+- `claude/tt-plates-1`: `node --test` 58, flow 17 steps, bench self-test OK. `claude/tt-all-3` (sw `tt-v13`): 67 and
+  18. Pages tests: 10 OK.
 - Earlier branches: `tt-finish-1` 25 / 9, `tt-r2-2b` 33 / 10, `tt-export-1` 36 / 8, `tt-bench-1` 32, `tt-r2-3`
   34 / 8, `tt-all-1` 51 / 13, `tt-all-2` 60 / 14. On `tt-r2-2b`, `tt-export-1` and `tt-r2-3` the flow test still
   uses Python's `http.server`, which drops connections under load: run it again if every step fails.
