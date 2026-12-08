@@ -56,7 +56,7 @@ test('move: a copy brought into an empty store gives the same reports and the sa
   const from = await seeded(), x = await B.buildExport(from, { toCSV: R.toCSV });
   const to = await make();
   const o = await B.importZip(to, x.blob);
-  assert.deepEqual(o, { added: 3, updated: 0, kept: 0, photos: 3, lostPhotos: 0, skipped: 0 });
+  assert.deepEqual(o, { added: 3, updated: 0, kept: 0, photos: 3, lostPhotos: 0, skipped: 0, notSaved: 0 });
   assert.deepEqual(to.all().map(r => r.id).sort(), ['a1', 'b2', 'c3']);
   for (const id of ['a1', 'b2', 'c3']) assert.deepEqual(to.get(id), from.get(id), `report ${id} is unchanged, updatedAt included`);
   for (const k of ['a1', 'a1#k1', 'b2']) assert.deepEqual(await bytes(await to.getPhoto(k)), await bytes(await from.getPhoto(k)), `photo ${k}`);
@@ -71,7 +71,7 @@ test('twice: bringing the same copy in again adds nothing and deletes nothing', 
   await B.importZip(to, x.blob);
   await to.save(report({ id: 'local1', plate: 'TST9999' }));
   const again = await B.importZip(to, x.blob);
-  assert.deepEqual(again, { added: 0, updated: 0, kept: 3, photos: 0, lostPhotos: 0, skipped: 0 });
+  assert.deepEqual(again, { added: 0, updated: 0, kept: 3, photos: 0, lostPhotos: 0, skipped: 0, notSaved: 0 });
   assert.equal(to.all().length, 4, 'the report made here is still here');
   assert.equal(B.summary(again), '3 already here.');
 });
@@ -127,6 +127,15 @@ test('refused: not a zip, someone else\'s zip, a newer format, and a re-compress
   const cd = z.length - 22 - 46 - 'tattletale-export.json'.length; z[cd + 10] = 8;
   await assert.rejects(B.importZip(to, new Blob([z])), /re-zipped/);
   assert.equal(to.all().length, 0);
+});
+
+test('full phone: a report or photo the store refuses is counted and said, not called added', async () => {
+  const from = await seeded(), x = await B.buildExport(from), real = await make();
+  const full = { get: id => real.get(id), getPhoto: k => real.getPhoto(k), putPhoto: async () => false, put: async () => false };
+  const o = await B.importZip(full, x.blob);
+  assert.deepEqual([o.added, o.notSaved, o.photos, o.lostPhotos], [0, 3, 0, 3]);
+  assert.equal(B.summary(o), "The copy held no reports. 3 reports could not be saved (is the phone's storage full?); 3 photos could not be brought in.");
+  assert.equal(real.all().length, 0);
 });
 
 test('store.put keeps the report\'s own updatedAt; photoKeys lists what is stored', async () => {
