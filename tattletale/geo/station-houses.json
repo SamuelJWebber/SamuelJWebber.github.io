@@ -1,0 +1,13 @@
+{
+  "what": "Police station houses left out of 'street complaints' on the Stats page: the seven that were among the eight most-complained-about illegal-parking addresses in New York City, August to October 2026.",
+  "source": "Addresses from NYPD's precinct directory (nyc.gov/site/nypd/bureaus/patrol/precincts-landing.page). Each point is where NYC Open Data's 311 Service Requests (erm2-nwe9) places complaints logged at that address, read 2026-12-07.",
+  "stations": [
+    { "precinct": "94th Precinct", "lat": 40.72699, "lon": -73.95298 },
+    { "precinct": "108th Precinct", "lat": 40.74312, "lon": -73.95607 },
+    { "precinct": "114th Precinct", "lat": 40.76958, "lon": -73.91559 },
+    { "precinct": "76th Precinct", "lat": 40.68364, "lon": -74.00030 },
+    { "precinct": "88th Precinct", "lat": 40.69030, "lon": -73.96030 },
+    { "precinct": "84th Precinct", "lat": 40.69545, "lon": -73.98323 },
+    { "precinct": "28th Precinct", "lat": 40.80858, "lon": -73.95234 }
+  ]
+}

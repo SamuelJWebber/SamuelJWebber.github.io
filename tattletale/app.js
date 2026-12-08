@@ -737,7 +737,7 @@ document.addEventListener('click', async e => {
     a.disabled = true;
     try {
       const c = canvasFrom(src, 4096), blob = await toBlob(c, 0.9);
-      const id = await misses.add({ blob, w: c.width, h: c.height, read: d._read || { plate: d.plate || '', via: 'live' }, shown: d.plate || '', truth: d.plateTouched ? d.plate : '', truthState: d.plateState || '', camera: d.camera || null, source: d.fromPhoto ? 'photo' : 'camera', app: 'tt-v13' });
+      const id = await misses.add({ blob, w: c.width, h: c.height, read: d._read || { plate: d.plate || '', via: 'live' }, shown: d.plate || '', truth: d.plateTouched ? d.plate : '', truthState: d.plateState || '', camera: d.camera || null, source: d.fromPhoto ? 'photo' : 'camera', app: 'tt-v14' });
       if (!id) toast(`Bad reads are full (${misses.MAX}). Save them as a .zip in About, then delete them.`);
       else { d._missId = id; toast('Kept on this phone. Type the right plate, then send as usual.'); }
     } catch { toast('Could not keep it: the phone refused to store the picture.'); }
@@ -786,43 +786,38 @@ function showWebSteps(r) {
 }
 
 // ---------- block stats from NYC Open Data ----------
+// The queries and their parsing live in lib/report.js (statsUrl, timingUrl; tested in tools/tests). With `split`,
+// one request returns street complaints and those logged at police station houses (geo/station-houses.json) apart.
 const statCache = new Map();
-const bucket = TTReport.bucket;
-async function sodaStats(detail, lat, lon, radius) {
-  const since = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 19);
-  let where = `descriptor='${detail}' AND created_date>'${since}'`;
-  if (lat != null) where += ` AND within_circle(location,${lat.toFixed(4)},${lon.toFixed(4)},${radius})`;
-  const url = `${SODA}?$select=resolution_description,status,count(*) as n&$where=${encodeURIComponent(where)}&$group=resolution_description,status&$limit=200`;
+let stationList = null;
+async function stationHouses() {
+  if (stationList) return stationList;
+  try { const j = await (await fetch('geo/station-houses.json')).json(); stationList = Array.isArray(j.stations) ? j.stations : []; } catch { return []; }
+  return stationList;
+}
+// the last 12 months, from midnight: a second look the same day asks the same question and is answered from memory
+const statsSince = () => toLocalInput(new Date(Date.now() - 365 * 864e5)).slice(0, 10) + 'T00:00:00';
+function sodaCached(url, parse) {
   if (statCache.has(url)) return statCache.get(url);
-  const p = fetch(url).then(r => { if (!r.ok) throw new Error('stats'); return r.json(); }).then(rows => {
-    const b = {}; let total = 0;
-    for (const row of rows) { const n = +row.n || 0; total += n; const k = bucket(row.resolution_description, row.status); b[k] = (b[k] || 0) + n; }
-    return { total, buckets: Object.entries(b).sort((x, y) => y[1] - x[1]) };
-  });
+  const p = fetch(url).then(r => { if (!r.ok) throw new Error('stats'); return r.json(); }).then(parse);
   statCache.set(url, p); p.catch(() => statCache.delete(url));
   return p;
 }
-async function sodaTiming(detail, lat, lon, radius) {
-  const since = toLocalInput(new Date(Date.now() - 365 * 864e5));
-  let where = `descriptor='${detail}' AND created_date>'${since}' AND closed_date IS NOT NULL AND date_extract_y(closed_date)=date_extract_y(created_date) AND date_extract_m(closed_date)=date_extract_m(created_date)`;
-  if (lat != null) where += ` AND within_circle(location,${lat.toFixed(4)},${lon.toFixed(4)},${radius})`;
-  const sel = `count(*) as n, sum(case(${MINS_SQL}<5,1,true,0)) as f5, sum(case(${MINS_SQL}<10,1,true,0)) as f10, sum(case(${MINS_SQL}>=60,1,true,0)) as s1, sum(case(${MINS_SQL}>=180,1,true,0)) as s3`;
-  const url = `${SODA}?$select=${encodeURIComponent(sel)}&$where=${encodeURIComponent(where)}`;
-  if (statCache.has(url)) return statCache.get(url);
-  const p = fetch(url).then(r => { if (!r.ok) throw new Error('timing'); return r.json(); }).then(rows => { const x = rows[0] || {}; return { n: +x.n || 0, f5: +x.f5 || 0, f10: +x.f10 || 0, s1: +x.s1 || 0, s3: +x.s3 || 0 }; });
-  statCache.set(url, p); p.catch(() => statCache.delete(url));
-  return p;
-}
-const pct = (a, n) => { const v = n ? 100 * a / n : 0; return v < 10 ? v.toFixed(1) : String(Math.round(v)); };
+async function statScope(detail, lat, lon, radius, split) { return { detail, since: statsSince(), lat, lon, radius, stations: split ? await stationHouses() : null }; }
+// -> { all, street, station, stations }: stations is how many station houses were in reach of the question
+async function sodaStats(detail, lat, lon, radius, split = false) { const o = await statScope(detail, lat, lon, radius, split); return { ...(await sodaCached(TTReport.statsUrl(o), TTReport.parseStats)), stations: TTReport.statsScope(o).stations }; }
+async function sodaTiming(detail, lat, lon, radius, split = false) { const o = await statScope(detail, lat, lon, radius, split); return { ...(await sodaCached(TTReport.timingUrl(o), TTReport.parseTiming)), stations: TTReport.statsScope(o).stations }; }
+const pct = TTReport.pctText;
 function timingHTML(t) {
-  return `<div class="stat"><div class="tile"><b>${pct(t.f5, t.n)}%</b><span>closed in under 5 min</span></div><div class="tile"><b>${pct(t.f10, t.n)}%</b><span>under 10 min</span></div><div class="tile"><b>${pct(t.s3, t.n)}%</b><span>3+ hours later</span></div></div>
-    <p class="small">${t.f5.toLocaleString()} of ${t.n.toLocaleString()} were closed in under 5 minutes, too fast for anyone to have come and checked. ${pct(t.s1, t.n)}% were closed an hour or more after 311 logged them.</p>`;
+  const x = t.street;
+  return `<div class="stat"><div class="tile"><b>${pct(x.f5, x.n)}%</b><span>closed in under 5 min</span></div><div class="tile"><b>${pct(x.f10, x.n)}%</b><span>under 10 min</span></div><div class="tile"><b>${pct(x.s3, x.n)}%</b><span>3+ hours later</span></div></div>
+    ${TTReport.timingSentences(t, t.stations).map(x => `<p class="small">${esc(x)}</p>`).join('')}`;
 }
 async function loadBlockStats(r) {
   const el = $('#block-stats'); if (!el || r.lat == null) return;
   const v = VMAP[r.violation];
   try {
-    const s = await sodaStats(v.detail, r.lat, r.lon, 150);
+    const s = (await sodaStats(v.detail, r.lat, r.lon, 150)).all;
     if (!$('#block-stats')) return;
     const t = s.buckets.find(b => b[0] === 'Ticketed')?.[1] || 0;
     el.textContent = s.total ? `Within about a block, the past year: ${s.total.toLocaleString()} "${v.detail}" complaint${s.total > 1 ? 's' : ''}, ${t.toLocaleString()} ticketed.` : `No "${v.detail}" complaints within about a block in the past year. Yours would be the first.`;
@@ -1246,8 +1241,6 @@ document.addEventListener('click', e => {
   if (b.dataset.log === 'del') { if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete'; return; } store.remove(r.id); openId = null; renderLog(); }
 });
 // ---------- did NYPD really come? Each report is matched to the city's record of it ----------
-// minutes from 311 logging a complaint to NYPD closing it, computed by NYC Open Data (same-month closings)
-const MINS_SQL = '((date_extract_d(closed_date)-date_extract_d(created_date))*1440+(date_extract_hh(closed_date)-date_extract_hh(created_date))*60+(date_extract_mm(closed_date)-date_extract_mm(created_date)))';
 const BAD_RESULTS = ['Gone when police came', 'Police said no action needed', 'Moved along, no ticket'];
 const fmtMins = m => { m = Math.max(0, Math.round(m)); if (m < 60) return `${m} min`; const h = Math.floor(m / 60), r = m % 60; return h < 10 && r ? `${h} h ${r} min` : `${Math.round(m / 60)} h`; };
 const fmtClock = s => { const d = typeof s === 'string' ? fromLocalInput(s) : s; return d ? d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
@@ -1301,7 +1294,7 @@ function cityLines(r) {
   if (!c.closed) { out.push(['warn', 'NYPD has not closed it yet.']); return out; }
   const m = minsBetween(c.created, c.closed);
   const when = `NYPD closed it ${fmtClock(c.closed)}, ${fmtMins(m)} after 311 logged it`;
-  out.push(m < 5 ? ['bad', `${when}. No one could be sent, get there and check that fast.`]
+  out.push(m < 5 ? ['bad', `${when}. That is very fast. The city's record shows when a result was entered, not whether an officer came.`]
     : m < 10 ? ['bad', `${when}. That's about as fast as police get to a 911 crime in progress.`]
     : m >= 180 ? ['warn', `${when}. After 3 hours the car is usually gone.`]
     : ['ok', `${when}.`]);
@@ -1346,49 +1339,56 @@ async function recheck(r) {
 
 // ---------- stats ----------
 let statDetail = 'Blocked Bike Lane';
+// two buttons can be filed under one 311 descriptor: the list says so where the type is chosen
+const statLabel = d => { const vs = VIOLATIONS.filter(v => v.detail === d); return vs.length > 1 ? `${d} (${vs.map(v => v.btn.toLowerCase()).join('; ')})` : d; };
+const precinctList = st => { const n = st.map(x => String(x.precinct || '').replace(/ Precinct$/, '')).filter(Boolean); return n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}` : n[0] || ''; };
 async function renderStats() {
   const el = $('#view-stats'), mine = store.all();
   const byV = {}; for (const r of mine) { const k = r.kind === 'idling' ? 'Idling (DEP)' : (VMAP[r.violation]?.label || 'Other'); byV[k] = (byV[k] || 0) + 1; }
   const mineSent = mine.filter(TTReport.isSent).length, mineOpened = mine.filter(r => r.status === 'opened').length;
   const details = [...new Set(VIOLATIONS.map(v => v.detail))];
   el.innerHTML = `<div class="card"><h2>What happens to these complaints</h2>
-      <label class="f" for="s-detail">Complaint type<select id="s-detail">${details.map(d => `<option${d === statDetail ? ' selected' : ''}>${esc(d)}</option>`).join('')}</select></label>
+      <label class="f" for="s-detail">Complaint type<select id="s-detail">${details.map(d => `<option value="${esc(d)}"${d === statDetail ? ' selected' : ''}>${esc(statLabel(d))}</option>`).join('')}</select></label>
       <div id="s-city"><p class="small muted">Loading NYC Open Data…</p></div>
       <div id="s-near"></div>
       <h3 style="margin-top:12px">How fast NYPD closes them</h3>
       <div id="s-time"><p class="small muted">Loading…</p></div>
       <div id="s-time-near"></div>
-      <p class="tip">Source: NYC Open Data, 311 Service Requests, last 12 months, grouped by NYPD's closing note. Time to close runs from when 311 logged the complaint to when NYPD entered a result; the city doesn't publish when an officer was assigned.</p>
+      <p class="tip" id="s-note">Source: NYC Open Data, 311 Service Requests, last 12 months, grouped by NYPD's closing note. Time to close runs from when 311 logged the complaint to when NYPD entered a result.</p>
       <div class="row"><button class="btn small" type="button" id="s-copy">Copy these numbers</button></div>
     </div>
     <div class="card"><h3>Your reports</h3><div class="stat"><div class="tile"><b>${mine.length}</b><span>reports</span></div><div class="tile"><b>${mineSent}</b><span>sent to 311${mineOpened ? ` (+${mineOpened} opened, not confirmed)` : ''}</span></div><div class="tile"><b>${mine.filter(r => /Ticketed|Summons|Upheld|Reward/.test(r.outcome)).length}</b><span>ticketed</span></div></div>
       ${bars(Object.entries(byV).sort((a, b) => b[1] - a[1]))}</div>`;
   $('#s-detail').onchange = e => { statDetail = e.target.value; renderStats(); };
+  const detail = statDetail, stale = () => detail !== statDetail || !$('#s-city');
+  const houses = await stationHouses(); if (stale()) return;
+  if (houses.length) $('#s-note').textContent += ` "Street complaints" leave out those logged within ${TTReport.STATION_M} m of ${houses.length} police station houses (the ${precinctList(houses)} Precincts), the addresses that draw the most illegal-parking complaints in the city. They are complaints about parking at the police's own buildings, so they are shown apart.`;
+  const share = (a, n) => (n ? Math.round(100 * a / n) : 0), of = (x, k) => x.buckets.find(b => b[0] === k)?.[1] || 0;
   let summary = '';
   try {
-    const s = await sodaStats(statDetail, null, null, 0);
-    const t = s.buckets.find(b => b[0] === 'Ticketed')?.[1] || 0;
-    summary = `Citywide in the last 12 months, NYC 311 got ${s.total.toLocaleString()} "${statDetail}" complaints. NYPD ticketed ${t.toLocaleString()} (${s.total ? Math.round(100 * t / s.total) : 0}%).`;
-    $('#s-city').innerHTML = `<div class="stat"><div class="tile"><b>${s.total.toLocaleString()}</b><span>complaints, citywide</span></div><div class="tile"><b>${s.total ? Math.round(100 * t / s.total) : 0}%</b><span>ticketed</span></div><div class="tile"><b>${s.total ? Math.round(100 * ((s.buckets.find(b => b[0] === 'Gone when police came')?.[1]) || 0) / s.total) : 0}%</b><span>gone when police came</span></div></div>${bars(s.buckets, k => k === 'Ticketed' || k === 'Towed' || k === 'Arrest' ? '' : k === 'Still open' ? 'warn' : 'bad')}`;
-  } catch { $('#s-city').innerHTML = '<p class="small">Could not reach NYC Open Data. Check your connection and try again.</p>'; }
+    const s = await sodaStats(detail, null, null, 0, true); if (stale()) return;
+    const x = s.street, t = of(x, 'Ticketed'), split = TTReport.outcomeSentence(s, s.stations);
+    summary = `Citywide in the last 12 months, NYC 311 got ${x.total.toLocaleString()} "${detail}" ${split ? 'street ' : ''}complaints. NYPD ticketed ${t.toLocaleString()} (${share(t, x.total)}%).${split ? ' ' + split : ''}`;
+    $('#s-city').innerHTML = `<div class="stat"><div class="tile"><b>${x.total.toLocaleString()}</b><span>${split ? 'street complaints' : 'complaints'}, citywide</span></div><div class="tile"><b>${share(t, x.total)}%</b><span>ticketed</span></div><div class="tile"><b>${share(of(x, 'Gone when police came'), x.total)}%</b><span>gone when police came</span></div></div>${bars(x.buckets, k => k === 'Ticketed' || k === 'Towed' || k === 'Arrest' ? '' : k === 'Still open' ? 'warn' : 'bad')}${split ? `<p class="small">${esc(split)}</p>` : ''}`;
+  } catch { if (!stale()) $('#s-city').innerHTML = '<p class="small">Could not reach NYC Open Data. Check your connection and try again.</p>'; }
   try {
-    const t = await sodaTiming(statDetail, null, null, 0);
-    summary += ` ${pct(t.f5, t.n)}% were closed in under 5 minutes and ${pct(t.s3, t.n)}% 3+ hours after they were logged.`;
+    const t = await sodaTiming(detail, null, null, 0, true); if (stale()) return;
+    summary += ' ' + TTReport.timingSentences(t, t.stations).join(' ');
     $('#s-time').innerHTML = timingHTML(t);
-  } catch { $('#s-time').innerHTML = ''; }
+  } catch { if (!stale()) $('#s-time').innerHTML = ''; }
   if (here.lat != null) {
     try {
-      const t = await sodaTiming(statDetail, here.lat, here.lon, 400);
-      if (t.n) $('#s-time-near').innerHTML = `<h3 style="margin-top:8px">Within about 400 m of you</h3>${timingHTML(t)}`;
+      const t = await sodaTiming(detail, here.lat, here.lon, 400, true); if (stale()) return;
+      if (t.all.n) $('#s-time-near').innerHTML = `<h3 style="margin-top:8px">Within about 400 m of you</h3>${timingHTML(t)}`;
     } catch {}
     try {
-      const s = await sodaStats(statDetail, here.lat, here.lon, 400);
-      const t = s.buckets.find(b => b[0] === 'Ticketed')?.[1] || 0;
-      summary += ` Near ${placeLine(here.place) || 'me'}: ${s.total} complaints, ${t} ticketed.`;
-      $('#s-near').innerHTML = `<h3 style="margin-top:8px">Within about 400 m of you</h3>${s.total ? bars(s.buckets, k => k === 'Ticketed' ? '' : 'bad') : '<p class="small">None in the last 12 months.</p>'}`;
+      const s = await sodaStats(detail, here.lat, here.lon, 400, true); if (stale()) return;
+      const x = s.street, t = of(x, 'Ticketed'), split = TTReport.outcomeSentence(s, s.stations);
+      summary += ` Near ${placeLine(here.place) || 'me'}: ${x.total} ${split ? 'street ' : ''}complaints, ${t} ticketed.`;
+      $('#s-near').innerHTML = `<h3 style="margin-top:8px">Within about 400 m of you</h3>${x.total ? bars(x.buckets, k => k === 'Ticketed' ? '' : 'bad') : '<p class="small">None in the last 12 months.</p>'}${split ? `<p class="small">${esc(split)}</p>` : ''}`;
     } catch {}
   }
-  $('#s-copy').onclick = () => copyText(summary + ' (NYC Open Data, 311 Service Requests)');
+  if (!stale()) $('#s-copy').onclick = () => copyText(summary.trim() + ' (NYC Open Data, 311 Service Requests)');
 }
 function bars(rows, cls = () => '') {
   if (!rows.length) return '<p class="small muted">Nothing yet.</p>';
