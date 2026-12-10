@@ -62,6 +62,54 @@ test('file name: the city key and when it was made, never a plate', () => {
   assert.equal(T.fileName({ source: '' }, new Date('2026-12-09T19:02:00Z')), 'tattletale-record-draft-20261209-1402.jpg');
 });
 
+test('a draft record says so in the top band, in its own colour', () => {
+  const r = report(); F.riderClosed(r, '2026-11-20T10:41', '', 'Gone when police came'); r.rechecks = [look()];
+  const d = F.recordFacts(r, F.evaluate(r, { now: after(1.2) }), { reads });
+  const pd = T.plan(d, { first: null, second: null }, measure), pf = T.plan(facts(), { first: null, second: null }, measure);
+  assert.equal(pd.ops[1].text, 'TATTLETALE NYC  ·  DRAFT RECORD'); assert.equal(pd.ops[0].fill, '#b42318');
+  assert.equal(pf.ops[1].text, 'TATTLETALE NYC  ·  RECORD'); assert.equal(pf.ops[0].fill, '#0c6b3e');
+});
+
+test('text only (the detectors could not load): both photos are said in their place, no image op at all', () => {
+  const f = facts({}, { covers: { first: false, second: false } }), why = 'Left out: plates and faces could not be covered on this phone.';
+  const p = T.plan(f, { first: null, second: null }, measure, { missing: { first: why, second: why } });
+  assert.equal(p.ops.filter(o => o.t === 'img').length, 0); assert.deepEqual(p.photos, {});
+  const all = p.ops.filter(o => o.t === 'text').map(o => o.text).join(' ');
+  assert.equal(all.split('Left out: plates and faces could not be').length - 1, 2);
+  assert.match(all, /A photo is left out: plates and faces could not be covered on this phone\./);
+});
+
+test('the exported file: no EXIF, XMP, IPTC or comment before the image data; anything else is refused', async () => {
+  const { exifJpeg } = await import('./jpeg.mjs');
+  const plain = Buffer.from([0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 0x4A, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xFF, 0xDB, 0, 4, 0, 0, 0xFF, 0xDA, 0, 2, 0xFF, 0xD9]);
+  assert.equal(T.exifFree(plain), true, 'JFIF header and tables only, as a canvas export writes');
+  assert.equal(T.exifFree(exifJpeg({ when: '2026-11-20T10:41:00', lat: 40.7, lon: -74 }, plain)), false, 'EXIF with GPS');
+  const com = Buffer.concat([plain.subarray(0, 2), Buffer.from([0xFF, 0xFE, 0, 5, 0x68, 0x69, 0x21]), plain.subarray(2)]);
+  assert.equal(T.exifFree(com), false, 'a comment segment');
+  const iptc = Buffer.concat([plain.subarray(0, 2), Buffer.from([0xFF, 0xED, 0, 4, 0, 0]), plain.subarray(2)]);
+  assert.equal(T.exifFree(iptc), false, 'IPTC');
+  assert.equal(T.exifFree(Buffer.from('not a jpeg')), false); assert.equal(T.exifFree(new Uint8Array(0)), false);
+});
+
+test('SHA-256 of the picture, as hex (the pooled row\'s commitment)', async () => {
+  assert.equal(await T.sha256Hex(new TextEncoder().encode('abc')), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  assert.equal(await T.sha256Hex(new Blob(['abc'])), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+});
+
+test('share or save: the phone\'s share sheet with the file and its text, else a download; closing the sheet saves nothing', async () => {
+  const blob = new Blob(['x'], { type: 'image/jpeg' }), got = [];
+  const download = (b, n) => got.push(['download', n]);
+  const nav = ok => ({ canShare: () => ok, share: async o => { got.push(['share', o.files[0].name, o.text]); } });
+  assert.equal(await T.shareOrSave(blob, 'a.jpg', 'lines', { navigator: nav(true), File, download }), 'shared');
+  assert.equal(await T.shareOrSave(blob, 'b.jpg', 'lines', { navigator: nav(false), File, download }), 'downloaded');
+  assert.equal(await T.shareOrSave(blob, 'c.jpg', 'lines', { navigator: {}, File, download }), 'downloaded');
+  const cancel = { canShare: () => true, share: async () => { const e = new Error('no'); e.name = 'AbortError'; throw e; } };
+  assert.equal(await T.shareOrSave(blob, 'd.jpg', 'lines', { navigator: cancel, File, download }), 'cancelled');
+  const broken = { canShare: () => true, share: async () => { throw new Error('not allowed'); } };
+  assert.equal(await T.shareOrSave(blob, 'e.jpg', 'lines', { navigator: broken, File, download }), 'downloaded');
+  assert.deepEqual(got, [['share', 'a.jpg', 'lines'], ['download', 'b.jpg'], ['download', 'c.jpg'], ['download', 'e.jpg']]);
+});
+
 test('wrap and fit', () => {
   assert.deepEqual(T.wrap('aa bb cc dd', 50, s => s.length * 10), ['aa bb', 'cc dd']);
   assert.deepEqual(T.wrap('averyveryverylongword', 50, s => s.length * 10), ['averyveryverylongword']);

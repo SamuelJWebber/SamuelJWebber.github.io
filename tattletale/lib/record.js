@@ -36,8 +36,10 @@
     const space = n => { y += n; };
     const label = t => { text(t.toUpperCase(), S.label, { color: MUTED }); space(2); };
     // top band
-    ops.push({ t: 'rect', x: 0, y: 0, w: W, h: 76, fill: SIGN });
-    ops.push({ t: 'text', x: PAD, y: 49, text: 'TATTLETALE NYC  ·  RECORD', font: font(S.band), color: '#fff' });
+    // a record made from the rider's note of 311's message is a draft until the city publishes the closing: the band
+    // says so in a colour of its own, so a crop of the top alone cannot pass for a finished record
+    ops.push({ t: 'rect', x: 0, y: 0, w: W, h: 76, fill: facts.draft ? BAD : SIGN });
+    ops.push({ t: 'text', x: PAD, y: 49, text: facts.draft ? 'TATTLETALE NYC  ·  DRAFT RECORD' : 'TATTLETALE NYC  ·  RECORD', font: font(S.band), color: '#fff' });
     const g = `Strength: ${facts.grade || '?'}`;
     ops.push({ t: 'text', x: W - PAD - measure(g, font(S.band)), y: 49, text: g, font: font(S.band), color: '#fff' });
     y = 76 + 36;
@@ -127,7 +129,43 @@
     return `tattletale-record-${key}-${p.year}${p.month}${p.day}-${p.hour}${p.minute}.jpg`;
   }
 
-  const api = { W, PAD, wrap, fit, plan, render, textLines, fileName };
+  // ---------- the file that leaves the phone ----------
+  // A JPEG straight from the canvas. Browsers write no EXIF into a canvas export; exifFree checks the bytes anyway,
+  // and the caller shares nothing that fails it (fail closed: a later browser that adds metadata is caught here).
+  const toJpeg = (canvas, q = 0.9) => new Promise((ok, no) => canvas.toBlob(b => (b ? ok(b) : no(new Error('The picture could not be made.'))), 'image/jpeg', q));
+  // true when a JPEG carries no APP1 (EXIF or XMP), APP13 (IPTC) or COM (comment) segment before its image data
+  function exifFree(bytes) {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (b.length < 4 || b[0] !== 0xFF || b[1] !== 0xD8) return false; // not a JPEG: nothing can be said about it
+    for (let p = 2; p + 4 <= b.length;) {
+      if (b[p] !== 0xFF) return false;
+      const m = b[p + 1];
+      if (m === 0xFF) { p++; continue; } // fill byte
+      if (m === 0xDA || m === 0xD9) return true; // image data starts: no metadata came before it
+      if (m >= 0xD0 && m <= 0xD7) { p += 2; continue; }
+      if (m === 0xE1 || m === 0xED || m === 0xFE) return false;
+      p += 2 + ((b[p + 2] << 8) | b[p + 3]);
+    }
+    return false;
+  }
+  // SHA-256 of a Blob, ArrayBuffer or bytes, as hex (the pooled row's commitments to the shared and stored pictures)
+  async function sha256Hex(x) {
+    const buf = x && typeof x.arrayBuffer === 'function' ? await x.arrayBuffer() : x instanceof Uint8Array ? x : new Uint8Array(x);
+    const d = new Uint8Array(await ((typeof globalThis !== 'undefined' && globalThis.crypto) || root.crypto).subtle.digest('SHA-256', buf));
+    return Array.from(d, v => v.toString(16).padStart(2, '0')).join('');
+  }
+  // The rider's own tap shares the record (Web Share with the file and its text, where the phone offers it) or saves
+  // it. deps: { navigator, File, download(blob, name) }. -> 'shared' | 'downloaded' | 'cancelled'
+  async function shareOrSave(blob, name, text, deps) {
+    const nav = deps.navigator, F = deps.File, file = F ? new F([blob], name, { type: 'image/jpeg' }) : null;
+    if (file && nav && nav.canShare && nav.canShare({ files: [file] })) {
+      try { await nav.share({ files: [file], text }); return 'shared'; } catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; }
+    }
+    deps.download(blob, name);
+    return 'downloaded';
+  }
+
+  const api = { W, PAD, wrap, fit, plan, render, textLines, fileName, toJpeg, exifFree, sha256Hex, shareOrSave };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTRecord = api;
 })(typeof self !== 'undefined' ? self : this);
