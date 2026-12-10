@@ -217,10 +217,12 @@
     return looksOf(r).map(x => ({ ...x, afterMin: (x.at - closing.at) / 60e3, spot: spotOf(r, x.k), plate: plateOf(r, x.k) }));
   }
   // the look that makes the record: the first "still there" after the closing, within 3 hours, at the same spot, not a
-  // different plate, and with no "gone" before it (a car seen gone and then there may have left and come back)
+  // different plate, and with no "gone" before it (a car seen gone and then there may have left and come back).
+  // A "gone" or "could not tell" tapped somewhere else (the GPS puts it away from the spot) says nothing about the car.
+  const notElsewhere = x => !(x.spot.known && !x.spot.same);
   function decide(r, closing) {
     const all = looksAfter(r, closing), after = all.filter(x => x.afterMin > 0), inWin = after.filter(x => x.afterMin <= AFTER.maxMin);
-    const firstGone = inWin.find(x => x.seen === 'gone');
+    const firstGone = inWin.find(x => x.seen === 'gone' && notElsewhere(x));
     const ok = x => x.seen === 'there' && x.spot.known && x.spot.same && x.plate !== 'other';
     const pick = inWin.find(x => ok(x) && !(firstGone && firstGone.at < x.at));
     return { all, after, inWin, firstGone, pick };
@@ -292,8 +294,10 @@
       : `You entered that 311 said it was closed ${fmtAt(closing.at)} ("${closing.label}"). The city has not published its closing yet, so anything made from this is a draft.`);
     if (closing.note) say('warn', closing.note);
     const kind = labelKind(closing.label);
-    if (kind === 'done') { ev.id = 'closed-done'; ev.tone = 'ok'; ev.title = `Closed: ${closing.label}`; say('ok', `NYPD's closing says it acted (${closing.label.toLowerCase()}). Nothing for a later photo to prove.`); return ev; }
-    if (kind === 'unclear') { ev.id = 'closed-unclear'; ev.title = `Closed: ${closing.label}`; say('warn', UNCLEAR_WHY[closing.label] || UNCLEAR_WHY.Other); return ev; }
+    // a closing the rider entered is waiting for the city's: the look-up stays on offer in every state below
+    const draftCheck = () => { if (ev.draft && R.isSent(r) && !ev.actions.includes('check')) ev.actions.push('check'); return ev; };
+    if (kind === 'done') { ev.id = 'closed-done'; ev.tone = 'ok'; ev.title = `Closed: ${closing.label}`; say('ok', `NYPD's closing says it acted (${closing.label.toLowerCase()}). Nothing for a later photo to prove.`); return draftCheck(); }
+    if (kind === 'unclear') { ev.id = 'closed-unclear'; ev.title = `Closed: ${closing.label}`; say('warn', UNCLEAR_WHY[closing.label] || UNCLEAR_WHY.Other); return draftCheck(); }
     const d = decide(r, closing), sinceClose = minsBetween(closing.at, now), worth = sinceClose <= AFTER.maxMin;
     const photoNow = worth ? `A photo now, ${fmtMin(sinceClose)} after the closing, would still count.` : `It is now ${fmtMin(sinceClose)} after the closing. A photo now would show the spot today, not at the closing: over ${AFTER.maxMin / 60} hours the car could have left and come back, so the app makes no record from it.`;
     ev.worth = worth;
@@ -302,7 +306,7 @@
       say('bad', lookLine(r, d.pick, closing));
       ev.headline = headline(r, ev);
       ev.actions.push('record');
-      return ev;
+      return draftCheck();
     }
     const after = d.after, inWin = d.inWin;
     if (d.firstGone && !inWin.some(x => x.seen === 'there' && x.at < d.firstGone.at)) {
@@ -324,7 +328,7 @@
       say('warn', !x.spot.known ? `Your photo ${fmtAt(x.at)} has no location${x.spot.why === 'report' ? ' (nor does the report)' : ''}, so the app cannot say it shows the same spot.` : `Your photo ${fmtAt(x.at)} was taken ${Math.round(x.spot.d)} m from where you reported the car; the same spot means within ${Math.round(x.spot.limit)} m with these GPS readings.`);
       say('warn', photoNow); return withActions(ev, r, closing);
     }
-    const unsure = inWin.filter(x => x.seen === 'unsure');
+    const unsure = inWin.filter(x => x.seen === 'unsure' && notElsewhere(x));
     if (unsure.length) { ev.id = 'unsure-seen'; ev.title = 'Could not tell'; say('warn', `You looked ${fmtAt(unsure[0].at)}, after the closing, and marked that you could not tell whether the car was still there.`); say('warn', photoNow); return withActions(ev, r, closing); }
     const late = after.find(x => x.seen === 'there' && x.afterMin > AFTER.maxMin);
     if (late) {
@@ -455,7 +459,7 @@
       plateLine, clockLine,
       timeLine: k.timeSource === 'exif' ? "Second photo's time from the camera's own record." : "Second photo's time from the phone's clock (the photo carries none of its own).",
       standing: 'A closing time is when NYPD entered a result. The city does not publish whether or when an officer came.',
-      footer: 'Made on the rider\'s phone by TattleTale NYC. Not checked by anyone else. Plates and faces are covered.',
+      footer: `Made on the rider's phone by TattleTale NYC. Not checked by anyone else. ${extra.covers && extra.covers.first === false && extra.covers.second === false ? 'It holds no photo.' : 'Plates and faces are covered.'}`,
     };
     facts.shows = `Shows: ${key ? `city row ${key}` : 'a complaint'} closed by NYPD ${fmtAt(cl.at)} as "${closingPhrase(cl.label, cl.words)}"${cl.src === 'rider' ? " (by the rider's note)" : ''}, and a photo ${fmtMin(x.afterMin)} later at the same spot${n1 && n1 === n2 ? ' with the same plate read' : ''}.`;
     facts.restsOn = `Rests on: ${key ? `the city's public row (NYC Open Data, 311 Service Requests, unique key ${key})` : "the rider's note of 311's closing message"}; this phone's clock (${ck ? 'checked against a server' : 'not checked'}) and GPS; the app's plate read.`;
@@ -533,7 +537,8 @@
     let best = null; for (const r of reports || []) { const o = offerFor(r, pos, ms(now)); if (o && (!best || o.d < best.d)) best = o; }
     return best;
   }
-  const offerLine = o => `${placeBlock(o.r)}: you reported a car here ${fmtMin(o.agoMin)} ago. Still there?`;
+  // the rider is standing on the block: no borough, so the line stays short above the camera
+  const offerLine = o => `${placeBlock({ ...o.r, borough: '' })}: you reported a car here ${fmtMin(o.agoMin)} ago. Still there?`;
   const AFTER_SEND = "If NYPD closes it as gone, a photo from this same spot when you pass again is the proof: the app offers one when you are back here.";
 
   // ---------- counting: records, and every later look after a closing (still there, gone, could not tell) ----------

@@ -41,10 +41,11 @@
 .fu-looks figure { margin: 0; flex: 0 0 auto; width: 112px; }
 .fu-looks img, .fu-looks .ph { width: 112px; height: 82px; object-fit: cover; border-radius: 6px; display: grid; place-items: center; background: var(--paper); font-size: .8rem; color: var(--muted); }
 .fu-looks figcaption { font-size: .75rem; color: var(--muted); }
-.fu-offer { display: flex; align-items: center; gap: 6px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 10px; padding: 6px 6px 6px 10px; margin-bottom: 10px; font-size: .85rem; }
-.fu-offer p { margin: 0; flex: 1; min-width: 0; }
-.fu-offer .btn { padding: 6px 10px; }
+.fu-offer { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: 4px 6px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 10px; padding: 6px 6px 6px 10px; margin-bottom: 10px; font-size: .8rem; line-height: 1.3; }
+.fu-offer p { margin: 0; min-width: 0; }
+.fu-offer .btn { padding: 6px 12px; }
 .fu-offer .x { min-width: 44px; padding: 0; }
+@media (max-width: 520px) { .fu-offer p { grid-column: 1 / -1; } .fu-offer .btn:first-of-type { grid-column: 2; } }
 .fu-sum { display: grid; gap: 8px; }
 .fu-sum p { margin: 0; }
 .fu-modal .card { max-width: 640px; }
@@ -233,12 +234,14 @@
   }
 
   // ---------- the offer of a second look, on the Report screen ----------
-  let offerAt = 0;
+  // Worked out again on every GPS fix (a pass over the reports, no network); the line is only redrawn when it changes,
+  // so a fix never moves a button under the rider's thumb.
+  let offerKey = '';
   function offer(force) {
     const el = document.getElementById('fu-offer'); if (!el || !D) return;
-    if (!force && Date.now() - offerAt < 3000) return; offerAt = Date.now();
     const pos = D.position ? D.position() : null, o = pos ? F.nearbyOffer(D.store.all(), pos, now()) : null;
-    if (!o) { el.hidden = true; el.innerHTML = ''; return; }
+    if (!o) { el.hidden = true; el.innerHTML = ''; offerKey = ''; return; }
+    const key = `${o.r.id}:${Math.floor(o.agoMin / 5)}`; if (!force && key === offerKey && !el.hidden) return; offerKey = key;
     el.className = 'fu-offer'; el.hidden = false;
     el.innerHTML = `<p>${esc(F.offerLine(o))}</p>${btn('photo', o.r.id, 'Photo', 'primary')}${btn('gone', o.r.id, 'Gone')}${btn('dismiss', o.r.id, '✕', 'x', ' aria-label="Not now, for this report"')}`;
   }
@@ -423,6 +426,8 @@
     D.toast(how === 'shared' ? 'Shared' : how === 'downloaded' ? `Saved as ${job.out.name}` : 'Not shared');
   }
 
-  const api = { init, panelHTML, chipHTML, summaryHTML, afterLog, autoCheck, offer, clockCheck, loadContext, checkOne, STATUS_311 };
+  // true while a look-up or a context question is on its way (tests wait for the panel to settle)
+  const busy = () => checking || ctxBusy;
+  const api = { init, panelHTML, chipHTML, summaryHTML, afterLog, autoCheck, offer, clockCheck, loadContext, checkOne, busy, STATUS_311 };
   root.TTFollowUI = api;
 })(typeof self !== 'undefined' ? self : this);

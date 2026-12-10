@@ -77,6 +77,7 @@ test('text only (the detectors could not load): both photos are said in their pl
   const all = p.ops.filter(o => o.t === 'text').map(o => o.text).join(' ');
   assert.equal(all.split('Left out: plates and faces could not be').length - 1, 2);
   assert.match(all, /A photo is left out: plates and faces could not be covered on this phone\./);
+  assert.match(f.footer, /Not checked by anyone else\. It holds no photo\.$/); assert.match(facts().footer, /Plates and faces are covered\.$/);
 });
 
 test('the exported file: no EXIF, XMP, IPTC or comment before the image data; anything else is refused', async () => {

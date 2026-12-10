@@ -177,6 +177,11 @@ test('"It\'s gone" is kept and counted: after the closing it agrees; gone then t
   const thenGone = readyReport(); thenGone.rechecks.push(look({ at: '2026-11-20T16:40:00.000Z', seen: 'gone', plate: '' }));
   assert.equal(ev(thenGone, 27).id, 'ready', 'there, then gone later: the car stayed past the closing, then left');
   const unsure = readyReport({ seen: 'unsure' }); assert.equal(ev(unsure, 27).id, 'unsure-seen');
+  // "it's gone" or "can't tell" tapped 220 m away (at home, say) is not a look at the spot
+  const goneAway = readyReport({ seen: 'gone', plate: '', lat: SPOT.lat + 0.002 }); assert.equal(ev(goneAway, 27).id, 'need-photo');
+  const awayThenThere = readyReport({ seen: 'gone', plate: '', lat: SPOT.lat + 0.002 }); awayThenThere.rechecks.push(look({ at: '2026-11-20T16:40:00.000Z' }));
+  assert.equal(ev(awayThenThere, 27).id, 'ready', 'a "gone" from elsewhere does not break a later photo at the spot');
+  assert.equal(ev(readyReport({ seen: 'unsure', lat: SPOT.lat + 0.002 }), 27).id, 'need-photo');
   // looks saved before "seen" existed came from "Still there? Take a photo"
   assert.equal(F.seenOf({ at: 'x', photo: 'id#k1' }), 'there'); assert.equal(F.seenOf({ at: 'x' }), 'unsure');
 });
@@ -186,7 +191,7 @@ test('the rider says 311 told them it is closed: marked as theirs, a draft, repl
   assert.equal(r.follow.riderClosed.result, 'Gone when police came');
   r.rechecks = [look()];
   let e = ev(r, 1.5);
-  assert.equal(e.id, 'ready'); assert.equal(e.draft, true);
+  assert.equal(e.id, 'ready'); assert.equal(e.draft, true); assert.deepEqual(e.actions, ['record', 'check'], "a draft can still look for the city's closing");
   assert.match(text(e), /You entered that 311 said it was closed Fri Nov 20, 10:35 AM \("Gone when police came"\)\. The city has not published its closing yet, so anything made from this is a draft\./);
   assert.match(e.headline, /^Draft: the rider says 311 reported this complaint closed as "no violation observed on arrival"\. 29 minutes later the car was still there\. The city has not published the closing yet\.$/);
   checked(r, [row()], 26); e = ev(r, 27);
@@ -315,7 +320,7 @@ test('the offer of a second look: same spot, sent in the last day, not after a c
   const pos = { lat: SPOT.lat + 0.00005, lon: SPOT.lon, acc: 6 };
   const r = report({ sentAt: after(0) });
   let o = F.nearbyOffer([r], pos, after(2)); assert.equal(o.r, r); assert.equal(o.d, 6); assert.equal(o.agoMin, 120);
-  assert.equal(F.offerLine(o), 'Broadway, Manhattan, between Spring St and Broome St: you reported a car here 2 hours ago. Still there?');
+  assert.equal(F.offerLine(o), 'Broadway, between Spring St and Broome St: you reported a car here 2 hours ago. Still there?');
   assert.equal(F.nearbyOffer([r], { ...pos, lat: SPOT.lat + 0.0003 }, after(2)), null, '33 m away is not the same spot');
   assert.equal(F.nearbyOffer([r], { ...pos, acc: 80 }, after(2)), null, 'GPS too rough to say');
   assert.equal(F.nearbyOffer([r], pos, after(25)), null, 'over a day old');
