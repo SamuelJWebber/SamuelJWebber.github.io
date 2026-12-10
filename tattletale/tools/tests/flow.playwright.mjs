@@ -439,8 +439,9 @@ try {
       assert.equal(await p2.evaluate(() => document.querySelector('#ocr-note').textContent), '');
       const second = await readIt();
       assert.equal(second.plate, 'TST4567'); assert.equal(second.agree, true); assert.equal(second.partial, false);
-      // the five big files are kept under their own name, whoever was in charge of the page when they were asked for
-      await p2.waitForFunction(async () => (await (await caches.open('tt-models-1')).keys()).length === 5, null, { timeout: 30000 });
+      // the five big files are kept under their own name, whoever was in charge of the page when they were asked for,
+      // and beside them the face detector a record needs (232 KB, fetched once by the service worker when it installs)
+      await p2.waitForFunction(async () => (await (await caches.open('tt-models-1')).keys()).length === 6, null, { timeout: 30000 });
       await p2.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30000 });
       await ctx2.setOffline(true); const before = asked2.length;
       await p2.reload();
@@ -448,7 +449,8 @@ try {
       const off = await readIt();
       assert.equal(off.plate, 'TST4567'); assert.equal(off.agree, true);
       assert.equal(asked2.length, before, 'nothing was asked of the server with the network off');
-      assert.ok(asked2.filter(n => /\.onnx$|\.wasm$/.test(n)).length === 5, 'each big file was downloaded once: ' + asked2.filter(n => /\.onnx$|\.wasm$/.test(n)).join(', '));
+      const big = asked2.filter(n => /\.onnx$|\.wasm$/.test(n));
+      assert.deepEqual([...big].sort(), ['/models/det.onnx', '/models/face-det.onnx', '/models/plate-det.onnx', '/models/plate-rec.onnx', '/models/rec.onnx', '/vendor/ort-wasm-simd-threaded.wasm'], 'each big file was downloaded once: ' + big.join(', '));
       assert.deepEqual(errs, []);
     } finally { hold = null; release && release(); await ctx2.close(); }
   });
