@@ -1337,7 +1337,8 @@ document.addEventListener('click', e => {
   const r = store.all().find(x => x.id === b.dataset.id); if (!r) return;
   if (b.dataset.log === 'save') {
     const ref = $('#e-ref').value.trim();
-    r.ref = ref; // a 311 number is not the city data's key: the city's row stays matched by time and place r.outcome = $('#e-out').value; r.notes = $('#e-notes').value;
+    // a 311 number is not the city data's key: changing it leaves the city's row matched by time and place
+    r.ref = ref; r.outcome = $('#e-out').value; r.notes = $('#e-notes').value;
     if (r.kind !== 'idling' && TTReport.srDigits(ref)) TTReport.confirmSent(r);
     store.save(r); openId = null; toast('Saved'); renderLog();
   }
