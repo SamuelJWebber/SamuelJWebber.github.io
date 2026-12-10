@@ -102,3 +102,16 @@ git clone git@github.com:gutenye/ocr.git
 | [paddleocr-onnx](https://github.com/backrunner/paddleocr-onnx) | Node      | Recogination part is incomplete |
 | [ocrjs](https://github.com/SOVLOOKUP/ocrjs)                    | Node      | Recogination part is incomplete |
 | [Paddle-Lite-Demo](https://github.com/PaddlePaddle/Paddle-Lite-Demo) | Mobile, C++ | |
+
+## TattleTale's own notes on the files in this folder
+
+The text above is the README of Guten OCR, the package the general text reader (`det.onnx`, `rec.onnx`, `keys.txt`)
+comes from. The other files, and where each one's licence is set out, are listed in `../NOTICE.md`:
+
+- `plate-det.onnx`: the plate detector (open-image-models, YOLOv9-t, 384 px). Read the licence caveat in NOTICE.md.
+- `plate-rec.onnx`: the plate reader (fast-plate-ocr CCT-S v2, MIT).
+- `face-det.onnx`: a face detector, YuNet from OpenCV Zoo (`face_detection_yunet_2023mar.onnx`, MIT), 232,589 bytes,
+  SHA-256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`. Used only while a record of "closed, and
+  still there" is being made, to cover every face before the rider shares it (`redact-worker.js`). Input 640 x 640
+  BGR, 0 to 255; outputs `cls_8/16/32`, `obj_8/16/32`, `bbox_8/16/32`, `kps_8/16/32`, decoded in `lib/redact.js`.
+  Trained on WIDER FACE, whose own terms were not checked: see NOTICE.md.
