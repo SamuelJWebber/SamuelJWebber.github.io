@@ -319,6 +319,8 @@ test('the offer of a second look: same spot, sent in the last day, not after a c
   assert.equal(F.nearbyOffer([r], { ...pos, lat: SPOT.lat + 0.0003 }, after(2)), null, '33 m away is not the same spot');
   assert.equal(F.nearbyOffer([r], { ...pos, acc: 80 }, after(2)), null, 'GPS too rough to say');
   assert.equal(F.nearbyOffer([r], pos, after(25)), null, 'over a day old');
+  assert.equal(F.nearbyOffer([r], pos, after(0.2)), null, '12 minutes after sending: the rider is still standing there');
+  assert.ok(F.nearbyOffer([r], pos, after(0.25)), '15 minutes after sending: offered');
   assert.equal(F.nearbyOffer([report({ status: 'logged' })], pos, after(2)), null);
   assert.equal(F.nearbyOffer([{ ...r, follow: { dismissed: after(1) } }], pos, after(2)), null, 'dismissed for this report');
   assert.equal(F.nearbyOffer([{ ...r, rechecks: [look({ at: after(1.8) })] }], pos, after(2)), null, 'just looked');
@@ -358,6 +360,58 @@ test('times: the city\'s are New York wall-clock, the phone\'s UTC; minutes prin
   assert.equal(F.fmtMin(0.4), 'under a minute'); assert.equal(F.fmtMin(1), '1 minute'); assert.equal(F.fmtMin(65), '1 hour 5 minutes'); assert.equal(F.fmtMin(600), '10 hours'); assert.equal(F.fmtMin(3000), '2 days');
   assert.equal(F.fmtAt('2026-11-20T10:41:00'), 'Fri Nov 20, 10:41 AM');
   assert.equal(F.clockWords({ offsetMs: -4200 }), 'the phone was 4 s slow');
+});
+
+// reports as the live release (tt-v14) saved them: r.city with match 'sr', 'nearest' or none, cityCheckedAt, and
+// re-checks of { at, lat, lon, plate, thumb, photo } with no accuracy, no "seen", no clock
+const v14 = (over = {}) => { const r = report({ ...over }); delete r.follow; return r; };
+const oldLook = (over = {}) => ({ at: '2026-11-20T16:04:00.000Z', lat: 40.72265, lon: -73.99822, plate: 'TST1234', thumb: '', photo: 'x#k1', ...over });
+const oldCity = (match, over = {}) => ({ ...R.cityRecord(row(over), match), ...(match ? {} : { match: undefined }) });
+
+test('tt-v14 reports: a row matched by number is the rider\'s; "nearest" is a possible match by an older version', () => {
+  const sr = v14({ city: oldCity('sr'), cityCheckedAt: after(26), rechecks: [oldLook()] });
+  let e = ev(sr, 27);
+  assert.equal(e.match.kind, 'rider'); assert.equal(e.id, 'ready', 'old re-check, no accuracy: 6 m within the 50 m of two unknown accuracies');
+  assert.match(text(e), /City row 61234567: you said this is yours\./);
+  assert.equal(e.headline, 'NYPD closed this complaint as "no violation observed on arrival". 23 minutes later the car was still there.');
+  const g = F.grade(sr, e, {}); assert.ok(g.reasons.some(x => x.code === 'gps-acc-unknown')); assert.ok(g.reasons.some(x => x.code === 'clock-unchecked')); assert.ok(g.reasons.some(x => x.code === 'time-phone'));
+  assert.equal(F.nextCheckAt(sr, after(30)), null, 'closed and matched by number: settled');
+  for (const match of ['nearest', undefined]) {
+    const n = v14({ city: oldCity(match), cityCheckedAt: after(26) }); e = ev(n, 27);
+    assert.equal(e.match.kind, 'time-place', String(match)); assert.equal(e.match.n, null);
+    assert.match(text(e), /Possible match, not confirmed: city row 61234567, the nearest illegal-parking complaint in time \(looked up by an older version of the app\)\./);
+    assert.equal(e.id, 'need-photo');
+    assert.equal(F.checksOf(n).length, 1, 'cityCheckedAt counts as one look'); assert.equal(F.checksOf(n)[0].legacy, true);
+    F.applyCheck(n, [row()], after(30)); assert.equal(n.city.match, 'time-place', 'a new look replaces the old nearest-of-type match');
+  }
+  const none = v14({ cityCheckedAt: after(26) }); e = ev(none, 27); assert.equal(e.id, 'not-yet');
+  const open = v14({ city: oldCity('sr', { closed_date: undefined, status: 'In Progress', resolution_description: undefined }), cityCheckedAt: after(22) });
+  assert.equal(ev(open, 23).id, 'open');
+  // an old re-check with a thumbnail but no full photo still counts as "still there"
+  assert.equal(F.seenOf(oldLook({ photo: '', thumb: 'data:image/jpeg;base64,AA==' })), 'there');
+});
+
+test('tt-v14 reports in a saved copy made before tonight still import and read the same', () => {
+  const B = require('../../lib/backup.js');
+  const r = v14({ city: oldCity('sr'), cityCheckedAt: after(26), rechecks: [oldLook()] });
+  const s = B.sanitize(JSON.parse(JSON.stringify(r)));
+  assert.equal(s.city.match, 'sr'); assert.equal(s.rechecks[0].photo, 'x#k1'); assert.equal(s.follow, undefined);
+  assert.equal(F.evaluate(s, { now: after(27) }).id, 'ready');
+});
+
+test('the app version the follow-up stamps on pooled rows is the service worker\'s (one bump, both places)', async () => {
+  const fs = await import('node:fs'), path = await import('node:path'), url = await import('node:url');
+  const APP = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '../..');
+  const v = fs.readFileSync(path.join(APP, 'sw.js'), 'utf8').match(/const VERSION = '([^']+)'/)[1];
+  const app = fs.readFileSync(path.join(APP, 'app.js'), 'utf8');
+  assert.ok(app.includes(`appVersion: '${v}'`), `app.js passes appVersion '${v}' to TTFollowUI`);
+  // the old path is gone: one way to the city's data, by time and place
+  for (const dead of ['function cityLookup', 'function cityLines', 'function cityChip', 'function recheck(', 'srQueryUrl(']) assert.ok(!app.includes(dead), dead);
+  const html = fs.readFileSync(path.join(APP, 'index.html'), 'utf8'), order = ['lib/report.js', 'lib/backup.js', 'lib/followup.js', 'lib/redact.js', 'lib/record.js', 'lib/followup-ui.js', 'app.js'];
+  for (let i = 1; i < order.length; i++) assert.ok(html.indexOf(`src="${order[i - 1]}"`) < html.indexOf(`src="${order[i]}"`), `${order[i - 1]} loads before ${order[i]}`);
+  const sw = fs.readFileSync(path.join(APP, 'sw.js'), 'utf8');
+  assert.ok(sw.includes("'redact-worker.js'"), 'the record worker is kept for offline use');
+  assert.match(sw, /const FACE = 'models\/face-det\.onnx'/); assert.ok(new RegExp(sw.match(/const BIG = \/(.+)\/;/)[1]).test('/tattletale/models/face-det.onnx'), 'served from the models cache');
 });
 
 test('a saved copy (lib/backup.js) still imports a report with follow-up fields and new re-check fields', async () => {

@@ -77,6 +77,7 @@ function startLocation() {
     const seq = ++geoSeq, place = await reverseGeocode(lat, lon);
     if (seq === geoSeq) { here.place = place; here.placeAt = { lat, lon, acc, ts }; }
     updateChips();
+    if (currentView === 'report') TTFollowUI.offer(); // a report sent from here earlier: offer the second photo
   }, err => { here.denied = err.code === 1; here.watching = false; updateChips(); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
 
@@ -598,7 +599,8 @@ function showSentBar(r) {
   $('#sent-save').onclick = () => {
     const l = store.get(r.id), ref = $('#sent-ref').value.trim();
     if (l) { l.ref = ref; if (TTReport.srDigits(ref)) TTReport.confirmSent(l); store.save(l); }
-    bar.remove(); toast(TTReport.srDigits(ref) ? 'Saved: marked as sent' : 'Saved to My reports');
+    bar.innerHTML = `<p><b>${TTReport.srDigits(ref) ? 'Saved: marked as sent.' : 'Saved to My reports.'}</b> ${esc(TTFollow.AFTER_SEND)}</p>`;
+    setTimeout(() => bar.remove(), 12000);
   };
   $('#sent-yes').onclick = () => { const l = store.get(r.id); if (l) store.save(TTReport.confirmSent(l)); bar.remove(); toast('Marked as sent'); };
   $('#sent-photo') && ($('#sent-photo').onclick = () => savePhoto(r.id, photoName(r)));
@@ -1308,14 +1310,15 @@ function renderLog() {
   const el = $('#view-log'), list = store.all();
   el.innerHTML = `<div class="row" style="justify-content:space-between"><h2>My reports (${list.length})</h2><button class="btn small" type="button" id="csv"${list.length ? '' : ' disabled'}>Download CSV</button></div>
     ${list.length ? '' : '<div class="card"><p>Nothing yet. Each report you text or file is saved here, on this phone only, with its 311 number and what happened.</p></div>'}
+    ${TTFollowUI.summaryHTML(list)}
     <div class="list">${list.map(r => {
       const v = r.kind === 'idling' ? 'Idling truck (DEP)' : (VMAP[r.violation]?.label || 'Report');
       const st = { opened: r.channel === 'web' ? '311 website opened, not confirmed' : 'Text opened, not confirmed sent', texted: 'Texted 311', web: 'Filed on 311 website', logged: 'Saved only', draft: 'Draft', queued: 'In the photo queue, not reported' }[r.status] || r.status;
       const cls = /Ticketed|Summons|Upheld|Reward/.test(r.outcome) ? 'ok' : /Gone|no action|Rejected|Dismissed/.test(r.outcome) ? 'bad' : 'warn';
-      return `<button class="item" type="button" data-open="${esc(r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : '<span class="ph"></span>'}<span><span class="t">${esc(v)}</span><br><span class="s">${esc([r.plate && `${r.plate} ${r.plateState}`, fmtWhen(r.observedAt)].filter(Boolean).join(' · '))}</span><br><span class="s">${esc(where(r))}</span><span class="chips" style="margin-top:4px"><span class="chip">${esc(st)}</span><span class="chip ${cls}">${esc(r.outcome || 'Waiting')}</span>${cityChip(r)}${r.ref ? `<span class="chip mono">${esc(r.ref)}</span>` : ''}</span></span></button>` + (openId === r.id ? editorHTML(r) : '');
+      return `<button class="item" type="button" data-open="${esc(r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : '<span class="ph"></span>'}<span><span class="t">${esc(v)}</span><br><span class="s">${esc([r.plate && `${r.plate} ${r.plateState}`, fmtWhen(r.observedAt)].filter(Boolean).join(' · '))}</span><br><span class="s">${esc(where(r))}</span><span class="chips" style="margin-top:4px"><span class="chip">${esc(st)}</span><span class="chip ${cls}">${esc(r.outcome || 'Waiting')}</span>${TTFollowUI.chipHTML(r)}${r.ref ? `<span class="chip mono">${esc(r.ref)}</span>` : ''}</span></span></button>` + (openId === r.id ? editorHTML(r) : '');
     }).join('')}</div>`;
   $('#csv') && ($('#csv').onclick = () => download(new Blob([TTReport.toCSV(list)], { type: 'text/csv' }), `tattletale-${new Date().toISOString().slice(0, 10)}.csv`));
-  autoCheckCity();
+  TTFollowUI.afterLog(openId); // the city look-ups that are due, and the open report's context from the city's data
 }
 function editorHTML(r) {
   const outs = r.kind === 'idling' ? IDLE_OUTCOMES : OUTCOMES;
@@ -1324,11 +1327,7 @@ function editorHTML(r) {
     <label class="f" for="e-out">What happened<select id="e-out">${outs.map(o => `<option${(r.outcome || 'Waiting') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label></div>
     <label class="f" for="e-notes">Notes${r.kind === 'idling' ? ' (summons #, reward amount)' : ''}<input id="e-notes" value="${esc(r.notes || '')}"></label>
     ${r.status === 'opened' ? `<div class="notice warn small">${r.channel === 'web' ? 'The 311 website was opened' : 'Messages was opened'} ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}, but the app can't see whether you pressed ${r.channel === 'web' ? 'Submit' : 'Send'}. Paste the 311 number, or tap "I sent it".</div>` : ''}
-    ${r.kind !== 'idling' && TTReport.isTracked(r) ? `<div class="track-nypd"><h3>Did NYPD really come?</h3>
-      ${cityLines(r).length ? `<ul class="checks">${cityLines(r).map(([l, t]) => `<li class="${l}"><span class="i">${l === 'ok' ? '✓' : l === 'warn' ? '!' : '✕'}</span><span>${esc(t)}</span></li>`).join('')}</ul>` : `<p class="small muted">Sent ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}. The city publishes when 311 logged it and when NYPD closed it, overnight.</p>`}
-      ${(r.rechecks || []).length ? `<div class="rechecks">${r.rechecks.map((k, i) => `<figure><img src="${k.thumb}" alt="Re-check photo"><figcaption>${esc(fmtClock(new Date(k.at)))}${k.plate ? ` · ${esc(k.plate)}` : ''}${k.photo ? ` <button class="btn small" type="button" data-log="kphoto" data-k="${i}" data-id="${esc(r.id)}">Save</button>` : ''}</figcaption></figure>`).join('')}</div>` : ''}
-      <div class="row"><button class="btn small" type="button" data-log="city" data-id="${esc(r.id)}">Check the city's record</button><button class="btn small" type="button" data-log="recheck" data-id="${esc(r.id)}">Still there? Take a photo</button></div>
-      <p class="tip">If NYPD closes it as gone or fixed and the car is still there, a photo taken after the closing time is your proof.</p></div>` : ''}
+    ${TTFollowUI.panelHTML(r)}
     <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Edit and resend</button>` : ''}<a class="btn small" href="https://portal.311.nyc.gov/check-status/" target="_blank" rel="noopener">Check status on 311</a><button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
   </div>`;
 }
@@ -1338,116 +1337,21 @@ document.addEventListener('click', e => {
   const r = store.all().find(x => x.id === b.dataset.id); if (!r) return;
   if (b.dataset.log === 'save') {
     const ref = $('#e-ref').value.trim();
-    // a new SR number replaces a possible (nearest) match, and is checked again on the next pass
-    if (ref !== (r.ref || '') && r.city?.match !== 'sr') { delete r.city; delete r.cityCheckedAt; }
-    r.ref = ref; r.outcome = $('#e-out').value; r.notes = $('#e-notes').value;
+    r.ref = ref; // a 311 number is not the city data's key: the city's row stays matched by time and place r.outcome = $('#e-out').value; r.notes = $('#e-notes').value;
     if (r.kind !== 'idling' && TTReport.srDigits(ref)) TTReport.confirmSent(r);
     store.save(r); openId = null; toast('Saved'); renderLog();
   }
   if (b.dataset.log === 'sent') { store.save(TTReport.confirmSent(r)); toast('Marked as sent'); renderLog(); }
   if (b.dataset.log === 'photo') savePhoto(r.id, photoName(r));
-  if (b.dataset.log === 'kphoto') { const k = r.rechecks?.[+b.dataset.k]; if (k?.photo) savePhoto(k.photo, photoName(r, `-recheck${+b.dataset.k + 1}`)); }
   if (b.dataset.log === 'resend') { draft = r; draft.locEdited = true; lastShot = null; go('result'); }
-  if (b.dataset.log === 'city') { b.textContent = 'Checking…'; b.disabled = true; checkCity(r).then(ok => { if (!ok) toast("Couldn't reach NYC Open Data."); renderLog(); }); }
-  if (b.dataset.log === 'recheck') recheck(r);
   if (b.dataset.log === 'del') { if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete'; return; } store.remove(r.id); openId = null; renderLog(); }
 });
-// ---------- did NYPD really come? Each report is matched to the city's record of it ----------
-const BAD_RESULTS = ['Gone when police came', 'Police said no action needed', 'Moved along, no ticket'];
+// ---------- after 311: lib/followup.js (the rules and words) and lib/followup-ui.js (the screens) ----------
+// A 311 number is not the key of the city's open data, so each report is matched to the city's row by time and place
+// only, and every sentence says "possible match" until the rider picks the row as theirs (tt-311/FINDINGS.md, A to C).
 const fmtMins = m => { m = Math.max(0, Math.round(m)); if (m < 60) return `${m} min`; const h = Math.floor(m / 60), r = m % 60; return h < 10 && r ? `${h} h ${r} min` : `${Math.round(m / 60)} h`; };
 const fmtClock = s => { const d = typeof s === 'string' ? fromLocalInput(s) : s; return d ? d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
-const ordinal = n => { n = +n; const t = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'); return n + t; };
-const precinctName = p => { const n = String(p || '').match(/\d+/); return n ? `${ordinal(n[0])} Precinct` : ''; };
-// With a 311 number: exactly that service request, whatever descriptor or address 311 gave it.
-// Without one: the nearest complaint of the type sent, shown only as a possible match.
 const sodaGet = url => fetch(url).then(x => { if (!x.ok) throw new Error('city data'); return x.json(); });
-async function cityLookup(r) {
-  const digits = TTReport.srDigits(r.ref);
-  if (digits) { const rows = await sodaGet(TTReport.srQueryUrl(digits)); return rows[0] ? TTReport.cityRecord(rows[0], 'sr') : null; }
-  const url = TTReport.nearestQueryUrl(r); if (!url) return null;
-  const best = TTReport.pickNearest(await sodaGet(url), r);
-  return best ? TTReport.cityRecord(best, 'nearest') : null;
-}
-async function checkCity(r) {
-  try {
-    r.city = await cityLookup(r); r.cityCheckedAt = new Date().toISOString();
-    if (r.city?.match === 'sr') {
-      TTReport.confirmSent(r);
-      // only the user's own service request may fill in what happened
-      if (r.city.closed && (!r.outcome || r.outcome === 'Waiting') && OUTCOMES.includes(r.city.result)) r.outcome = r.city.result;
-    }
-    store.save(r); return true;
-  } catch { return false; }
-}
-let cityBusy = false;
-async function autoCheckCity() {
-  if (cityBusy || !navigator.onLine) return; cityBusy = true;
-  try {
-    const now = Date.now(), age = r => now - new Date(r.sentAt || r.createdAt);
-    const due = store.all().filter(r => TTReport.isTracked(r) && r.kind !== 'idling' && (r.lat != null || TTReport.srDigits(r.ref)) && !(r.city?.closed && (r.city.match === 'sr' || !TTReport.srDigits(r.ref)))
-      && age(r) > 3 * 3600e3 && age(r) < 60 * 864e5 && !(r.cityCheckedAt && now - new Date(r.cityCheckedAt) < 6 * 3600e3)).slice(0, 8);
-    let changed = false;
-    for (const r of due) changed = (await checkCity(r)) || changed;
-    if (changed && currentView === 'log') renderLog();
-  } finally { cityBusy = false; }
-}
-function cityLines(r) {
-  const c = r.city, out = [];
-  const digits = TTReport.srDigits(r.ref);
-  if (!c) {
-    if (r.cityCheckedAt) out.push(['warn', digits ? `Service request ${digits} isn't in the city's data yet. It updates overnight, so check again tomorrow.` : Date.now() - new Date(r.sentAt || r.createdAt) < 36 * 3600e3 ? "Not in the city's data yet. It updates overnight, so check again tomorrow." : "No matching complaint in the city's data. If 311 texted you a number, paste it above."]);
-    return out;
-  }
-  out.push(c.match === 'sr' ? ['ok', `Matched by your 311 number, ${c.key}.`] : ['warn', `Possible match, not confirmed: the nearest "${VMAP[r.violation]?.detail}" complaint in time, within 300 m. It may be someone else's. Paste your 311 number to confirm.`]);
-  for (const t of TTReport.cityMismatch(r, c)) out.push(['warn', t]);
-  const sent = r.sentAt ? new Date(r.sentAt) : null;
-  const lag = sent ? (fromLocalInput(c.created) - sent) / 60e3 : null;
-  out.push(['ok', `311 logged it ${fmtClock(c.created)}${lag != null && lag > 1 ? `, ${fmtMins(lag)} after you sent it` : ''}${c.precinct ? `, for the ${precinctName(c.precinct)}` : ''}.`]);
-  if (!c.closed) { out.push(['warn', 'NYPD has not closed it yet.']); return out; }
-  const m = minsBetween(c.created, c.closed);
-  const when = `NYPD closed it ${fmtClock(c.closed)}, ${fmtMins(m)} after 311 logged it`;
-  out.push(m < 5 ? ['bad', `${when}. That is very fast. The city's record shows when a result was entered, not whether an officer came.`]
-    : m < 10 ? ['bad', `${when}. That's about as fast as police get to a 911 crime in progress.`]
-    : m >= 180 ? ['warn', `${when}. After 3 hours the car is usually gone.`]
-    : ['ok', `${when}.`]);
-  out.push([/Ticketed|Towed|Arrest/.test(c.result) ? 'ok' : 'bad', `NYPD's result: ${c.result}.`]);
-  const closedAt = fromLocalInput(c.closed);
-  for (const k of r.rechecks || []) {
-    const at = new Date(k.at); if (!(at > closedAt) || !BAD_RESULTS.includes(c.result)) continue;
-    const far = k.lat != null && r.lat != null ? metersBetween(k, r) : 0;
-    if (far > 150) continue;
-    const same = k.plate && r.plate && k.plate === r.plate;
-    out.push(['bad', `Your photo ${fmtClock(at)}, ${fmtMins((at - closedAt) / 60e3)} after NYPD closed it as "${c.result}", ${same ? `shows ${r.plate} still there` : 'shows the spot after the closing'}.`]);
-  }
-  return out;
-}
-function cityChip(r) {
-  const c = r.city; if (!c) return '';
-  if (!c.closed) return '<span class="chip warn">NYPD: open</span>';
-  const m = minsBetween(c.created, c.closed), bad = m < 10 || BAD_RESULTS.includes(c.result), maybe = c.match !== 'sr' ? '?' : '';
-  return `<span class="chip ${bad ? 'bad' : 'ok'}">NYPD closed in ${esc(fmtMins(m))}${maybe}</span>`;
-}
-const inRecheck = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', hidden: true });
-inRecheck.setAttribute('capture', 'environment'); document.body.appendChild(inRecheck);
-async function recheck(r) {
-  const f = await new Promise(res => { inRecheck.onchange = () => { const x = inRecheck.files[0] || null; inRecheck.value = ''; res(x); }; inRecheck.click(); });
-  if (!f) return;
-  toast('Reading the photo…');
-  const meta = await photoMeta(f).catch(() => ({}));
-  const at = meta.when ? fromLocalInput(meta.when) : new Date();
-  const pos = meta.lat != null ? { lat: meta.lat, lon: meta.lon } : await hereNow(6000);
-  const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }).catch(() => null);
-  if (!bmp) { toast('Could not open that photo.'); return; }
-  const c = canvasFrom(bmp, 1600);
-  let plate = '';
-  try { const res = await ocr.read(await createImageBitmap(bmp), { maxSide: 1600, zoom: true }); if (res.plate && res.score >= 3.4) plate = res.plate; } catch {}
-  const n = (r.rechecks || []).length + 1, key = `${r.id}#k${n}`;
-  const caption = { ...r, plate: plate || '', observedAt: toLocalInput(at) };
-  const kept = await keepPhoto(caption, c, key);
-  const k = { at: at.toISOString(), lat: pos?.lat ?? null, lon: pos?.lon ?? null, plate, thumb: canvasFrom(c, 240).toDataURL('image/jpeg', 0.6), photo: kept ? key : '' };
-  r.rechecks = [...(r.rechecks || []), k]; store.save(r); renderLog();
-  toast(plate && plate === r.plate ? `Same plate, ${plate}, at ${fmtClock(at)}` : plate ? `Read ${plate} at ${fmtClock(at)}` : `Saved, ${fmtClock(at)}`);
-}
 
 // ---------- stats ----------
 let statDetail = 'Blocked Bike Lane';
@@ -1584,7 +1488,7 @@ function route() {
   currentView = v;
   for (const x of VIEWS) $('#view-' + x).hidden = x !== v;
   for (const x of ['report', 'queue', 'idling', 'log', 'stats', 'about']) { const a = $('#nav-' + x); if (x === v || (v === 'result' && x === 'report')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
-  if (v === 'report') { if (settings.camOK && !cam.on) startCamera(); else if (cam.on) scanLoop(); }
+  if (v === 'report') { if (settings.camOK && !cam.on) startCamera(); else if (cam.on) scanLoop(); TTFollowUI.offer(true); }
   else if (v !== 'result') stopCamera();
   if (v === 'result') renderResult(); else $('#view-result').innerHTML = '';
   if (v === 'idling') renderIdling();
@@ -1596,7 +1500,7 @@ function route() {
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && currentView === 'report') { if (settings.camOK && !cam.on) startCamera(); else scanLoop(); } if (document.visibilityState === 'hidden') stopCamera(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && currentView === 'report') { if (settings.camOK && !cam.on) startCamera(); else scanLoop(); TTFollowUI.offer(true); } if (document.visibilityState === 'hidden') stopCamera(); });
 
 // ---------- start ----------
 $('#vgrid').innerHTML = VIOLATIONS.slice(0, 7).map((v, i) => `<button class="vbtn${i === 0 ? ' main' : ''}" type="button" data-v="${v.key}">${esc(v.btn)}</button>`).join('');
@@ -1619,6 +1523,11 @@ async function takeShared() {
   } catch {}
 }
 $('#set-review').checked = !!settings.review;
+TTFollowUI.init({
+  store, read: (bmp, o) => ocr.read(bmp, o), photoMeta, hereNow, keepPhoto, savePhoto, photoName, toast, esc, canvasFrom, download, outcomes: OUTCOMES,
+  position: () => (here.lat != null && Date.now() - here.ts < 60000 ? { lat: here.lat, lon: here.lon, acc: here.acc } : null),
+  redraw: () => { if (currentView === 'log') renderLog(); }, fetchJSON: sodaGet, appVersion: 'tt-v14',
+});
 bindAI();
 bindBackup();
 bindReader();

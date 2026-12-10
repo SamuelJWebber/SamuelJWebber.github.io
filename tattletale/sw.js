@@ -6,8 +6,13 @@ const VERSION = 'tt-v14';
 // together, and only when one of those files changes.
 const MODELS = 'tt-models-1';
 const BIG = /\/(vendor\/ort-wasm-simd-threaded\.wasm|models\/[\w.-]+\.onnx)$/;
-const SHELL = ['./', 'index.html', 'app.js', 'ocr-worker.js', 'lib/exifr.lite.umd.js', 'lib/geocode.js', 'lib/mp4meta.js', 'lib/ai.js', 'lib/report.js', 'lib/capture.js', 'lib/store.js', 'lib/queue.js', 'lib/backup.js', 'lib/misses.js', 'config.js', 'manifest.webmanifest', 'vendor/ort.wasm.min.js', 'vendor/ort-wasm-simd-threaded.mjs', 'models/keys.txt', 'geo/intersections.json', 'icons/icon-192.png', 'icons/icon-512.png', 'geo/index.json', 'geo/station-houses.json'];
-self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
+const SHELL = ['./', 'index.html', 'app.js', 'ocr-worker.js', 'lib/exifr.lite.umd.js', 'lib/geocode.js', 'lib/mp4meta.js', 'lib/ai.js', 'lib/report.js', 'lib/capture.js', 'lib/store.js', 'lib/queue.js', 'lib/backup.js', 'lib/misses.js', 'lib/followup.js', 'lib/redact.js', 'lib/record.js', 'lib/followup-ui.js', 'redact-worker.js', 'config.js', 'manifest.webmanifest', 'vendor/ort.wasm.min.js', 'vendor/ort-wasm-simd-threaded.mjs', 'models/keys.txt', 'geo/intersections.json', 'icons/icon-192.png', 'icons/icon-512.png', 'geo/index.json', 'geo/station-houses.json'];
+// The face detector a record needs (232 KB, models/face-det.onnx) is fetched on the first visit and kept with the
+// reader's files, so plates and faces can be covered with no signal later. If it cannot be fetched, the app still
+// installs: a record then leaves its photos out (redact-worker.js fails closed).
+const FACE = 'models/face-det.onnx';
+const keepFace = () => caches.open(MODELS).then(async c => { if (!(await c.match(new URL(FACE, self.location).href))) await c.add(FACE); }).catch(() => {});
+self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(keepFace).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
     const keys = await caches.keys(), models = await caches.open(MODELS);

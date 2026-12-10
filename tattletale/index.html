@@ -180,6 +180,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
 </header>
 <main>
   <section id="view-report">
+    <div id="fu-offer" hidden></div>
     <div class="viewfinder" id="vf">
       <video id="cam" playsinline muted autoplay></video>
       <div class="vbox" id="vf-box" hidden></div>
@@ -243,7 +244,8 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
     </div>
     <div class="card">
       <h3>Privacy</h3>
-      <p>Without AI assist, the photo, plate reading and address lookup never leave your phone. Three things do go out. The text you choose to send. Questions to NYC Open Data: complaint counts near a point (to about 10 meters) on the check screen and the Stats page, and, in My reports, either your 311 number or the place and time of a report, to find the city's record of it. And the page's fonts, which load from Google Fonts.</p>
+      <p>Without AI assist, the photo, plate reading and address lookup never leave your phone. Three things do go out. The text you choose to send. Questions to NYC Open Data: complaint counts near a point (to about 10 meters) on the check screen and the Stats page; in My reports, the place and time of a report you sent, to find the city's record of it (a 311 number is not in the city's data, so it is never sent), and for a closed one, two counts for its precinct. When you take a second photo of a reported car, a request to this website for its time, to check the phone's clock. And the page's fonts, which load from Google Fonts.</p>
+      <p>A record of "closed, and still there" is made on your phone, with every plate and face it finds covered, and leaves it only when you share or save it.</p>
       <p>AI assist is on by default when this copy of the app has TattleTale's AI. Even then a photo leaves your phone only when the phone can't tell what's wrong or can't read the plate for sure. It goes to the app owner's computer, or to an open model on Cloudflare (Workers AI) if that computer doesn't answer in 10 seconds. The service keeps no photos, and counts daily use without storing IP addresses. Turn AI assist off above.</p>
       <h3>Where your reports are kept</h3>
       <p class="small" id="storage-note"></p>
@@ -276,6 +278,10 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
 <script src="lib/queue.js"></script>
 <script src="lib/backup.js"></script>
 <script src="lib/misses.js"></script>
+<script src="lib/followup.js"></script>
+<script src="lib/redact.js"></script>
+<script src="lib/record.js"></script>
+<script src="lib/followup-ui.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

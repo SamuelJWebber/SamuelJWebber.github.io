@@ -1,0 +1,428 @@
+/* TattleTale NYC: the screens of "Closed, and still there". lib/followup.js holds the rules and every sentence,
+   lib/redact.js the covering, redact-worker.js the two detectors, lib/record.js the record's picture and text. All
+   the DOM of the follow-up lives here, so app.js wires it in with a few lines:
+     TTFollowUI.init(deps)          once, at start (deps below)
+     TTFollowUI.panelHTML(r)        the block in the My reports editor
+     TTFollowUI.chipHTML(r)         the chip on a report in the list
+     TTFollowUI.summaryHTML(list)   the line at the top of My reports, with "Save my records as a file"
+     TTFollowUI.afterLog(openId)    after My reports is drawn: the city look-ups that are due, the open report's context
+     TTFollowUI.offer(force)        the one-line offer on the Report screen (#fu-offer): on show, on a GPS fix, on return
+   Clicks are handled here, under data-fu attributes. What leaves the phone: the NYC Open Data look-ups by time and
+   place (at most a handful a visit, once a day each), two small context questions for a closed report whose panel is
+   open (once a day), and a HEAD request to this site to read its clock. No photo, plate or 311 number goes anywhere.
+   deps: { store, read(bitmap, opts), photoMeta(file), hereNow(ms), position() -> fix | null, keepPhoto(r, canvas, key),
+           savePhoto(key, name), photoName(r, suffix), toast, esc, redraw(), fetchJSON(url), canvasFrom(src, side),
+           download(blob, name), outcomes, appVersion, online?(), now?(), redactWorker? } */
+(function (root) {
+  'use strict';
+  const F = root.TTFollow, X = root.TTRedact, T = root.TTRecord, R = root.TTReport;
+  const STATUS_311 = 'https://portal.311.nyc.gov/check-status/';
+  let D = null, inPhoto = null, photoFor = '', formFor = '', job = null;
+  const now = () => (D.now ? D.now() : Date.now());
+  const online = () => (D.online ? D.online() : navigator.onLine !== false);
+  const esc = s => D.esc(s);
+  const ctx = () => ({ now: now(), online: online() });
+  const within = (p, ms) => Promise.race([p, new Promise(ok => setTimeout(() => ok(null), ms))]);
+  const $ = s => document.querySelector(s);
+  const test = () => root.__curbTest || null;
+
+  const CSS = `
+.fu { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 8px; }
+.fu h3 { margin: 0; }
+.fu .fu-title { margin: 0; font: 800 1.02rem var(--font-display); }
+.fu .fu-title.bad { color: var(--bad); } .fu .fu-title.ok { color: var(--ok); }
+.fu .btn, .fu-offer .btn, .fu-modal .btn, .fu-sum .btn { min-height: 44px; }
+.fu-cands { display: grid; gap: 6px; }
+.fu-cand { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; font-size: .85rem; }
+.fu-form { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.fu-ctx { font-size: .82rem; color: var(--muted); display: grid; gap: 4px; }
+.fu-ctx p { margin: 0; }
+.fu-looks { display: flex; gap: 8px; overflow-x: auto; }
+.fu-looks figure { margin: 0; flex: 0 0 auto; width: 112px; }
+.fu-looks img, .fu-looks .ph { width: 112px; height: 82px; object-fit: cover; border-radius: 6px; display: grid; place-items: center; background: var(--paper); font-size: .8rem; color: var(--muted); }
+.fu-looks figcaption { font-size: .75rem; color: var(--muted); }
+.fu-offer { display: flex; align-items: center; gap: 6px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 10px; padding: 6px 6px 6px 10px; margin-bottom: 10px; font-size: .85rem; }
+.fu-offer p { margin: 0; flex: 1; min-width: 0; }
+.fu-offer .btn { padding: 6px 10px; }
+.fu-offer .x { min-width: 44px; padding: 0; }
+.fu-sum { display: grid; gap: 8px; }
+.fu-sum p { margin: 0; }
+.fu-modal .card { max-width: 640px; }
+.fu-pics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 420px) { .fu-pics { grid-template-columns: 1fr; } }
+.fu-pic { display: grid; gap: 4px; font-size: .8rem; color: var(--muted); }
+.fu-pic canvas { width: 100%; height: auto; display: block; border-radius: 6px; touch-action: none; cursor: crosshair; background: #000; }
+.fu-reasons { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: .85rem; }
+.fu-reasons li { display: grid; grid-template-columns: 22px 1fr; gap: 6px; }
+.fu-reasons .major { color: var(--bad); } .fu-reasons .i { font-weight: 800; text-align: center; }
+.fu-grade { font: 800 1rem var(--font-display); }
+.fu-grade.strong { color: var(--ok); } .fu-grade.fair { color: var(--warn); } .fu-grade.weak { color: var(--bad); }
+.fu-out img { width: 100%; display: block; border: 1px solid var(--line); border-radius: 6px; }
+.fu-out pre { white-space: pre-wrap; font: .8rem/1.4 var(--font-body); background: var(--paper); border-radius: 6px; padding: 8px; margin: 0; max-height: 220px; overflow: auto; }
+`;
+
+  function init(deps) {
+    D = deps;
+    if (!document.getElementById('fu-style')) { const st = document.createElement('style'); st.id = 'fu-style'; st.textContent = CSS; document.head.appendChild(st); }
+    // the second photo: the phone's own camera through a file input, as the old "Still there? Take a photo" did
+    inPhoto = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', hidden: true, id: 'fu-photo-in' });
+    inPhoto.setAttribute('capture', 'environment'); document.body.appendChild(inPhoto);
+    inPhoto.addEventListener('change', () => { const f = inPhoto.files[0] || null, id = photoFor; inPhoto.value = ''; photoFor = ''; if (f && id) addLook(id, f, 'there'); });
+    document.addEventListener('click', onClick);
+    window.addEventListener('online', () => autoCheck());
+  }
+
+  // ---------- My reports: the panel, the chip, the summary ----------
+  const icon = t => (t === 'ok' ? '✓' : t === 'warn' ? '!' : '✕');
+  const li = ([t, x]) => `<li class="${t}"><span class="i">${icon(t)}</span><span>${esc(x)}</span></li>`;
+  const btn = (k, id, label, cls = '', extra = '') => `<button class="btn small${cls ? ' ' + cls : ''}" type="button" data-fu="${k}" data-id="${esc(id)}"${extra}>${label}</button>`;
+  const SEEN_WORD = { there: 'still there', gone: 'gone', unsure: "couldn't tell" };
+  function panelHTML(r) {
+    if (!r || r.kind === 'idling' || !R.isTracked(r)) return '';
+    const ev = F.evaluate(r, ctx()); if (!ev) return '';
+    const f = r.follow || {}, A = ev.actions, id = r.id;
+    let h = `<div class="fu" data-fu-panel="${esc(id)}" data-state="${esc(ev.id)}"><h3>After 311</h3><p class="fu-title ${ev.tone}">${esc(ev.title)}</p>`;
+    h += `<ul class="checks">${ev.lines.map(li).join('')}</ul>`;
+    // what 311 filed, when it differs from what was sent: only for the row the rider said is theirs
+    if (ev.match && ev.match.kind === 'rider' && r.city) { const w = R.cityMismatch(r, r.city); if (w.length) h += `<ul class="checks">${w.map(t => li(['warn', t])).join('')}</ul>`; }
+    if (ev.id === 'ambiguous' || (ev.match && ev.match.kind === 'time-place')) h += candsHTML(r, ev);
+    if (ev.record) {
+      const rec = f.record;
+      h += `<div class="row">${btn('record', id, 'Make the record', 'primary')}</div>`;
+      if (rec && rec.madeAt) h += `<p class="small muted">Record made ${esc(F.fmtAt(rec.madeAt))}${rec.grade ? `, strength: ${esc(rec.grade)}` : ''}${rec.textOnly ? ', text only' : ''}. Making it again keeps the covers you added.</p>`;
+    }
+    const looks = (r.rechecks || []).map((k, i) => ({ k, i })).filter(x => x.k && x.k.at);
+    if (looks.length) h += `<div class="fu-looks">${looks.map(({ k, i }) => `<figure>${k.thumb ? `<img src="${esc(k.thumb)}" alt="Later look">` : `<span class="ph">${esc(SEEN_WORD[F.seenOf(k)])}</span>`}<figcaption>${esc(F.fmtAt(k.at))} · ${esc(SEEN_WORD[F.seenOf(k)])}${k.photo ? ` ${btn('kphoto', id, 'Save', '', ` data-k="${i}"`)}` : ''}</figcaption></figure>`).join('')}</div>`;
+    const cx = f.ctx && r.city && String(f.ctx.key) === String(r.city.key) ? f.ctx : null;
+    if (cx) { const s = [F.precinctSentence(cx.precinct, r.city), F.sameMinuteSentence(cx.minute)].filter(Boolean); if (s.length) h += `<div class="fu-ctx"><h3>From the city's data</h3>${s.map(x => `<p>${esc(x)}</p>`).join('')}</div>`; }
+    const row = [];
+    if (A.includes('photo')) row.push(btn('photo', id, 'Still there: take a photo', 'primary'));
+    if (A.includes('gone')) row.push(btn('gone', id, "It's gone"), btn('unsure', id, "Can't tell"));
+    if (A.includes('check')) row.push(online() ? btn('check', id, "Look in the city's data") : btn('check', id, "Look in the city's data (needs a connection)", '', ' disabled'));
+    if (A.includes('closed311') && formFor !== id) row.push(btn('closed311', id, "311 told me it's closed"));
+    if (row.length) h += `<div class="row">${row.join('')}</div>`;
+    if (formFor === id) h += closedFormHTML(r);
+    if (A.includes('photo')) h += `<p class="tip">${esc(F.AFTER_SEND)}</p>`;
+    return h + '</div>';
+  }
+  function candsHTML(r, ev) {
+    const f = r.follow || {}, list = ev.id === 'ambiguous' ? (f.cands || []) : [r.city];
+    const one = c => {
+      const when = c.mins != null ? `${F.fmtMin(Math.abs(c.mins))} ${c.mins < 0 ? 'before' : 'after'} you sent it` : '';
+      const fact = [`${c.descriptor || 'Illegal parking'}, logged ${F.fmtAt(c.created)}${when ? ` (${when})` : ''}`, c.address ? R.titleCase(c.address) : '', c.m != null ? `${c.m} m from your report` : '', c.closed ? `closed ${F.fmtAt(c.closed)}: ${c.result}` : 'not closed'].filter(Boolean).join('; ');
+      return `<div class="fu-cand"><div><b>City row ${esc(c.key)}</b>: ${esc(fact)}.</div><div class="row">${btn('pick', r.id, 'This one is mine', '', ` data-key="${esc(c.key)}"`)}</div></div>`;
+    };
+    return `<div class="fu-cands">${list.filter(Boolean).map(one).join('')}<p class="small">Compare with your 311 number on <a href="${STATUS_311}" target="_blank" rel="noopener">311's status page</a>: it shows the address and status 311 gave your complaint.</p></div>`;
+  }
+  function closedFormHTML(r) {
+    const opts = [...F.CONTRADICTED, ...F.DONE, 'Other'];
+    return `<div class="fu-form" data-fu-form="${esc(r.id)}">
+      <label class="f" for="fu-cl-at">When 311's message said it was closed (New York time)<input type="datetime-local" id="fu-cl-at" value="${esc(R.toLocalInput(new Date(now())).slice(0, 16))}"></label>
+      <label class="f" for="fu-cl-label">What it said<select id="fu-cl-label">${opts.map(o => `<option>${esc(o)}</option>`).join('')}</select></label>
+      <label class="f" for="fu-cl-text">311's words, if you paste them (optional)<textarea id="fu-cl-text" rows="3"></textarea></label>
+      <p class="tip">Kept as your note, and marked so everywhere, until the city publishes its own closing time, which then replaces it.</p>
+      <div class="row">${btn('closed311-save', r.id, 'Save', 'primary')}${btn('closed311-cancel', r.id, 'Cancel')}</div></div>`;
+  }
+  // the chip on a report in the list
+  function chipHTML(r) {
+    if (!r || r.kind === 'idling' || !R.isTracked(r)) return '';
+    const ev = F.evaluate(r, ctx()); if (!ev) return '';
+    const chip = (cls, t) => `<span class="chip${cls ? ' ' + cls : ''}" data-fu-chip="${esc(ev.id)}">${esc(t)}</span>`;
+    if (ev.id === 'ready') return chip('bad', ev.draft ? 'Closed, still there (draft)' : 'Closed, and still there');
+    if (ev.id === 'ambiguous') return chip('warn', 'Pick your city row');
+    if (ev.id === 'never-published') return chip('bad', '311 never published it');
+    if (ev.id === 'open') return chip('warn', 'NYPD: open');
+    if (['wait-city', 'not-yet'].includes(ev.id)) return chip('', 'City data: not yet');
+    const c = r.city, cl = ev.closing;
+    if (cl && c && c.closed && cl.src === 'city') {
+      const m = F.minsBetween(c.created, c.closed), maybe = ev.match && ev.match.kind === 'time-place' ? '?' : '';
+      return chip(F.labelKind(cl.label) === 'done' ? 'ok' : F.labelKind(cl.label) === 'contradicted' || m < 10 ? 'bad' : 'warn', `NYPD closed in ${F.fmtMin(m)}${maybe}`);
+    }
+    if (cl) return chip('warn', `Closed (your note): ${cl.label}`);
+    return '';
+  }
+  const poolRows = list => (list || []).map(r => F.poolRow(r, { now: now(), appVersion: D.appVersion })).filter(Boolean);
+  function summaryHTML(list) {
+    const s = F.summaryLine(list, ctx()), n = poolRows(list).length;
+    return `<div class="notice ${s.empty ? 'warn' : s.tone} fu-sum" id="fu-sum"><p>${esc(s.text)}</p>${n ? `<div class="row"><button class="btn small" type="button" data-fu="rows">Save my records as a file</button><span class="small">${n} row${n === 1 ? '' : 's'}: no plate, photo, name, 311 number or exact place</span></div>` : ''}</div>`;
+  }
+
+  // ---------- the city's data: due look-ups, one at a time; a failed one rests 10 minutes ----------
+  let checking = false; const failedAt = new Map();
+  async function checkOne(id) {
+    const r = D.store.get(id), url = r && F.queryUrl(r); if (!url) return false;
+    let rows; try { rows = await D.fetchJSON(url); } catch { failedAt.set(id, Date.now()); return false; }
+    const r2 = D.store.get(id); if (!r2) return false;
+    F.applyCheck(r2, rows, now()); settleOutcome(r2);
+    await D.store.save(r2); return true;
+  }
+  // only a city row the rider said is theirs may fill in "What happened"
+  function settleOutcome(r) { const c = r.city; if (c && (c.match === 'rider' || c.match === 'sr') && c.closed && (!r.outcome || r.outcome === 'Waiting') && (D.outcomes || []).includes(c.result)) r.outcome = c.result; }
+  async function autoCheck() {
+    if (checking || !online()) return; checking = true; let changed = false;
+    try {
+      const due = F.dueForCheck(D.store.all().filter(r => !(Date.now() - (failedAt.get(r.id) || 0) < 10 * 60e3)), now());
+      for (const r of due) { if (!online()) break; changed = (await checkOne(r.id)) || changed; }
+    } finally { checking = false; }
+    if (changed) D.redraw();
+  }
+  // how this precinct closes this kind of complaint, and what was closed in the same minute: once a day, panel open
+  let ctxBusy = false; const ctxTried = new Map();
+  async function loadContext(id) {
+    const r = D.store.get(id), c = r && r.city; if (!c || !c.closed || !c.precinct || !online() || ctxBusy) return;
+    const cx = (r.follow || {}).ctx;
+    if (cx && String(cx.key) === String(c.key) && now() - Date.parse(cx.at) < 864e5) return;
+    if (Date.now() - (ctxTried.get(id) || 0) < 60 * 60e3) return;
+    ctxBusy = true; ctxTried.set(id, Date.now());
+    try {
+      const out = { key: c.key, at: new Date(now()).toISOString(), precinct: null, minute: null };
+      try { out.precinct = F.parsePrecinct(await D.fetchJSON(F.precinctQueryUrl(c, now()))); } catch {}
+      try { out.minute = F.parseSameMinute(await D.fetchJSON(F.sameMinuteQueryUrl(c)), c); } catch {}
+      if (!out.precinct && !out.minute) return;
+      const r2 = D.store.get(id); if (!r2) return;
+      r2.follow = r2.follow && typeof r2.follow === 'object' ? r2.follow : { v: F.VERSION }; r2.follow.ctx = out;
+      await D.store.save(r2); D.redraw();
+    } finally { ctxBusy = false; }
+  }
+  function afterLog(openId) { autoCheck(); if (openId) loadContext(openId); }
+
+  // ---------- the phone's clock against this site's Date header ----------
+  // A HEAD request with cache: 'no-store'. The service worker answers only GET, so a HEAD goes to the network. The
+  // header counts whole seconds, so its middle (+500 ms) is compared with the middle of the round trip.
+  let clock = null;
+  async function clockCheck() {
+    if (!online()) return null;
+    if (clock && Date.now() - clock.t < 10 * 60e3) return clock.v;
+    try {
+      const t0 = Date.now(), res = await within(fetch(D.clockUrl || location.href.split('#')[0], { method: 'HEAD', cache: 'no-store' }), 5000), t1 = Date.now();
+      const d = res && res.headers ? Date.parse(res.headers.get('date') || '') : NaN; if (!isFinite(d)) return null;
+      const v = { offsetMs: Math.round((t0 + t1) / 2 - (d + 500)), rttMs: t1 - t0, at: new Date(t1).toISOString(), via: "HEAD request to this site, its Date header" };
+      clock = { t: Date.now(), v }; return v;
+    } catch { return null; }
+  }
+
+  // ---------- a later look: a photo through the camera, or "it's gone" / "can't tell" in one tap ----------
+  async function addLook(id, file, seen) {
+    if (!D.store.get(id)) return;
+    const phoneAt = new Date(now());
+    let at = phoneAt, exif = null, pos = null, plate = '', sure = null, c = null;
+    if (file) {
+      D.toast('Reading the photo…');
+      const meta = await D.photoMeta(file).catch(() => ({})) || {};
+      const e = meta.when ? R.fromLocalInput(meta.when) : null; if (e && isFinite(e)) { exif = e; at = e; }
+      if (meta.lat != null && meta.lon != null) pos = { lat: meta.lat, lon: meta.lon, acc: meta.acc ?? null, src: 'exif' };
+      const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+      if (!bmp) { D.toast('Could not open that photo.'); return; }
+      c = D.canvasFrom(bmp, 1920);
+      try { const res = await within(D.read(await createImageBitmap(bmp), { maxSide: 1600, zoom: true }), 20000); if (res && res.plate && res.score >= 3.4) { plate = res.plate; sure = !!res.sure; } } catch {}
+    }
+    if (!pos) { const p = await D.hereNow(file ? 6000 : 4000); if (p) pos = { lat: p.lat, lon: p.lon, acc: p.acc ?? null, src: 'current' }; }
+    const ck = await clockCheck();
+    const r = D.store.get(id); if (!r) return;
+    const n = (r.rechecks || []).length + 1, key = `${r.id}#k${n}`;
+    const kept = c ? await D.keepPhoto({ ...r, plate, observedAt: R.toLocalInput(at) }, c, key) : false;
+    const k = { at: at.toISOString(), phoneAt: phoneAt.toISOString(), exifAt: exif ? exif.toISOString() : '', timeSource: exif ? 'exif' : 'phone',
+      lat: pos ? pos.lat : null, lon: pos ? pos.lon : null, acc: pos ? pos.acc : null, locSource: pos ? pos.src : '',
+      plate, plateSure: sure, seen, clock: ck, thumb: c ? D.canvasFrom(c, 240).toDataURL('image/jpeg', 0.6) : '', photo: kept ? key : '' };
+    r.rechecks = [...(r.rechecks || []), k];
+    await D.store.save(r);
+    const ev = F.evaluate(r, ctx());
+    D.toast(seen === 'gone' ? `Noted: gone at ${F.fmtAt(at)}` : seen === 'unsure' ? `Noted: couldn't tell, ${F.fmtAt(at)}` : ev && ev.id === 'ready' ? 'Closed, and still there: the record can be made' : plate && F.normPlate(plate) === F.normPlate(r.plate) ? `Same plate read, ${F.fmtAt(at)}` : plate ? `Read another plate, ${F.fmtAt(at)}` : `Saved, ${F.fmtAt(at)}; the plate could not be read`);
+    if (test()) test().look = { id, k: { ...k, thumb: !!k.thumb } };
+    D.redraw(); offer(true);
+  }
+
+  // ---------- the offer of a second look, on the Report screen ----------
+  let offerAt = 0;
+  function offer(force) {
+    const el = document.getElementById('fu-offer'); if (!el || !D) return;
+    if (!force && Date.now() - offerAt < 3000) return; offerAt = Date.now();
+    const pos = D.position ? D.position() : null, o = pos ? F.nearbyOffer(D.store.all(), pos, now()) : null;
+    if (!o) { el.hidden = true; el.innerHTML = ''; return; }
+    el.className = 'fu-offer'; el.hidden = false;
+    el.innerHTML = `<p>${esc(F.offerLine(o))}</p>${btn('photo', o.r.id, 'Photo', 'primary')}${btn('gone', o.r.id, 'Gone')}${btn('dismiss', o.r.id, '✕', 'x', ' aria-label="Not now, for this report"')}`;
+  }
+
+  // ---------- clicks ----------
+  async function onClick(e) {
+    const b = e.target.closest('[data-fu]'); if (!b || !D) return;
+    const k = b.dataset.fu, id = b.dataset.id;
+    if (k === 'photo') { photoFor = id; inPhoto.click(); return; }
+    if (k === 'gone' || k === 'unsure') { b.disabled = true; await addLook(id, null, k); return; }
+    if (k === 'dismiss') { const r = D.store.get(id); if (r) { r.follow = r.follow && typeof r.follow === 'object' ? r.follow : { v: F.VERSION }; r.follow.dismissed = new Date(now()).toISOString(); await D.store.save(r); } offer(true); return; }
+    if (k === 'check') { b.disabled = true; b.textContent = 'Looking…'; const ok = await checkOne(id); if (!ok) D.toast("Couldn't reach NYC Open Data."); D.redraw(); return; }
+    if (k === 'pick') { const r = D.store.get(id); if (r && F.choose(r, b.dataset.key)) { settleOutcome(r); await D.store.save(r); D.toast('Saved as yours'); } D.redraw(); return; }
+    if (k === 'closed311') { formFor = id; D.redraw(); return; }
+    if (k === 'closed311-cancel') { formFor = ''; D.redraw(); return; }
+    if (k === 'closed311-save') {
+      const r = D.store.get(id), at = ($('#fu-cl-at') || {}).value || '', text = (($('#fu-cl-text') || {}).value || '').trim(), pick = ($('#fu-cl-label') || {}).value || 'Other';
+      const fromText = text ? R.bucket(text, 'Closed') : '';
+      if (!r || !F.riderClosed(r, at, text, fromText && fromText !== 'Other' ? fromText : pick, now())) { D.toast('Enter when 311 said it was closed.'); return; }
+      await D.store.save(r); formFor = ''; D.toast('Saved as your note of 311\'s message'); D.redraw(); return;
+    }
+    if (k === 'kphoto') { const r = D.store.get(id), x = r && (r.rechecks || [])[+b.dataset.k]; if (x && x.photo) D.savePhoto(x.photo, D.photoName(r, `-recheck${+b.dataset.k + 1}`)); return; }
+    if (k === 'rows') { saveRows(); return; }
+    if (k === 'record') { openRecord(id); return; }
+    if (k === 'rec-close') { closeRecord(); return; }
+    if (k === 'rec-undo') { undoCover(); return; }
+    if (k === 'rec-make') { makeRecord(); return; }
+    if (k === 'rec-share') { shareRecord(); return; }
+  }
+
+  // ---------- "Save my records as a file": the rows that could be pooled later (no upload, no import) ----------
+  async function saveRows() {
+    const rows = poolRows(D.store.all());
+    if (!rows.length) { D.toast('Nothing to save yet: no closing with a later look.'); return; }
+    const when = new Date(now()), csv = F.poolCSV(rows), jsonl = rows.map(x => JSON.stringify(x)).join('\n') + '\n';
+    const readme = `Rows of "closed, and still there" made by TattleTale NYC on one rider's phone (${F.FORMAT} version ${F.VERSION}).\nOne row per report that has a closing and a later look. No plate, photo, face, name, 311 number or exact place.\ncity_key is the unique key of a row in NYC Open Data's 311 Service Requests: anyone can look it up.\nmatch "time-place" means the app matched that row by time and place only; "rider" means the rider said it is theirs.\nThe sha256 columns are commitments to pictures that stay on the phone.\n`;
+    const blob = await root.TTBackup.zipStore([{ name: 'records.jsonl', data: jsonl }, { name: 'records.csv', data: csv }, { name: 'README.txt', data: readme }], when);
+    const name = `tattletale-records-${R.toLocalInput(when).slice(0, 10)}.zip`;
+    if (test()) test().rows = { rows, csv, jsonl, name };
+    D.download(blob, name);
+    D.toast(`Saved ${rows.length} row${rows.length === 1 ? '' : 's'} as ${name}`);
+  }
+
+  // ---------- the record: covers, the rider's look, the picture ----------
+  const WHY_TEXT = 'Left out: plates and faces could not be covered on this phone.';
+  function modal(html) { const root2 = $('#modal-root'); root2.innerHTML = `<div class="modal fu-modal" role="dialog" aria-modal="true" aria-label="The record"><div class="card">${html}</div></div>`; }
+  const status = t => { const s = $('#fu-rec-status'); if (s) s.textContent = t; };
+  function startWorker() {
+    return new Promise((ok, no) => {
+      let w; try { w = new Worker(D.redactWorker || 'redact-worker.js'); } catch (err) { no(err); return; }
+      const pend = new Map(); let seq = 0;
+      const api = { end: () => w.terminate(), detect: bitmap => new Promise((res, rej) => { const id = ++seq; pend.set(id, { res, rej }); w.postMessage({ type: 'detect', id, bitmap }, [bitmap]); }) };
+      const timer = setTimeout(() => { w.terminate(); no(new Error('the detectors took over a minute to load')); }, 60000);
+      w.onmessage = e => {
+        const m = e.data;
+        if (m.type === 'ready') { clearTimeout(timer); api.loadMs = m.ms; ok(api); }
+        else if (m.type === 'error' && m.id == null) { clearTimeout(timer); w.terminate(); no(new Error(m.message)); }
+        else { const p = pend.get(m.id); if (p) { pend.delete(m.id); if (m.type === 'result') p.res(m); else p.rej(new Error(m.message)); } }
+      };
+      w.onerror = e => { clearTimeout(timer); w.terminate(); no(new Error(e.message || 'the detector worker stopped')); };
+      w.postMessage({ type: 'init' });
+    });
+  }
+  // a stored photo with its caption strip cut off exactly; { canvas, blob } or { why }
+  async function loadPhoto(key) {
+    const blob = key ? await D.store.getPhoto(key) : null; if (!blob) return { why: 'No photo is kept on this phone for it.' };
+    const bmp = await createImageBitmap(blob).catch(() => null); if (!bmp) return { why: 'The photo could not be opened.', blob };
+    const h = X.imageHeight(bmp.height); if (h == null) return { why: 'Its caption strip could not be found, so the plate printed under it could not be cut off.', blob };
+    const c = document.createElement('canvas'); c.width = bmp.width; c.height = h; c.getContext('2d').drawImage(bmp, 0, 0, bmp.width, h, 0, 0, bmp.width, h);
+    bmp.close && bmp.close();
+    return { canvas: c, blob, stored: { w: bmp.width, h: h + X.stripRows(h) } };
+  }
+  const SLOTS = ['first', 'second'];
+  const coversOf = slot => { const p = job.pics[slot]; return p && p.canvas && job.found[slot] ? X.planCovers(job.found[slot], p.canvas.width, p.canvas.height, { rider: job.rider[slot] }) : []; };
+  function covered(slot, outline) {
+    const p = job.pics[slot], c = document.createElement('canvas'); c.width = p.canvas.width; c.height = p.canvas.height;
+    const g = c.getContext('2d'); g.drawImage(p.canvas, 0, 0); g.fillStyle = '#111';
+    const cs = coversOf(slot); for (const b of cs) g.fillRect(Math.floor(b.x1), Math.floor(b.y1), Math.ceil(b.x2 - b.x1) + 1, Math.ceil(b.y2 - b.y1) + 1);
+    if (outline) { g.lineWidth = Math.max(3, c.width / 300); g.strokeStyle = '#ffd400'; for (const b of cs.filter(x => x.by === 'rider')) g.strokeRect(b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1); }
+    return c;
+  }
+  async function openRecord(id) {
+    const r = D.store.get(id), ev = r && F.evaluate(r, ctx()); if (!ev || !ev.record) { D.toast('No record can be made for this report yet.'); return; }
+    if (job && job.worker) job.worker.end();
+    const rec = (r.follow && r.follow.record) || {}, rc = rec.covers || {};
+    job = { id, k: ev.look.k, rider: { first: [...(rc.first || [])], second: [...(rc.second || [])] }, stack: [], withRef: !!rec.withRef, pics: {}, found: {}, fail: '', t0: performance.now(), times: {} };
+    const my = job;
+    modal(`<h2>Make the record</h2><p class="small" id="fu-rec-status" role="status">Covering plates and faces, on this phone…</p><div id="fu-rec-body"></div><div class="row">${btn('rec-close', id, 'Close')}</div>`);
+    for (const s of SLOTS) my.pics[s] = await loadPhoto(s === 'first' ? r.id : my.k.photo);
+    // the first photo is read again, so the record can say whether both of the app's readers agree on its plate
+    const first = my.pics.first.canvas ? await within(D.read(await createImageBitmap(my.pics.first.canvas), { maxSide: 1600, zoom: true }).catch(() => null), 20000) : null;
+    my.reads = { first: { plate: r.plate, sure: first ? !!(first.plate && F.normPlate(first.plate) === F.normPlate(r.plate) && first.sure) : null }, second: { plate: my.k.plate || '', sure: my.k.plateSure ?? null } };
+    // the detectors: any failure leaves every photo out (fail closed); the record is then text only and says why
+    const t1 = performance.now();
+    try {
+      my.worker = await startWorker(); my.times.load = Math.round(performance.now() - t1);
+      for (const s of SLOTS) {
+        const p = my.pics[s]; if (!p.canvas) continue;
+        const res = await my.worker.detect(await createImageBitmap(p.canvas));
+        my.found[s] = { plates: res.plates || [], faces: res.faces || [] }; my.times[s] = res.ms;
+      }
+    } catch (err) { my.fail = String(err && err.message || err || 'unknown error'); my.found = {}; }
+    finally { if (my.worker) { my.worker.end(); my.worker = null; } }
+    my.times.ready = Math.round(performance.now() - my.t0);
+    if (job !== my) return;
+    drawRecordBody();
+  }
+  function closeRecord() { if (job && job.worker) job.worker.end(); if (job && job.url) URL.revokeObjectURL(job.url); job = null; $('#modal-root').innerHTML = ''; D.redraw(); }
+  function factsNow(r) {
+    const ev = F.evaluate(r, ctx()); if (!ev || !ev.record) return null;
+    const cx = (r.follow || {}).ctx, ok = !job.fail;
+    return F.recordFacts(r, ev, { reads: job.reads, firstPhoto: !!job.pics.first.blob, withRef: job.withRef, covers: { first: ok, second: ok },
+      context: cx && r.city && String(cx.key) === String(r.city.key) ? { precinct: cx.precinct, minute: cx.minute } : null });
+  }
+  function drawRecordBody() {
+    const r = D.store.get(job.id), facts = r && factsNow(r), body = $('#fu-rec-body'); if (!facts || !body) return;
+    let h = '';
+    if (job.fail) h += `<div class="notice bad" id="fu-rec-fail"><b>Plates and faces could not be covered on this phone</b> (${esc(job.fail)}). No photo goes into this record: it is made of text only.</div>`;
+    else {
+      h += `<p class="small"><b>Look at both pictures before sharing.</b> No plate, face or anything else that identifies a person should be visible. Drag across anything the app missed to cover it.</p><div class="fu-pics">`;
+      for (const s of SLOTS) {
+        const p = job.pics[s], label = s === 'first' ? 'First photo, when reported' : 'Second photo, after the closing';
+        h += `<div class="fu-pic">${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered"></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}<span>${label}</span></div>`;
+      }
+      h += `</div><div class="row">${btn('rec-undo', job.id, 'Undo my last cover', '', job.stack.length ? '' : ' disabled')}<span class="small muted" id="fu-rec-count">${coverCount()}</span></div>`;
+    }
+    h += `<label class="cb small" for="fu-rec-ref"><input type="checkbox" id="fu-rec-ref"${job.withRef ? ' checked' : ''}><span>Print my 311 number on it (off: the city's own row key is printed, and anyone can look that up)</span></label>`;
+    h += `<div><span class="fu-grade ${esc(facts.grade)}" id="fu-rec-grade">Strength: ${esc(facts.grade)}</span><ul class="fu-reasons" id="fu-rec-reasons">${facts.reasons.map(x => `<li class="${x.level}"><span class="i">${x.level === 'ok' ? '✓' : x.level === 'major' ? '✕' : '!'}</span><span>${esc(x.text)}</span></li>`).join('')}</ul></div>`;
+    h += `<div class="fu-ctx" id="fu-rec-lines"><p>${esc(facts.shows)}</p><p>${esc(facts.restsOn)}</p><p>${esc(facts.notShown)}</p></div>`;
+    h += `<div class="row">${btn('rec-make', job.id, job.fail ? 'Make the text-only record' : 'Make the record', 'primary')}</div><div class="fu-out" id="fu-rec-out"></div>`;
+    body.innerHTML = h;
+    status(job.fail ? 'Text only: the reason is below.' : `Covered: ${coverCount()}. Ready ${(job.times.ready / 1000).toFixed(1)} s after you tapped.`);
+    $('#fu-rec-ref').onchange = e => { job.withRef = e.target.checked; };
+    for (const cv of document.querySelectorAll('canvas[data-fu-slot]')) paintPreview(cv), bindDrag(cv);
+    if (test()) test().recordJob = { fail: job.fail, times: { ...job.times }, found: JSON.parse(JSON.stringify(job.found)), sizes: Object.fromEntries(SLOTS.map(s => [s, job.pics[s].canvas ? { w: job.pics[s].canvas.width, h: job.pics[s].canvas.height, stored: job.pics[s].stored } : null])), covers: Object.fromEntries(SLOTS.map(s => [s, coversOf(s)])) };
+  }
+  const coverCount = () => SLOTS.map(s => { const cs = coversOf(s), a = cs.filter(x => x.by === 'auto').length, m = cs.length - a; return `${s === 'first' ? 'first photo' : 'second photo'} ${a} by the app${m ? ` + ${m} by you` : ''}`; }).join(', ');
+  function paintPreview(cv) { const c = covered(cv.dataset.fuSlot, true); cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); }
+  function bindDrag(cv) {
+    let from = null;
+    const at = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * cv.width / b.width, (e.clientY - b.top) * cv.height / b.height]; };
+    cv.addEventListener('pointerdown', e => { from = at(e); cv.setPointerCapture && cv.setPointerCapture(e.pointerId); e.preventDefault(); });
+    cv.addEventListener('pointermove', e => {
+      if (!from) return; const [x, y] = at(e); paintPreview(cv);
+      const g = cv.getContext('2d'); g.lineWidth = Math.max(3, cv.width / 300); g.strokeStyle = '#ffd400'; g.strokeRect(from[0], from[1], x - from[0], y - from[1]);
+    });
+    const end = e => {
+      if (!from) return; const [x, y] = at(e), s = cv.dataset.fuSlot, W = cv.width, H = cv.height;
+      const box = X.dragRect(from[0], from[1], x, y, W, H, Math.max(12, Math.round(W / 60))); from = null;
+      job.rider[s].push(X.toNorm(box, W, H)); job.stack.push(s);
+      drawRecordBody();
+    };
+    cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', () => { from = null; paintPreview(cv); });
+  }
+  function undoCover() { if (!job || !job.stack.length) return; const s = job.stack.pop(); job.rider[s].pop(); drawRecordBody(); }
+  async function makeRecord() {
+    if (!job) return; const my = job, r = D.store.get(my.id), facts = r && factsNow(r); if (!facts) return;
+    const b = $('[data-fu="rec-make"]'); if (b) b.disabled = true; status('Making the picture…');
+    const t0 = performance.now();
+    const imgs = {}, missing = {};
+    for (const s of SLOTS) { const p = my.pics[s]; if (!my.fail && p.canvas) imgs[s] = covered(s, false); else missing[s] = my.fail ? WHY_TEXT : `Left out. ${p.why}`; }
+    const madeAt = new Date(now()), { canvas, plan } = T.render(facts, imgs, { missing, madeAt: F.fmtAt(madeAt) });
+    const blob = await T.toJpeg(canvas, 0.9), bytes = new Uint8Array(await blob.arrayBuffer());
+    if (!T.exifFree(bytes)) { status('The picture came out carrying metadata it must not carry, so it was not kept and nothing can be shared.'); return; }
+    const hashes = { record: await T.sha256Hex(bytes), first: my.pics.first.blob ? await T.sha256Hex(my.pics.first.blob) : '', second: my.pics.second.blob ? await T.sha256Hex(my.pics.second.blob) : '' };
+    const r2 = D.store.get(my.id); if (!r2) return;
+    r2.follow = r2.follow && typeof r2.follow === 'object' ? r2.follow : { v: F.VERSION };
+    r2.follow.record = { madeAt: madeAt.toISOString(), look: my.k.at, withRef: my.withRef, covers: { first: my.rider.first, second: my.rider.second }, reads: my.reads, firstPhoto: !!my.pics.first.blob, textOnly: !imgs.first && !imgs.second, why: my.fail || '', grade: facts.grade, hashes, app: D.appVersion || '' };
+    await D.store.save(r2);
+    if (job !== my) return;
+    my.times.make = Math.round(performance.now() - t0);
+    if (my.url) URL.revokeObjectURL(my.url);
+    my.url = URL.createObjectURL(blob); my.out = { blob, name: T.fileName(facts, madeAt), text: T.textLines(facts) };
+    $('#fu-rec-out').innerHTML = `<p class="small"><b>The record</b>: ${esc(my.out.name)}, ${Math.round(blob.size / 1024)} KB, ${canvas.width} x ${canvas.height} px. Nothing has left the phone.</p><img id="fu-rec-img" src="${my.url}" alt="The record as a picture"><div class="row">${btn('rec-share', my.id, 'Share or save the record', 'primary')}</div><pre id="fu-rec-text">${esc(my.out.text)}</pre>`;
+    status(`Made in ${(my.times.make / 1000).toFixed(1)} s.`);
+    if (b) b.disabled = false;
+    if (test()) test().record = { blob, name: my.out.name, text: my.out.text, facts, plan: { width: plan.width, height: plan.height, photos: plan.photos }, size: blob.size, times: { ...my.times }, hashes, textOnly: !imgs.first && !imgs.second, exifFree: true };
+  }
+  async function shareRecord() {
+    if (!job || !job.out) return;
+    const how = await T.shareOrSave(job.out.blob, job.out.name, job.out.text, { navigator: test() ? {} : navigator, File, download: D.download });
+    D.toast(how === 'shared' ? 'Shared' : how === 'downloaded' ? `Saved as ${job.out.name}` : 'Not shared');
+  }
+
+  const api = { init, panelHTML, chipHTML, summaryHTML, afterLog, autoCheck, offer, clockCheck, loadContext, checkOne, STATUS_311 };
+  root.TTFollowUI = api;
+})(typeof self !== 'undefined' ? self : this);

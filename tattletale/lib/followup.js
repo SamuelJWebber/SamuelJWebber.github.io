@@ -25,8 +25,9 @@
   const SPOT = { floorM: 15, capM: 50, unknownAccM: 25 };
   // a later look counts against the closing when it is after it, and at most 3 hours after (within 1 hour is best)
   const AFTER = { closeMin: 60, maxMin: 180 };
-  // the one-line offer on the Report screen: reports sent in the last 24 hours, not again within 30 minutes
-  const OFFER = { hours: 24, againMin: 30, maxAccM: 50 };
+  // the one-line offer on the Report screen: reports sent 15 minutes to 24 hours ago (not while the rider is still
+  // standing where they sent it), not again within 30 minutes of a look
+  const OFFER = { minMin: 15, hours: 24, againMin: 30, maxAccM: 50 };
   // the phone's clock against a web server, and the camera's own time against the phone's
   const CLOCK = { okS: 30, badS: 120 }, EXIF_AGREE_S = 120, RIDER_DIFF_MIN = 5;
 
@@ -518,7 +519,7 @@
   // pos: the phone's fix now { lat, lon, acc }. -> { r, d, agoMin, limit } for the nearest report it applies to, or null
   function offerFor(r, pos, now) {
     if (!r || r.kind === 'idling' || !R.isTracked(r) || !hasPt(r) || follow(r).dismissed) return null;
-    const s = sentMs(r), age = minsBetween(s, now); if (!(age >= 0 && age <= OFFER.hours * 60)) return null;
+    const s = sentMs(r), age = minsBetween(s, now); if (!(age >= OFFER.minMin && age <= OFFER.hours * 60)) return null;
     const cl = closingOf(r), looks = looksOf(r);
     if (cl) {
       if (labelKind(cl.label) !== 'contradicted' || minsBetween(cl.at, now) > AFTER.maxMin) return null;
