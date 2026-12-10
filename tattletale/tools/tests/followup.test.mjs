@@ -1,0 +1,369 @@
+// "Closed, and still there": every state and sentence of lib/followup.js, the due-for-check rule, the grade, the
+// record's three lines, the city-context parsers and the pooled row. Synthetic data only (fixtures/follow.mjs).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { report, row, openRow, otherRow, look, after, WORDS, SPOT, SENT } from './fixtures/follow.mjs';
+const require = createRequire(import.meta.url);
+const F = require('../../lib/followup.js');
+const R = require('../../lib/report.js');
+
+const ev = (r, h, o = {}) => F.evaluate(r, { now: after(h), ...o });
+const text = e => e.lines.map(l => l[1]).join(' | ');
+const checked = (r, rows, h) => F.applyCheck(r, rows, after(h));
+// a report matched to one closed row, looked at again after the closing
+const readyReport = (lookOver = {}, rowOver = {}) => { const r = report(); checked(r, [row(rowOver)], 26); r.rechecks = [look(lookOver)]; return r; };
+
+test('not sent, idling, and opened-but-unconfirmed each say what to do in one line', () => {
+  assert.equal(F.evaluate(report({ kind: 'idling' }), { now: after(1) }), null);
+  const saved = ev(report({ status: 'logged' }), 1);
+  assert.equal(saved.id, 'not-sent'); assert.match(text(saved), /Nothing to follow until it is sent/);
+  const opened = ev(report({ status: 'opened', ref: '' }), 2);
+  assert.equal(opened.id, 'unconfirmed'); assert.equal(opened.lines.length, 1);
+  assert.match(text(opened), /^Messages was opened 2 hours ago, but the app cannot see whether it went\. If it did, tap "I sent it"/);
+  assert.match(text(ev(report({ status: 'opened', channel: 'web' }), 2)), /^The 311 website was opened/);
+  assert.ok(opened.actions.includes('photo') && opened.actions.includes('gone'), 'a second look is still offered');
+});
+
+test('too early: before 20 hours the city cannot have it, and the sentence says when the app looks', () => {
+  const e = ev(report(), 3);
+  assert.equal(e.id, 'wait-city');
+  assert.match(text(e), /Sent 3 hours ago\. The city publishes complaints once a day, about a day behind, so it will not be there before Sat Nov 21, 6:00 AM\. The app looks then\./);
+  const noRef = ev(report({ ref: '' }), 3);
+  assert.match(text(noRef), /Paste your 311 number when you have it/);
+  assert.doesNotMatch(text(e), /Paste your 311 number/);
+});
+
+test('not yet: looked once after 20 hours and nothing there; says when it looks again', () => {
+  const r = report(); checked(r, [], 21);
+  const e = ev(r, 22);
+  assert.equal(e.id, 'not-yet');
+  assert.match(text(e), /Not in the city's data when looked at Sat Nov 21, 7:00 AM\. It is published once a day, about a day behind: the app looks again after Sun Nov 22, 3:00 AM\./);
+});
+
+test('"311 never published it": two different days, the last at least 72 hours on, and no complaint of any kind', () => {
+  const r = report(); checked(r, [], 21); checked(r, [], 45);
+  assert.equal(ev(r, 46).id, 'not-yet', 'two days but the last only 45 hours after sending');
+  checked(r, [], 73);
+  const e = ev(r, 74);
+  assert.equal(e.id, 'never-published'); assert.equal(e.tone, 'bad');
+  assert.match(text(e), /looked at on 3 different days \(Sat Nov 21, Sun Nov 22, Mon Nov 23\), the last 3 days after you sent it, and holds no illegal-parking complaint of any kind within 150 m of here in the 6 hours after\./);
+  assert.match(text(e), /may be mistyped/);
+  assert.doesNotMatch(text(e), /your number is missing/i);
+  // the same 72 hours but both looks on one New York day: not enough
+  const one = report({ sentAt: '2026-11-20T05:00:00.000Z' }); F.applyCheck(one, [], '2026-11-23T05:30:00.000Z'); F.applyCheck(one, [], '2026-11-23T23:00:00.000Z');
+  assert.equal(F.neverPublished(one), false);
+  // any candidate at any look rules it out
+  const some = report(); checked(some, [row()], 21); checked(some, [], 45); checked(some, [], 73);
+  assert.equal(F.neverPublished(some), false);
+  // it survives a restart: the looks are on the report
+  assert.equal(F.evaluate(JSON.parse(JSON.stringify(r)), { now: after(74) }).id, 'never-published');
+});
+
+test('matching by time and place: one close candidate is a strong possible match; several ask the rider; a choice is the rider\'s', () => {
+  const r = report(); checked(r, [row()], 26);
+  assert.equal(r.city.match, 'time-place'); assert.equal(r.follow.checks[0].n, 1);
+  const m = F.matchOf(r); assert.equal(m.strong, true); assert.equal(m.m, 3); assert.equal(m.mins, 3.1);
+  assert.match(text(ev(r, 27)), /Possible match, not confirmed: city row 61234567 is the only illegal-parking complaint the city logged within 150 m in that time, 3 minutes after you sent it, 3 m away\./);
+  const far = report(); checked(far, [row({ latitude: '40.72355', longitude: '-73.99760' })], 26);
+  assert.equal(F.matchOf(far).strong, false, '120 m away is a candidate, not a strong match');
+  const two = report(); checked(two, [otherRow(), row()], 26);
+  assert.equal(two.city, undefined); assert.equal(two.follow.cands.length, 2);
+  assert.equal(two.follow.cands[0].key, '61234567', 'nearest in time and place first');
+  const e = ev(two, 27); assert.equal(e.id, 'ambiguous'); assert.ok(e.actions.includes('pick'));
+  assert.match(text(e), /The city logged 2 illegal-parking complaints within 150 m of here in the hours after you sent this\. 311 numbers are not in the city's data/);
+  assert.equal(F.choose(two, '61234601'), true); assert.equal(two.city.match, 'rider'); assert.equal(two.city.key, '61234601');
+  checked(two, [otherRow(), row()], 50);
+  assert.equal(two.city.key, '61234601', "a later look keeps the rider's choice");
+  assert.match(text(ev(two, 51)), /City row 61234601: you said this is yours\./);
+  assert.equal(F.choose(two, 'nope'), false);
+});
+
+test('logged, still open: how long after logging a look saw the car, or would', () => {
+  const r = report(); checked(r, [openRow()], 21);
+  let e = ev(r, 22); assert.equal(e.id, 'open');
+  assert.match(text(e), /311 logged it Fri Nov 20, 10:03 AM, for the 5th Precinct\./);
+  assert.match(text(e), /NYPD had not closed it in the city's data as looked at Sat Nov 21, 7:00 AM\. The data runs about a day behind\./);
+  assert.match(text(e), /A photo now would show the car 21 hours after 311 logged it\./);
+  r.rechecks = [look({ at: '2026-11-20T15:30:00.000Z' })];
+  e = ev(r, 22); assert.match(text(e), /Your look at Fri Nov 20, 10:30 AM saw the car 27 minutes after 311 logged it\./);
+  assert.doesNotMatch(text(ev(report({ rechecks: [] }), 30)), /A photo now/);
+});
+
+test('closed with a ticket, tow or arrest: nothing to prove', () => {
+  for (const [words, label] of [[WORDS.summons, 'Ticketed'], ['Police issued a summons and called a tow truck to remove the vehicle.', 'Ticketed']]) {
+    const r = report(); checked(r, [row({ resolution_description: words })], 26);
+    const e = ev(r, 27); assert.equal(e.id, 'closed-done'); assert.equal(e.tone, 'ok');
+    assert.match(text(e), new RegExp(`NYPD's closing says it acted \\(${label.toLowerCase()}\\)\\. Nothing for a later photo to prove\\.`));
+    assert.equal(e.record, false);
+  }
+  assert.equal(F.labelKind('Towed'), 'done'); assert.equal(F.labelKind('Arrest'), 'done');
+});
+
+test('closings a parked car does not contradict say why, and make no record', () => {
+  for (const [words, label] of [[WORDS.reviewed, 'Reviewed, no details'], [WORDS.agency, 'Sent to another agency'], ['The Police Department responded and a report was prepared as part of their investigation.', 'Report prepared'], ['Officers were unable to gain entry into the premises.', 'Could not get in'], ['Something new the city wrote.', 'Other']]) {
+    const r = readyReport({}, { resolution_description: words });
+    const e = ev(r, 27); assert.equal(e.id, 'closed-unclear', label); assert.equal(e.closing.label, label);
+    assert.equal(e.record, false); assert.equal(text(e).includes(F.UNCLEAR_WHY[label]), true, label);
+  }
+  for (const l of F.CONTRADICTED) assert.equal(F.labelKind(l), 'contradicted');
+});
+
+test('closed as gone, no look after it: what is missing, and whether a photo now is worth taking (3 hours)', () => {
+  const r = report(); checked(r, [row()], 26);
+  let e = ev(r, 27); assert.equal(e.id, 'need-photo');
+  assert.match(text(e), /No look at the spot after the closing yet/);
+  assert.match(text(e), /It is now 26 hours after the closing\. A photo now would show the spot today, not at the closing: over 3 hours the car could have left and come back, so the app makes no record from it\./);
+  assert.equal(e.actions.includes('photo'), false);
+  // 2 hours after the closing (a rider-entered closing makes that possible): worth it
+  const s = report(); F.riderClosed(s, '2026-11-20T10:41:00', '', 'Gone when police came', after(1)); e = ev(s, 2.7);
+  assert.equal(e.id, 'need-photo'); assert.match(text(e), /A photo now, 2 hours 1 minute after the closing, would still count\./);
+  assert.ok(e.actions.includes('photo') && e.actions.includes('gone'));
+});
+
+test('closed as gone, a photo only from before the closing: it shows the car N minutes after the report, not at the closing', () => {
+  const r = readyReport({ at: '2026-11-20T15:20:00.000Z', phoneAt: '2026-11-20T15:20:00.000Z', exifAt: '2026-11-20T15:20:00.000Z' });
+  const e = ev(r, 27); assert.equal(e.id, 'photo-before');
+  assert.match(text(e), /Your photo Fri Nov 20, 10:20 AM shows the car 20 minutes after you reported it, but NYPD closed it later, 21 minutes after that photo\. It shows the car before the closing, not after it\./);
+});
+
+test('ready: closed as gone and a photo after it at the same spot; the headline says exactly that', () => {
+  const r = readyReport();
+  const e = ev(r, 27); assert.equal(e.id, 'ready'); assert.equal(e.record, true); assert.deepEqual(e.actions, ['record']);
+  assert.equal(e.headline, 'Possible match: NYPD closed the complaint as "no violation observed on arrival". 23 minutes later the car was still there.');
+  assert.match(text(e), /Your photo Fri Nov 20, 11:04 AM, 23 minutes after the closing, at the same spot \(6 m from the report\), the same plate read\./);
+  // the rider's own pick drops "Possible match"
+  F.choose(r, '61234567'); assert.equal(ev(r, 27).headline, 'NYPD closed this complaint as "no violation observed on arrival". 23 minutes later the car was still there.');
+  // the city's other wordings
+  assert.match(ev(readyReport({}, { resolution_description: WORDS.noEvidence }), 27).headline, /"no evidence of a violation at that time"/);
+  assert.match(ev(readyReport({}, { resolution_description: WORDS.noAction }), 27).headline, /"police action not necessary"/);
+  assert.match(ev(readyReport({}, { resolution_description: WORDS.corrected }), 27).headline, /"condition corrected without a summons"/);
+});
+
+test('same car: an unreadable second plate is said, never silent; a different plate makes no record', () => {
+  const un = ev(readyReport({ plate: '' }), 27);
+  assert.equal(un.id, 'ready'); assert.match(un.headline, /a car was still parked at the same spot \(its plate could not be read in that photo\)\./);
+  const nofirst = report({ plate: '' }); checked(nofirst, [row()], 26); nofirst.rechecks = [look()];
+  assert.match(ev(nofirst, 27).headline, /\(the first photo has no plate to compare\)/);
+  const other = ev(readyReport({ plate: 'TST9999' }), 27);
+  assert.equal(other.id, 'other-plate'); assert.match(text(other), /the app read a different plate in it\. It may be another car or a misread/);
+});
+
+test('the same spot: accuracies added, 15 to 50 m; no GPS means the app cannot say', () => {
+  assert.equal(F.spotLimit(3, 4), 15); assert.equal(F.spotLimit(8, 6), 15); assert.equal(F.spotLimit(12, 20), 32); assert.equal(F.spotLimit(40, 40), 50);
+  assert.equal(F.spotLimit(null, null), 50); assert.equal(F.spotLimit(5, null), 30);
+  const near = (dLat, acc) => readyReport({ lat: SPOT.lat + dLat, lon: SPOT.lon, acc });
+  assert.equal(ev(near(0.00012, 6), 27).id, 'ready', '13 m with ±8 and ±6 m: within 15');
+  const e = ev(near(0.00025, 6), 27); assert.equal(e.id, 'elsewhere', '28 m with ±8 and ±6 m is not the same spot');
+  assert.match(text(e), /was taken 28 m from where you reported the car; the same spot means within 15 m with these GPS readings\./);
+  assert.equal(ev(near(0.00025, 25), 27).id, 'ready', '28 m with ±8 and ±25 m: within 33');
+  assert.equal(ev(near(0.0005, 60), 27).id, 'elsewhere', '56 m: over the 50 m cap whatever the accuracy');
+  const nogps = ev(readyReport({ lat: null, lon: null }), 27);
+  assert.equal(nogps.id, 'elsewhere'); assert.match(text(nogps), /has no location, so the app cannot say it shows the same spot\./);
+  assert.equal(ev(report({ lat: null, lon: null }), 27).id, 'no-point');
+});
+
+test('too long after the closing: over 3 hours the car could have come back', () => {
+  const e = ev(readyReport({ at: '2026-11-20T19:00:00.000Z', phoneAt: '2026-11-20T19:00:00.000Z', exifAt: '' }), 30);
+  assert.equal(e.id, 'late'); assert.match(text(e), /taken 3 hours 19 minutes after the closing\. It shows the spot then, not at the closing/);
+});
+
+test('"It\'s gone" is kept and counted: after the closing it agrees; gone then there is not a record', () => {
+  const gone = readyReport({ seen: 'gone', plate: '', photo: '' });
+  let e = ev(gone, 27); assert.equal(e.id, 'gone-after'); assert.equal(e.tone, 'ok');
+  assert.match(text(e), /You looked Fri Nov 20, 11:04 AM, 23 minutes after the closing, and the car was gone\. That agrees with the city's closing/);
+  const back = readyReport({ seen: 'gone', plate: '' }); back.rechecks.push(look({ at: '2026-11-20T16:40:00.000Z' }));
+  e = ev(back, 27); assert.equal(e.id, 'came-back'); assert.match(text(e), /It may have left and come back, so the app makes no record\./);
+  const thenGone = readyReport(); thenGone.rechecks.push(look({ at: '2026-11-20T16:40:00.000Z', seen: 'gone', plate: '' }));
+  assert.equal(ev(thenGone, 27).id, 'ready', 'there, then gone later: the car stayed past the closing, then left');
+  const unsure = readyReport({ seen: 'unsure' }); assert.equal(ev(unsure, 27).id, 'unsure-seen');
+  // looks saved before "seen" existed came from "Still there? Take a photo"
+  assert.equal(F.seenOf({ at: 'x', photo: 'id#k1' }), 'there'); assert.equal(F.seenOf({ at: 'x' }), 'unsure');
+});
+
+test('the rider says 311 told them it is closed: marked as theirs, a draft, replaced by the city\'s time with a note', () => {
+  const r = report(); F.riderClosed(r, '2026-11-20T10:35', "NYPD responded and observed no criminal violation upon their arrival.", null, after(1));
+  assert.equal(r.follow.riderClosed.result, 'Gone when police came');
+  r.rechecks = [look()];
+  let e = ev(r, 1.5);
+  assert.equal(e.id, 'ready'); assert.equal(e.draft, true);
+  assert.match(text(e), /You entered that 311 said it was closed Fri Nov 20, 10:35 AM \("Gone when police came"\)\. The city has not published its closing yet, so anything made from this is a draft\./);
+  assert.match(e.headline, /^Draft: the rider says 311 reported this complaint closed as "no violation observed on arrival"\. 29 minutes later the car was still there\. The city has not published the closing yet\.$/);
+  checked(r, [row()], 26); e = ev(r, 27);
+  assert.equal(e.closing.src, 'city'); assert.equal(e.draft, false);
+  assert.match(text(e), /You entered Fri Nov 20, 10:35 AM from 311's message; the city's record says Fri Nov 20, 10:41 AM, 6 minutes later\. The city's time is used\./);
+  const close = report(); F.riderClosed(close, '2026-11-20T10:39', '', 'Gone when police came'); checked(close, [row()], 26);
+  assert.equal(F.closingOf(close).note, undefined, 'within 5 minutes: no note');
+  assert.equal(F.riderClosed(report(), 'not a time'), false);
+});
+
+test('offline: the last city record with the day it was looked at, and what cannot be done', () => {
+  const r = readyReport(); const e = ev(r, 30, { online: false });
+  assert.equal(e.offline, true); assert.equal(e.id, 'ready');
+  assert.match(e.lines[0][1], /^Offline\. This is the city's data as checked Sat Nov 21\. Looking again needs a connection; photos and records still work\.$/);
+  assert.match(ev(report(), 2, { online: false }).lines[0][1], /^Offline\. The city's data has not been looked at yet\./);
+});
+
+test('empty: no report sent yet; the summary says what the page will do', () => {
+  const s = F.summaryLine([], { now: after(1) });
+  assert.equal(s.empty, true); assert.match(s.text, /^No report has gone to 311 yet\. Once one has, this page follows it/);
+  assert.equal(F.summaryLine([report({ status: 'logged' })], { now: after(1) }).empty, true);
+});
+
+test('summary counts both kinds of look after a closing: still there and gone', () => {
+  const a = readyReport(), b = readyReport({ seen: 'gone', plate: '' }), c = readyReport({ seen: 'unsure' });
+  const far = readyReport({ lat: SPOT.lat + 0.002 }); // 220 m away: not a look at this spot
+  const s = F.summaryLine([a, b, c, far, report()], { now: after(27) });
+  assert.equal(s.tally.looks.there, 1); assert.equal(s.tally.looks.gone, 1); assert.equal(s.tally.looks.unsure, 1);
+  assert.match(s.text, /^1 report: NYPD closed it as gone or no action, and your later photo shows the car still there\. 3 re-checks within 3 hours after a closing: 1 still there, 1 gone, 1 could not tell\./);
+});
+
+test('due for a city check: nothing before 20 hours, then about once a day, at most 3 a visit, stopping when settled', () => {
+  const r = report();
+  assert.equal(F.nextCheckAt(r, after(1)), Date.parse(after(20)));
+  assert.deepEqual(F.dueForCheck([r], after(19.9)), []);
+  assert.deepEqual(F.dueForCheck([r], after(20)), [r]);
+  checked(r, [], 21); assert.equal(F.nextCheckAt(r, after(22)), Date.parse(after(41)));
+  assert.equal(F.nextCheckAt(report({ status: 'opened' }), after(30)), null, 'unconfirmed: not looked up');
+  assert.equal(F.nextCheckAt(report({ status: 'logged' }), after(30)), null);
+  assert.equal(F.nextCheckAt(report({ lat: null }), after(30)), null);
+  assert.equal(F.nextCheckAt(report({ kind: 'idling' }), after(30)), null);
+  assert.equal(F.nextCheckAt(report(), after(15 * 24)), null, 'stops after 14 days');
+  // closed and confirmed by the rider: settled. Closed by time and place: looked at again until 72 hours on
+  const picked = report(); checked(picked, [row()], 21); F.choose(picked, '61234567'); assert.equal(F.nextCheckAt(picked, after(50)), null);
+  const auto = report(); checked(auto, [row()], 21); assert.equal(F.nextCheckAt(auto, after(50)), Date.parse(after(41)));
+  checked(auto, [row()], 73); assert.equal(F.nextCheckAt(auto, after(80)), null);
+  const many = Array.from({ length: 6 }, (_, i) => report({ sentAt: after(-i) }));
+  const due = F.dueForCheck(many, after(30)); assert.equal(due.length, 3); assert.equal(due[0], many[5], 'longest waiting first');
+  assert.match(decodeURIComponent(F.queryUrl(r)), /within_circle\(location,40\.72260,-73\.99820,150\)/);
+  assert.doesNotMatch(decodeURIComponent(F.queryUrl(r)), /descriptor=/, 'any illegal-parking descriptor');
+});
+
+test('the grade: strong only with every reason met; each missing one is named', () => {
+  const reads = { first: { plate: 'TST1234', sure: true }, second: { plate: 'TST1234', sure: true } };
+  const r = readyReport(); let e = ev(r, 27), g = F.grade(r, e, { reads });
+  assert.equal(g.grade, 'strong', JSON.stringify(g.reasons));
+  assert.deepEqual(g.reasons.map(x => x.code), ['match-only-close', 'label', 'spot-ok', 'plate-both-sure', 'time-exif', 'clock-ok', 'gap-close']);
+  const codes = (over, extra = { reads }) => { const s = readyReport(over); return F.grade(s, ev(s, 27), extra); };
+  let x = codes({ clock: null }); assert.equal(x.grade, 'fair'); assert.ok(x.reasons.some(o => o.code === 'clock-unchecked' && o.level === 'minor'));
+  x = codes({ clock: { offsetMs: 300e3, at: '2026-11-20T16:04:10.000Z' } }); assert.equal(x.grade, 'weak'); assert.match(x.reasons.find(o => o.code === 'clock-wrong').text, /the phone was 300 s fast/);
+  x = codes({ timeSource: 'phone', exifAt: '' }); assert.ok(x.reasons.some(o => o.code === 'time-phone'));
+  x = codes({ exifAt: '2026-11-20T15:54:00.000Z' }); assert.equal(x.grade, 'weak'); assert.match(x.reasons.find(o => o.code === 'time-exif-differs').text, /differ by 10 minutes/);
+  x = codes({ acc: null }); assert.ok(x.reasons.some(o => o.code === 'gps-acc-unknown'));
+  x = codes({}, { reads: { first: reads.first, second: { plate: '', sure: false } } }); assert.equal(x.grade, 'weak'); assert.ok(x.reasons.some(o => o.code === 'plate-unread-2'));
+  x = codes({}, { reads: { first: reads.first, second: { plate: 'TST1234', sure: false } } }); assert.equal(x.grade, 'fair'); assert.match(x.reasons.find(o => o.code === 'plate-unsure').text, /in the second photo/);
+  x = codes({ at: '2026-11-20T17:30:00.000Z', phoneAt: '2026-11-20T17:30:00.000Z', exifAt: '2026-11-20T17:30:00.000Z' }); assert.ok(x.reasons.some(o => o.code === 'gap-later' && /1 hour 49 minutes after the closing: long enough for the car to have left and come back/.test(o.text)));
+  x = codes({}, { reads, firstPhoto: false }); assert.ok(x.reasons.some(o => o.code === 'first-photo-missing'));
+  const far = report(); checked(far, [row({ created_date: '2026-11-20T11:20:00.000' })], 26); far.rechecks = [look({ at: '2026-11-20T16:20:00.000Z', phoneAt: '2026-11-20T16:20:05.000Z', exifAt: '2026-11-20T16:20:00.000Z' })];
+  x = F.grade(far, ev(far, 27), { reads }); assert.ok(x.reasons.some(o => o.code === 'match-only-far' && /logged 1 hour 20 minutes after the report/.test(o.text)));
+  const draft = report(); F.riderClosed(draft, '2026-11-20T10:41', '', 'Gone when police came'); draft.rechecks = [look()];
+  x = F.grade(draft, ev(draft, 1.2), { reads }); assert.ok(x.reasons.some(o => o.code === 'closing-rider')); assert.ok(x.reasons.some(o => o.code === 'match-none' && o.level === 'major'));
+});
+
+test('the record\'s facts: order, the three lines, no plate, the 311 number only when switched on', () => {
+  const reads = { first: { plate: 'TST1234', sure: true }, second: { plate: 'TST1234', sure: true } };
+  const r = readyReport(); const e = ev(r, 27);
+  const f = F.recordFacts(r, e, { reads });
+  assert.equal(f.place, 'Broadway, Manhattan, between Spring St and Broome St', 'no house number');
+  assert.equal(f.source, 'NYC Open Data, 311 Service Requests, unique key 61234567 (a possible match by time and place).');
+  assert.equal(f.closed, 'NYPD closed it Fri Nov 20, 10:41 AM, 38 minutes after 311 logged it.');
+  assert.match(f.words, /^"The New York City Police Department responded to the complaint and observed no criminal violation upon their arrival\./);
+  assert.equal(f.plateLine, 'Same plate read in both photos, hidden here.');
+  assert.equal(f.shows, 'Shows: city row 61234567 closed by NYPD Fri Nov 20, 10:41 AM as "no violation observed on arrival", and a photo 23 minutes later at the same spot with the same plate read.');
+  assert.equal(f.restsOn, "Rests on: the city's public row (NYC Open Data, 311 Service Requests, unique key 61234567); this phone's clock (checked against a server) and GPS; the app's plate read.");
+  assert.equal(f.notShown, "Does not show: whether or when an officer came; whether the car left and came back between the closing and the photo; that the city row is the rider's own complaint (it was matched by time and place).");
+  assert.equal(f.clockLine, 'Phone clock checked against a web server Fri Nov 20, 11:04 AM: 1 s apart or less.');
+  assert.equal(f.standing, 'A closing time is when NYPD entered a result. The city does not publish whether or when an officer came.');
+  assert.equal(f.ref, '');
+  assert.equal(F.recordFacts(r, e, { reads, withRef: true }).ref, "Rider's 311 number: 311-12345678.");
+  const all = JSON.stringify(F.recordFacts(r, e, { reads }));
+  assert.doesNotMatch(all, /TST1234/); assert.doesNotMatch(all, /40\.722|73\.998/); assert.doesNotMatch(all, /311-12345678/);
+  assert.equal(F.recordFacts(r, ev(report(), 27), {}), null, 'no record before the state allows one');
+  F.choose(r, '61234567'); assert.match(F.recordFacts(r, ev(r, 27), { reads }).notShown, /the rider chose it after comparing/);
+  const un = readyReport({ plate: '' }); assert.equal(F.recordFacts(un, ev(un, 27), {}).plateLine, 'The plate could not be read in the second photo.');
+  assert.match(F.recordFacts(r, ev(r, 27), { reads, covers: { first: false, second: true } }).coverNote, /A photo is left out/);
+});
+
+test('context from the city\'s data: the precinct\'s closings and the closings entered in the same minute', () => {
+  const c = F.closingOf(readyReport()) && readyReport().city;
+  const u = decodeURIComponent(F.precinctQueryUrl(c, after(27)));
+  assert.match(u, /police_precinct='Precinct 5'/); assert.match(u, /descriptor='Blocked Bike Lane'/); assert.match(u, /created_date>'2025-11-21T/);
+  assert.match(u, /\$group=resolution_description,case\(/);
+  const p = F.parsePrecinct([
+    { resolution_description: WORDS.gone, bin: '0-4', n: '30' }, { resolution_description: WORDS.gone, bin: '30-59', n: '20' },
+    { resolution_description: WORDS.summons, bin: '60-119', n: '40' }, { resolution_description: WORDS.noAction, bin: '10-29', n: '10' },
+  ]);
+  assert.deepEqual({ total: p.total, f5: p.f5, median: p.median }, { total: 100, f5: 30, median: '30-59' });
+  assert.equal(F.precinctSentence(p, c), 'In the 12 months before, the 5th Precinct closed 100 "Blocked Bike Lane" complaints: 30% within 5 minutes of 311 logging them, half within 30 to 59 minutes; 50% gone when police came, 40% ticketed, 10% police said no action needed. (NYC Open Data)');
+  const m = decodeURIComponent(F.sameMinuteQueryUrl(c));
+  assert.match(m, /closed_date between '2026-11-20T10:40:00' and '2026-11-20T10:42:00'/);
+  const s = F.parseSameMinute([
+    { unique_key: '61234567', incident_address: '520 BROADWAY', latitude: '40.72262', longitude: '-73.99818' },
+    { unique_key: '1', incident_address: '10 GREENE STREET', latitude: '40.72100', longitude: '-74.00300' },
+    { unique_key: '2', incident_address: '10  GREENE STREET', latitude: '40.72100', longitude: '-74.00300' },
+    { unique_key: '3', intersection_street_1: 'BOWERY', intersection_street_2: 'GRAND STREET', latitude: '40.71830', longitude: '-73.99360' },
+  ], c);
+  assert.deepEqual(s, { others: 3, addresses: 2, maxM: 617 });
+  assert.equal(F.sameMinuteSentence(s), "NYPD's closing of this complaint was entered within 60 seconds of 3 other illegal-parking complaints in the same precinct, at 2 addresses up to 617 m from this one. (NYC Open Data)");
+  assert.equal(F.sameMinuteSentence({ others: 6, addresses: 6, maxM: 2140 }), "NYPD's closing of this complaint was entered within 60 seconds of 6 other illegal-parking complaints in the same precinct, at 6 addresses up to 2.1 km from this one. (NYC Open Data)");
+  assert.match(F.sameMinuteSentence({ others: 0, addresses: 0, maxM: null }), /^No other illegal-parking complaint/);
+  assert.equal(F.precinctQueryUrl({ precinct: "O'Brien", descriptor: 'x' }, after(1)).includes(encodeURIComponent("'O''Brien'")), true, 'quotes are escaped');
+  assert.equal(F.parsePrecinct([]).total, 0); assert.equal(F.precinctSentence(F.parsePrecinct([]), c), '');
+});
+
+test('the offer of a second look: same spot, sent in the last day, not after a closing it cannot help', () => {
+  const pos = { lat: SPOT.lat + 0.00005, lon: SPOT.lon, acc: 6 };
+  const r = report({ sentAt: after(0) });
+  let o = F.nearbyOffer([r], pos, after(2)); assert.equal(o.r, r); assert.equal(o.d, 6); assert.equal(o.agoMin, 120);
+  assert.equal(F.offerLine(o), 'Broadway, Manhattan, between Spring St and Broome St: you reported a car here 2 hours ago. Still there?');
+  assert.equal(F.nearbyOffer([r], { ...pos, lat: SPOT.lat + 0.0003 }, after(2)), null, '33 m away is not the same spot');
+  assert.equal(F.nearbyOffer([r], { ...pos, acc: 80 }, after(2)), null, 'GPS too rough to say');
+  assert.equal(F.nearbyOffer([r], pos, after(25)), null, 'over a day old');
+  assert.equal(F.nearbyOffer([report({ status: 'logged' })], pos, after(2)), null);
+  assert.equal(F.nearbyOffer([{ ...r, follow: { dismissed: after(1) } }], pos, after(2)), null, 'dismissed for this report');
+  assert.equal(F.nearbyOffer([{ ...r, rechecks: [look({ at: after(1.8) })] }], pos, after(2)), null, 'just looked');
+  assert.ok(F.nearbyOffer([{ ...r, rechecks: [look({ at: after(1) })] }], pos, after(2)), 'looked an hour ago: another look may be after the closing');
+  const closedDone = report(); checked(closedDone, [row({ resolution_description: WORDS.summons })], 1);
+  assert.equal(F.nearbyOffer([closedDone], pos, after(1.2)), null, 'ticketed: nothing to prove');
+  const seen = report(); F.riderClosed(seen, '2026-11-20T10:41', '', 'Gone when police came'); seen.rechecks = [look()];
+  assert.equal(F.nearbyOffer([seen], pos, after(1.2)), null, 'already seen after the closing');
+  assert.match(F.AFTER_SEND, /a photo from this same spot when you pass again is the proof/);
+});
+
+test('a pooled row: no plate, photo, 311 number or exact place; the city key makes two riders\' rows one event', () => {
+  const r = readyReport(); r.follow.record = { madeAt: after(27), reads: { first: { plate: 'TST1234', sure: true }, second: { plate: 'TST1234', sure: true } }, hashes: { record: 'a'.repeat(64), first: 'b'.repeat(64), second: 'c'.repeat(64) } };
+  const row1 = F.poolRow(r, { now: after(27), appVersion: 'tt-v15' });
+  assert.equal(row1.event, 'nyc-311/erm2-nwe9/61234567'); assert.equal(row1.city_key, '61234567'); assert.equal(row1.precinct, '5');
+  assert.equal(row1.seen, 'there'); assert.equal(row1.seen_after_close_min, 23); assert.equal(row1.distance_band, '0-15 m'); assert.equal(row1.accuracy_band, '0-10 m');
+  assert.equal(row1.same_plate, 'yes'); assert.equal(row1.match, 'time-place'); assert.equal(row1.candidates, 1); assert.equal(row1.grade, 'strong');
+  assert.equal(row1.clock_checked, 'yes'); assert.equal(row1.time_source, 'camera'); assert.equal(row1.sha256_photo2, 'c'.repeat(64)); assert.equal(row1.record_made, true);
+  const flat = JSON.stringify(row1);
+  for (const bad of ['TST1234', '311-12345678', '12345678', '40.7226', '-73.998', 'data:image', 'BROADWAY', 'Spring']) assert.ok(!flat.includes(bad), bad);
+  // another rider whose report matched the same city row: same event
+  const other = report({ id: 'other', plate: 'TST7777', ref: '' }); checked(other, [row()], 30); other.rechecks = [look({ plate: 'TST7777', seen: 'gone', at: '2026-11-20T16:30:00.000Z' })];
+  const row2 = F.poolRow(other, { now: after(30) });
+  assert.equal(row2.event, row1.event); assert.equal(row2.seen, 'gone'); assert.equal(row2.record_made, false); assert.equal(row2.grade, '');
+  assert.equal(F.poolRow(report(), { now: after(27) }), null, 'no closing: no row');
+  const noLook = report(); checked(noLook, [row()], 26); assert.equal(F.poolRow(noLook, { now: after(27) }), null, 'a closing but no look after it: no row');
+  const csv = F.poolCSV([row1, row2]).split('\n');
+  assert.equal(csv[0], F.POOL_COLS.join(',')); assert.equal(csv.length, 3);
+  assert.match(csv[1], /there@23min\/0-15 m/); assert.match(csv[2], /gone@49min\/0-15 m/);
+  assert.equal(F.distBand(null), 'unknown'); assert.equal(F.distBand(120), 'over 100 m'); assert.equal(F.accBand(25), '10-25 m');
+});
+
+test('times: the city\'s are New York wall-clock, the phone\'s UTC; minutes print plainly', () => {
+  assert.equal(F.ms('2026-11-20T10:41:00'), Date.parse('2026-11-20T15:41:00Z'));
+  assert.equal(F.ms('2026-07-20T10:41:00'), Date.parse('2026-07-20T14:41:00Z'), 'summer time');
+  assert.equal(F.ms(SENT), Date.parse(SENT));
+  assert.equal(F.fmtMin(0.4), 'under a minute'); assert.equal(F.fmtMin(1), '1 minute'); assert.equal(F.fmtMin(65), '1 hour 5 minutes'); assert.equal(F.fmtMin(600), '10 hours'); assert.equal(F.fmtMin(3000), '2 days');
+  assert.equal(F.fmtAt('2026-11-20T10:41:00'), 'Fri Nov 20, 10:41 AM');
+  assert.equal(F.clockWords({ offsetMs: -4200 }), 'the phone was 4 s slow');
+});
+
+test('a saved copy (lib/backup.js) still imports a report with follow-up fields and new re-check fields', async () => {
+  const B = require('../../lib/backup.js');
+  const r = readyReport(); r.follow.record = { madeAt: after(27), covers: { first: [[0.1, 0.1, 0.2, 0.2]] } };
+  const s = B.sanitize(JSON.parse(JSON.stringify(r)));
+  assert.equal(s.rechecks[0].seen, 'there'); assert.equal(s.rechecks[0].clock.offsetMs, 800); assert.deepEqual(s.follow.record.covers.first, [[0.1, 0.1, 0.2, 0.2]]);
+  assert.equal(F.evaluate(s, { now: after(27) }).id, 'ready');
+});

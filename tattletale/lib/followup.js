@@ -1,0 +1,619 @@
+/* TattleTale NYC: "Closed, and still there". The follow-up rules: after a report goes to 311, what the city's data
+   says about it, whether a later look at the same spot (a photo, or "it's gone") says something about NYPD's closing,
+   and the words for all of it. Pure functions only (no DOM, no network, no clock but the `now` passed in).
+   A classic script: window.TTFollow in the browser, module.exports under Node (tools/tests).
+
+   What the app can know, and so all any sentence here may claim:
+   - when the rider sent it (the phone's clock), and where (the phone's GPS, with its accuracy);
+   - a row in NYC Open Data's 311 table that is matched to the report by time and place only (a 311 number is not the
+     table's key), with the city's logged time, closing time and closing words;
+   - later looks at the same spot: the time, the place, what the rider saw, and the plate the app read.
+   The city does not publish whether or when an officer came. Nothing here says it did or did not. */
+(function (root) {
+  'use strict';
+  const R = typeof module === 'object' && module.exports ? require('./report.js') : root.TTReport;
+  const FORMAT = 'tattletale-pool', VERSION = 1;
+
+  // ---------- thresholds (each one's reason is in tt-follow/FINDINGS.md) ----------
+  // The city's table is refreshed once a day and runs about a day behind (seen once: a complaint appears 20 to 44
+  // hours after it is made). So: no look before 20 hours, then at most one a day, a handful per visit.
+  // "Never published": looked on two different days, the last at least 72 hours after sending, and nothing there.
+  const CITY = { firstH: 20, everyH: 20, finalH: 72, neverDays: 2, stopDays: 14, radiusM: 150, perVisit: 3 };
+  // a match by time and place is strong when it is the only candidate, logged within 30 minutes and 60 m of the send
+  const MATCH = { strongMin: 30, strongM: 60, beforeMin: 15 };
+  // the same spot: two GPS points no further apart than their two accuracies added, at least 15 m, at most 50 m
+  const SPOT = { floorM: 15, capM: 50, unknownAccM: 25 };
+  // a later look counts against the closing when it is after it, and at most 3 hours after (within 1 hour is best)
+  const AFTER = { closeMin: 60, maxMin: 180 };
+  // the one-line offer on the Report screen: reports sent in the last 24 hours, not again within 30 minutes
+  const OFFER = { hours: 24, againMin: 30, maxAccM: 50 };
+  // the phone's clock against a web server, and the camera's own time against the phone's
+  const CLOCK = { okS: 30, badS: 120 }, EXIF_AGREE_S = 120, RIDER_DIFF_MIN = 5;
+
+  // ---------- NYPD's closing labels (TTReport.bucket) ----------
+  // A car still parked at the spot after the closing contradicts these three: "observed no criminal violation upon
+  // their arrival" / "no evidence of a criminal violation at that time", "police action was not necessary", and
+  // "the condition was corrected without the need to issue a summons".
+  const CONTRADICTED = ['Gone when police came', 'Police said no action needed', 'Moved along, no ticket'];
+  // these closings already did something about the car: there is nothing for a later photo to show
+  const DONE = ['Ticketed', 'Towed', 'Arrest'];
+  // the rest say nothing a later photo could contradict (each sentence says why)
+  const UNCLEAR_WHY = {
+    'Sent to another agency': 'NYPD closed it as not its to handle. A later photo of the car says nothing against that.',
+    'Reviewed, no details': "NYPD's details for this closing are not in the city's open data, so there is nothing a photo could contradict.",
+    'Report prepared': 'NYPD says it prepared a report. A later photo of the car does not contradict that.',
+    'Could not get in': 'NYPD says officers could not get in, which is about a building, not a parked car. A later photo does not contradict it.',
+    'Other': "The city's words do not say what NYPD found, so a later photo contradicts nothing.",
+    'Closed, no detail': 'The city gives no closing words, so a later photo contradicts nothing.',
+  };
+  const labelKind = l => (CONTRADICTED.includes(l) ? 'contradicted' : DONE.includes(l) ? 'done' : 'unclear');
+  // the city's words in a short phrase that claims no more than they do
+  function closingPhrase(label, words) {
+    const w = String(words || '');
+    if (label === 'Gone when police came') return /upon their arrival/i.test(w) ? 'no violation observed on arrival' : /no evidence/i.test(w) ? 'no evidence of a violation at that time' : 'gone when police came';
+    if (label === 'Police said no action needed') return 'police action not necessary';
+    if (label === 'Moved along, no ticket') return 'condition corrected without a summons';
+    return String(label || 'closed').toLowerCase();
+  }
+
+  // ---------- times: the city's are New York wall-clock strings, the phone's are UTC ISO ----------
+  const ms = x => {
+    if (x == null || x === '') return NaN;
+    if (typeof x === 'number') return x;
+    if (x instanceof Date) return +x;
+    const s = String(x);
+    if (/(Z|[+-]\d\d:?\d\d)$/i.test(s)) return Date.parse(s);
+    return /^\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d)?)?/.test(s) ? +R.fromLocalInput(s.slice(0, 19)) : NaN;
+  };
+  const iso = t => new Date(ms(t)).toISOString();
+  const NY = o => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', ...o });
+  const F_AT = NY({ weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const F_DAY = NY({ weekday: 'short', month: 'short', day: 'numeric' });
+  const F_CLOCK = NY({ hour: 'numeric', minute: '2-digit' });
+  const fmtAt = t => (isFinite(ms(t)) ? F_AT.format(new Date(ms(t))).replace(',', '') : ''); // "Fri Nov 20, 10:41 AM"
+  const fmtDay = t => (isFinite(ms(t)) ? F_DAY.format(new Date(ms(t))).replace(',', '') : ''); // "Fri Nov 20"
+  const fmtClock = t => (isFinite(ms(t)) ? F_CLOCK.format(new Date(ms(t))) : '');
+  const nyDay = t => R.toLocalInput(new Date(ms(t))).slice(0, 10);
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  // minutes, as the record prints them: "23 minutes", "1 hour 5 minutes", "2 days"
+  function fmtMin(m) {
+    if (!isFinite(m)) return '';
+    m = Math.max(0, Math.round(m));
+    if (m < 1) return 'under a minute';
+    if (m < 60) return plural(m, 'minute', 'minutes');
+    if (m < 48 * 60) { const h = Math.floor(m / 60), r = m % 60; return plural(h, 'hour', 'hours') + (r && h < 10 ? ' ' + plural(r, 'minute', 'minutes') : ''); }
+    return plural(Math.round(m / 1440), 'day', 'days');
+  }
+  const minsBetween = (a, b) => (ms(b) - ms(a)) / 60e3;
+  const sentMs = r => ms(r.sentAt || r.createdAt);
+
+  // ---------- places ----------
+  const num = x => (x == null || x === '' || !isFinite(+x) ? null : +x);
+  const hasPt = p => !!p && num(p.lat) != null && num(p.lon) != null;
+  const metres = (a, b) => (hasPt(a) && hasPt(b) ? R.metersBetween({ lat: +a.lat, lon: +a.lon }, { lat: +b.lat, lon: +b.lon }) : null);
+  const accOf = a => { const v = num(a); return v != null && v > 0 ? v : null; };
+  // two points are the same spot when they are no further apart than their accuracies allow, within 15 to 50 m
+  const spotLimit = (a1, a2) => Math.min(SPOT.capM, Math.max(SPOT.floorM, (accOf(a1) ?? SPOT.unknownAccM) + (accOf(a2) ?? SPOT.unknownAccM)));
+  function spotOf(r, k) {
+    if (!hasPt(r)) return { known: false, why: 'report' };
+    if (!hasPt(k)) return { known: false, why: 'look' };
+    const d = metres(r, k), limit = spotLimit(r.acc, k.acc), a1 = accOf(r.acc), a2 = accOf(k.acc);
+    return { known: true, d, limit, same: d <= limit, acc1: a1, acc2: a2, coarse: (a1 ?? SPOT.unknownAccM) + (a2 ?? SPOT.unknownAccM) > SPOT.capM };
+  }
+  // the place as a block: street and cross streets or the corner, and the borough; never a house number
+  function placeBlock(r) {
+    const w = R.where({ ...r, houseNumber: '' });
+    if (w) return w;
+    return R.titleCase(r.borough || '') || 'New York City';
+  }
+
+  // ---------- plates ----------
+  const normPlate = p => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  // same / other / unread (the later photo) / nofirst (the report has none)
+  function plateOf(r, k) { const a = normPlate(r.plate), b = normPlate(k && k.plate); if (!b) return 'unread'; if (!a) return 'nofirst'; return a === b ? 'same' : 'other'; }
+
+  // ---------- later looks at the spot (rechecks[]) ----------
+  // seen: 'there' (the car was still there), 'gone', 'unsure' (could not tell). Re-checks saved before this field
+  // existed came from "Still there? Take a photo", so a photo counts as 'there'.
+  const SEEN = ['there', 'gone', 'unsure'];
+  const seenOf = k => (k && SEEN.includes(k.seen) ? k.seen : k && (k.photo || k.thumb) ? 'there' : 'unsure');
+  const looksOf = r => (r.rechecks || []).map((k, i) => ({ i, k, at: ms(k.at), seen: seenOf(k) })).filter(x => isFinite(x.at)).sort((a, b) => a.at - b.at);
+
+  // ---------- the city's record ----------
+  const follow = r => r.follow || {};
+  const ensure = r => (r.follow = r.follow && typeof r.follow === 'object' ? r.follow : { v: VERSION });
+  function checksOf(r) {
+    const list = (follow(r).checks || []).filter(x => x && isFinite(ms(x.at))).map(x => ({ at: ms(x.at), n: +x.n || 0 }));
+    // a report checked by the app before this module: one look, with whatever it found
+    if (!list.length && r.cityCheckedAt && isFinite(ms(r.cityCheckedAt))) list.push({ at: ms(r.cityCheckedAt), n: r.city ? 1 : 0, legacy: true });
+    return list.sort((a, b) => a.at - b.at);
+  }
+  // the illegal-parking complaints the search returned, nearest in time and place first (20 m counts like a minute)
+  function candidates(rows, r) {
+    const s = sentMs(r);
+    return (rows || []).filter(x => x && x.unique_key).map(x => {
+      const c = R.cityRecord(x, 'time-place'), m = metres(r, c);
+      c.mins = Math.round((ms(c.created) - s) / 6e3) / 10; c.m = m == null ? null : Math.round(m);
+      return c;
+    }).sort((a, b) => (Math.abs(a.mins) + (a.m ?? 300) / 20) - (Math.abs(b.mins) + (b.m ?? 300) / 20));
+  }
+  // what one look at the city's table found: kept on the report so the state survives a restart
+  function applyCheck(r, rows, at) {
+    const f = ensure(r), cands = candidates(rows, r);
+    f.checks = [...(f.checks || []), { at: iso(at), n: cands.length }].slice(-12);
+    f.cands = cands.slice(0, 10);
+    if (f.pick) { const c = cands.find(x => x.key === f.pick); if (c) r.city = { ...c, match: 'rider' }; }
+    else if (r.city && r.city.match === 'sr') { /* matched by number by an old release: leave it */ }
+    else if (cands.length === 1) r.city = { ...cands[0], match: 'time-place' };
+    else delete r.city; // none, or several: the rider says which is theirs
+    r.cityCheckedAt = iso(at);
+    return r;
+  }
+  // the rider says which candidate is theirs (after comparing it with their 311 number on 311's status page)
+  function choose(r, key) {
+    const c = (follow(r).cands || []).find(x => String(x.key) === String(key)) || (r.city && String(r.city.key) === String(key) ? r.city : null);
+    if (!c) return false;
+    ensure(r).pick = String(key); r.city = { ...c, match: 'rider' };
+    return true;
+  }
+  function minsAfterSend(r, c) { const v = minsBetween(sentMs(r), c.created); return isFinite(v) ? Math.round(v * 10) / 10 : null; }
+  function matchOf(r) {
+    const c = r.city, cands = follow(r).cands || [], checked = (follow(r).checks || []).length > 0;
+    if (c && (c.match === 'rider' || c.match === 'sr')) return { kind: 'rider', n: checked ? cands.length : null, cand: c, strong: true };
+    if (c) {
+      const n = checked ? cands.length : null, mins = minsAfterSend(r, c), m = metres(r, c);
+      const strong = n === 1 && mins != null && mins >= -MATCH.beforeMin && mins <= MATCH.strongMin && m != null && m <= MATCH.strongM;
+      return { kind: 'time-place', n, cand: c, strong, mins, m: m == null ? null : Math.round(m) };
+    }
+    if (cands.length > 1) return { kind: 'ambiguous', n: cands.length, cands };
+    return { kind: 'none', n: checked ? cands.length : null };
+  }
+  function neverPublished(r) {
+    const cs = checksOf(r); if (!cs.length || r.city || cs.some(x => x.n > 0)) return false;
+    return new Set(cs.map(x => nyDay(x.at))).size >= CITY.neverDays && cs[cs.length - 1].at - sentMs(r) >= CITY.finalH * 36e5;
+  }
+  // the closing the app uses: the city's; or, until it arrives, the one the rider entered from 311's message
+  function closingOf(r) {
+    const c = r.city, rc = follow(r).riderClosed;
+    if (c && c.closed) {
+      const out = { at: ms(c.closed), src: 'city', label: c.result, words: c.resolution || '', key: c.key };
+      if (rc && rc.at && isFinite(ms(rc.at))) {
+        const diff = (ms(rc.at) - out.at) / 60e3;
+        if (Math.abs(diff) > RIDER_DIFF_MIN) out.note = `You entered ${fmtAt(rc.at)} from 311's message; the city's record says ${fmtAt(c.closed)}, ${fmtMin(Math.abs(diff))} ${diff > 0 ? 'earlier' : 'later'}. The city's time is used.`;
+      }
+      return out;
+    }
+    if (rc && rc.at && isFinite(ms(rc.at))) return { at: ms(rc.at), src: 'rider', label: rc.result || (rc.text ? R.bucket(rc.text, 'Closed') : 'Closed, no detail'), words: rc.text || '', key: c ? c.key : '' };
+    return null;
+  }
+  // a rider's note of 311's closing message: the time they entered (New York time) and, if pasted, 311's words
+  function riderClosed(r, at, text, result, enteredAt) {
+    const local = String(at || '').slice(0, 19); if (!isFinite(ms(local))) return false;
+    ensure(r).riderClosed = { at: local, text: String(text || '').slice(0, 1000), result: result || (text ? R.bucket(text, 'Closed') : 'Gone when police came'), enteredAt: iso(enteredAt || Date.now()) };
+    return true;
+  }
+
+  // ---------- when to look at the city's table ----------
+  function nextCheckAt(r, now) {
+    if (!r || r.kind === 'idling' || !R.isSent(r) || !hasPt(r) || !R.VMAP[r.violation]) return null;
+    const s = sentMs(r); if (!isFinite(s) || ms(now) - s > CITY.stopDays * 864e5) return null;
+    const cs = checksOf(r), last = cs[cs.length - 1], c = r.city;
+    // a closed row stops changing once it is the rider's, or once the search window is complete (72 hours on)
+    if (c && c.closed && (c.match === 'rider' || c.match === 'sr' || (last && last.at - s >= CITY.finalH * 36e5))) return null;
+    if (neverPublished(r) && ms(now) - s > 7 * 864e5) return null;
+    const first = s + CITY.firstH * 36e5;
+    return last ? Math.max(first, last.at + CITY.everyH * 36e5) : first;
+  }
+  // which reports to look up on this visit: due ones, longest-waiting first, never more than a handful
+  function dueForCheck(reports, now) {
+    const t = ms(now);
+    return (reports || []).map(r => ({ r, at: nextCheckAt(r, t) })).filter(x => x.at != null && x.at <= t).sort((a, b) => a.at - b.at).slice(0, CITY.perVisit).map(x => x.r);
+  }
+  const queryUrl = r => R.nearestQueryUrl(r, { anyDescriptor: true, radius: CITY.radiusM });
+
+  // ---------- the later looks against the closing ----------
+  function looksAfter(r, closing) {
+    return looksOf(r).map(x => ({ ...x, afterMin: (x.at - closing.at) / 60e3, spot: spotOf(r, x.k), plate: plateOf(r, x.k) }));
+  }
+  // the look that makes the record: the first "still there" after the closing, within 3 hours, at the same spot, not a
+  // different plate, and with no "gone" before it (a car seen gone and then there may have left and come back)
+  function decide(r, closing) {
+    const all = looksAfter(r, closing), after = all.filter(x => x.afterMin > 0), inWin = after.filter(x => x.afterMin <= AFTER.maxMin);
+    const firstGone = inWin.find(x => x.seen === 'gone');
+    const ok = x => x.seen === 'there' && x.spot.known && x.spot.same && x.plate !== 'other';
+    const pick = inWin.find(x => ok(x) && !(firstGone && firstGone.at < x.at));
+    return { all, after, inWin, firstGone, pick };
+  }
+
+  // ---------- the state of one report, and what to say ----------
+  // ctx: { now, online }. -> { id, tone, title, lines: [[tone, text]], actions, closing, match, look, record, draft, ... }
+  function evaluate(r, ctx = {}) {
+    if (!r || r.kind === 'idling') return null;
+    const now = ctx.now != null ? ms(ctx.now) : Date.now(), online = ctx.online !== false;
+    const ev = { id: '', tone: 'warn', title: '', lines: [], actions: [], now, offline: !online, record: false, draft: false };
+    const say = (tone, text) => ev.lines.push([tone, text]);
+    if (!R.isTracked(r)) { ev.id = 'not-sent'; ev.title = 'Not sent to 311'; say('warn', 'Saved on this phone only. Nothing to follow until it is sent to 311.'); return ev; }
+    const s = sentMs(r), ago = fmtMin(minsBetween(s, now));
+    const cs = checksOf(r), last = cs[cs.length - 1];
+    if (!online) say('warn', `Offline. ${last ? `This is the city's data as checked ${fmtDay(last.at)}` : "The city's data has not been looked at yet"}. Looking again needs a connection; photos and records still work.`);
+    if (r.status === 'opened') {
+      ev.id = 'unconfirmed'; ev.title = 'Not confirmed as sent';
+      say('warn', `${r.channel === 'web' ? 'The 311 website was opened' : 'Messages was opened'} ${ago} ago, but the app cannot see whether it went. If it did, tap "I sent it" or paste the 311 number, and the app will look for it in the city's data.`);
+      return withActions(ev, r, null);
+    }
+    if (!hasPt(r)) {
+      ev.id = 'no-point'; ev.title = 'No GPS point';
+      say('warn', "This report has no GPS point, so the app cannot find it in the city's data, which it matches by time and place. Compare it on 311's status page with your 311 number.");
+      return ev;
+    }
+    const match = ev.match = matchOf(r), closing = ev.closing = closingOf(r), c = r.city;
+    if (match.kind === 'rider') say('ok', `City row ${c.key}: you said this is yours.`);
+    else if (match.kind === 'time-place') say(match.strong ? 'ok' : 'warn', matchLine(match));
+    if (!closing) {
+      if (match.kind === 'ambiguous') {
+        ev.id = 'ambiguous'; ev.title = 'Which complaint is yours?';
+        say('warn', `The city logged ${match.n} illegal-parking complaints within ${CITY.radiusM} m of here in the hours after you sent this. 311 numbers are not in the city's data, so the app cannot tell which is yours. Look up your 311 number on 311's status page and compare the address and status, then pick yours below.`);
+        ev.actions.push('pick'); return withActions(ev, r, null);
+      }
+      if (match.kind === 'none') {
+        if (neverPublished(r)) {
+          ev.id = 'never-published'; ev.tone = 'bad'; ev.title = '311 never published it';
+          const days = [...new Set(cs.map(x => fmtDay(x.at)))];
+          say('bad', `The city's data was looked at on ${days.length} different days (${days.join(', ')}), the last ${fmtMin(minsBetween(s, last.at))} after you sent it, and holds no illegal-parking complaint of any kind within ${CITY.radiusM} m of here in the 6 hours after.`);
+          say('warn', "That can mean 311 did not file it as a service request, filed it at another place or time, or it was never sent. Look up your 311 number on 311's status page: if it shows an address and a status, compare them; if it shows nothing, the number may be mistyped.");
+          return withActions(ev, r, null);
+        }
+        const nextAt = nextCheckAt(r, now);
+        if (!last || now < s + CITY.firstH * 36e5) {
+          ev.id = 'wait-city'; ev.title = 'Waiting for the city to publish it';
+          say('warn', `Sent ${ago} ago. The city publishes complaints once a day, about a day behind, so it will not be there before ${fmtAt(s + CITY.firstH * 36e5)}. The app looks then.`);
+        } else {
+          ev.id = 'not-yet'; ev.title = 'Not in the city\'s data yet';
+          say('warn', `Not in the city's data when looked at ${fmtAt(last.at)}. It is published once a day, about a day behind${nextAt ? `: the app looks again after ${fmtAt(nextAt)}` : ''}.`);
+        }
+        if (!String(r.ref || '').trim()) say('warn', "Paste your 311 number when you have it: on 311's status page it shows the address and status to compare with the city's row.");
+        return withActions(ev, r, null);
+      }
+      // matched, not closed
+      ev.id = 'open'; ev.title = 'Logged, not closed yet';
+      say('ok', `311 logged it ${fmtAt(c.created)}${c.precinct ? `, for ${precinctName(c.precinct)}` : ''}.`);
+      say('warn', `NYPD had not closed it in the city's data${last ? ` as looked at ${fmtAt(last.at)}` : ''}. The data runs about a day behind.`);
+      const seenAfter = looksOf(r).filter(x => x.seen === 'there' && x.at > ms(c.created));
+      if (seenAfter.length) { const x = seenAfter[seenAfter.length - 1]; say('ok', `Your look at ${fmtAt(x.at)} saw the car ${fmtMin(minsBetween(c.created, x.at))} after 311 logged it.`); }
+      else if (minsBetween(s, now) <= OFFER.hours * 60) say('warn', `A photo now would show the car ${fmtMin(minsBetween(c.created, now))} after 311 logged it.`);
+      return withActions(ev, r, null);
+    }
+    // a closing is known: the city's, or the one the rider entered
+    ev.draft = closing.src === 'rider';
+    const phrase = closingPhrase(closing.label, closing.words);
+    say(closing.src === 'city' ? 'ok' : 'warn', closing.src === 'city'
+      ? `NYPD closed it ${fmtAt(closing.at)}${c && c.created ? `, ${fmtMin(minsBetween(c.created, closing.at))} after 311 logged it` : ''}: "${closing.label}".`
+      : `You entered that 311 said it was closed ${fmtAt(closing.at)} ("${closing.label}"). The city has not published its closing yet, so anything made from this is a draft.`);
+    if (closing.note) say('warn', closing.note);
+    const kind = labelKind(closing.label);
+    if (kind === 'done') { ev.id = 'closed-done'; ev.tone = 'ok'; ev.title = `Closed: ${closing.label}`; say('ok', `NYPD's closing says it acted (${closing.label.toLowerCase()}). Nothing for a later photo to prove.`); return ev; }
+    if (kind === 'unclear') { ev.id = 'closed-unclear'; ev.title = `Closed: ${closing.label}`; say('warn', UNCLEAR_WHY[closing.label] || UNCLEAR_WHY.Other); return ev; }
+    const d = decide(r, closing), sinceClose = minsBetween(closing.at, now), worth = sinceClose <= AFTER.maxMin;
+    const photoNow = worth ? `A photo now, ${fmtMin(sinceClose)} after the closing, would still count.` : `It is now ${fmtMin(sinceClose)} after the closing. A photo now would show the spot today, not at the closing: over ${AFTER.maxMin / 60} hours the car could have left and come back, so the app makes no record from it.`;
+    ev.worth = worth;
+    if (d.pick) {
+      ev.id = 'ready'; ev.tone = 'bad'; ev.title = 'Closed, and still there'; ev.record = true; ev.look = d.pick;
+      say('bad', lookLine(r, d.pick, closing));
+      ev.headline = headline(r, ev);
+      ev.actions.push('record');
+      return ev;
+    }
+    const after = d.after, inWin = d.inWin;
+    if (d.firstGone && !inWin.some(x => x.seen === 'there' && x.at < d.firstGone.at)) {
+      const later = inWin.find(x => x.seen === 'there' && x.at > d.firstGone.at);
+      if (later) { ev.id = 'came-back'; ev.title = 'Gone, then there again'; say('warn', `You saw the spot empty ${fmtAt(d.firstGone.at)} and the car there ${fmtAt(later.at)}. It may have left and come back, so the app makes no record.`); return ev; }
+      ev.id = 'gone-after'; ev.tone = 'ok'; ev.title = 'Gone after the closing';
+      say('ok', `You looked ${fmtAt(d.firstGone.at)}, ${fmtMin(d.firstGone.afterMin)} after the closing, and the car was gone. That agrees with the city's closing; there is no record to make. It still counts in your re-checks.`);
+      return ev;
+    }
+    const there = inWin.filter(x => x.seen === 'there');
+    if (there.some(x => x.spot.known && x.spot.same && x.plate === 'other')) {
+      const x = there.find(y => y.plate === 'other');
+      ev.id = 'other-plate'; ev.title = 'A different plate'; say('warn', `Your photo ${fmtAt(x.at)} is at the spot after the closing, but the app read a different plate in it. It may be another car or a misread, so the app makes no record from it.`);
+      say('warn', photoNow); return withActions(ev, r, closing);
+    }
+    if (there.length) {
+      const x = there[0];
+      ev.id = 'elsewhere'; ev.title = 'Not the same spot';
+      say('warn', !x.spot.known ? `Your photo ${fmtAt(x.at)} has no location${x.spot.why === 'report' ? ' (nor does the report)' : ''}, so the app cannot say it shows the same spot.` : `Your photo ${fmtAt(x.at)} was taken ${Math.round(x.spot.d)} m from where you reported the car; the same spot means within ${Math.round(x.spot.limit)} m with these GPS readings.`);
+      say('warn', photoNow); return withActions(ev, r, closing);
+    }
+    const unsure = inWin.filter(x => x.seen === 'unsure');
+    if (unsure.length) { ev.id = 'unsure-seen'; ev.title = 'Could not tell'; say('warn', `You looked ${fmtAt(unsure[0].at)}, after the closing, and marked that you could not tell whether the car was still there.`); say('warn', photoNow); return withActions(ev, r, closing); }
+    const late = after.find(x => x.seen === 'there' && x.afterMin > AFTER.maxMin);
+    if (late) {
+      ev.id = 'late'; ev.title = 'Photo too long after the closing';
+      say('warn', `Your photo ${fmtAt(late.at)} was taken ${fmtMin(late.afterMin)} after the closing. It shows the spot then, not at the closing: over ${AFTER.maxMin / 60} hours the car could have left and come back, so the app makes no record from it.`);
+      return withActions(ev, r, closing);
+    }
+    const before = d.all.filter(x => x.afterMin <= 0 && x.seen === 'there');
+    if (before.length) {
+      const x = before[before.length - 1];
+      ev.id = 'photo-before'; ev.title = 'Your photo is from before the closing';
+      say('warn', `Your photo ${fmtAt(x.at)} shows the car ${fmtMin(minsBetween(s, x.at))} after you reported it, but NYPD closed it later, ${fmtMin(-x.afterMin)} after that photo. It shows the car before the closing, not after it.`);
+      say('warn', photoNow); return withActions(ev, r, closing);
+    }
+    ev.id = 'need-photo'; ev.title = 'No photo after the closing';
+    say('warn', 'No look at the spot after the closing yet: a photo from the same spot after the closing time is what shows whether the car was still there.');
+    say('warn', photoNow);
+    return withActions(ev, r, closing);
+  }
+  // the photo and "it's gone" buttons, when a look could still count
+  function withActions(ev, r, closing) {
+    const s = sentMs(r), open = !closing && minsBetween(s, ev.now) <= OFFER.hours * 60;
+    if ((closing && ev.worth) || open) { if (!ev.actions.includes('photo')) ev.actions.push('photo'); ev.actions.push('gone'); }
+    if (R.isSent(r) && hasPt(r) && !['never-published'].includes(ev.id)) ev.actions.push('check');
+    if (R.isSent(r) && !closing) ev.actions.push('closed311');
+    return ev;
+  }
+  const precinctName = p => { const n = String(p || '').match(/\d+/); if (!n) return ''; const v = +n[0], t = v % 100 >= 11 && v % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[v % 10] || 'th'); return `the ${v}${t} Precinct`; };
+  function matchLine(m) {
+    const c = m.cand, at = `${m.mins != null ? `${fmtMin(Math.abs(m.mins))} ${m.mins < 0 ? 'before' : 'after'} you sent it` : 'near the time you sent it'}${m.m != null ? `, ${m.m} m away` : ''}`;
+    if (m.n == null) return `Possible match, not confirmed: city row ${c.key}, the nearest illegal-parking complaint in time (looked up by an older version of the app). Compare it with your 311 number on 311's status page.`;
+    if (m.strong) return `Possible match, not confirmed: city row ${c.key} is the only illegal-parking complaint the city logged within ${CITY.radiusM} m in that time, ${at}. 311 numbers are not in the city's data; compare it on 311's status page.`;
+    return `Possible match, not confirmed: city row ${c.key}, the only illegal-parking complaint within ${CITY.radiusM} m in that time, logged ${at}. Compare it with your 311 number on 311's status page.`;
+  }
+  function lookLine(r, x, closing) {
+    const plate = x.plate === 'same' ? 'the same plate read' : x.plate === 'unread' ? 'the plate could not be read in it' : x.plate === 'nofirst' ? 'no plate on the report to compare' : '';
+    return `Your photo ${fmtAt(x.at)}, ${fmtMin(x.afterMin)} after the closing, at the same spot (${Math.round(x.spot.d)} m from the report)${plate ? `, ${plate}` : ''}.`;
+  }
+
+  // ---------- the finding, in words ----------
+  // "NYPD closed this complaint as 'no violation observed on arrival'. 23 minutes later the car was still there."
+  function headline(r, ev) {
+    const cl = ev.closing, x = ev.look; if (!cl || !x) return '';
+    const phrase = closingPhrase(cl.label, cl.words), gap = fmtMin(x.afterMin);
+    const car = x.plate === 'same' ? 'the car was still there' : 'a car was still parked at the same spot';
+    const tail = x.plate === 'unread' ? ' (its plate could not be read in that photo)' : x.plate === 'nofirst' ? ' (the first photo has no plate to compare)' : '';
+    if (cl.src === 'rider') return `Draft: the rider says 311 reported this complaint closed as "${phrase}". ${cap(gap)} later ${car}${tail}. The city has not published the closing yet.`;
+    const pre = ev.match && ev.match.kind === 'time-place' ? 'Possible match: ' : '';
+    return `${pre}NYPD closed ${pre ? 'the' : 'this'} complaint as "${phrase}". ${cap(gap)} later ${car}${tail}.`;
+  }
+  const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+  // ---------- how strong is one record? Named reasons, never a hidden score ----------
+  // rec: what the record maker measured: { reads: { first: {plate, sure}, second: {plate, sure} }, firstPhoto }
+  // Each reason: { code, level: 'ok' | 'minor' | 'major', text }. strong = all ok; weak = any major; else fair.
+  function grade(r, ev, rec = {}) {
+    const out = [], add = (code, level, text) => out.push({ code, level, text });
+    const m = ev.match || { kind: 'none' }, cl = ev.closing, x = ev.look, k = x ? x.k : {};
+    if (m.kind === 'rider') add('match-rider', 'ok', 'You picked this city row as yours.');
+    else if (m.kind === 'time-place' && m.strong) add('match-only-close', 'ok', `The only illegal-parking complaint the city logged within ${CITY.radiusM} m in that time, ${fmtMin(Math.abs(m.mins))} ${m.mins < 0 ? 'before' : 'after'} the report and ${m.m} m away.`);
+    else if (m.kind === 'time-place' && m.n == null) add('match-unknown', 'minor', 'Matched by time and place by an older version of the app, which did not count the other candidates.');
+    else if (m.kind === 'time-place') add('match-only-far', 'minor', `The only candidate, but logged ${m.mins != null ? fmtMin(Math.abs(m.mins)) + (m.mins < 0 ? ' before' : ' after') + ' the report' : 'at an unknown time'}${m.m != null ? ` and ${m.m} m away` : ''}.`);
+    else add('match-none', 'major', 'No city row is matched yet.');
+    if (cl && cl.src === 'rider') add('closing-rider', 'minor', "Closing time entered by the rider from 311's message; the city has not published it yet.");
+    if (cl && labelKind(cl.label) === 'contradicted') add('label', 'ok', `NYPD's closing words ("${closingPhrase(cl.label, cl.words)}") are contradicted by a parked car.`);
+    if (x && x.spot && x.spot.known) {
+      const a1 = x.spot.acc1, a2 = x.spot.acc2, d = Math.round(x.spot.d);
+      if (a1 == null || a2 == null) add('gps-acc-unknown', 'minor', `Second photo ${d} m from the report's point; ${a1 == null && a2 == null ? 'neither point' : a1 == null ? "the report's point" : "the photo's point"} recorded no GPS accuracy.`);
+      else if (Math.max(a1, a2) > SPOT.capM) add('gps-coarse', 'minor', `Second photo ${d} m from the report's point, but the GPS was only good to ±${Math.round(Math.max(a1, a2))} m.`);
+      else add('spot-ok', 'ok', `Second photo ${d} m from the report's point (GPS ±${Math.round(a1)} m and ±${Math.round(a2)} m).`);
+    }
+    const reads = rec.reads || {}, p1 = reads.first || { plate: r.plate, sure: null }, p2 = reads.second || { plate: k.plate, sure: k.plateSure ?? null };
+    const n1 = normPlate(p1.plate), n2 = normPlate(p2.plate);
+    if (!n2) add('plate-unread-2', 'major', 'The plate could not be read in the second photo.');
+    else if (!n1) add('plate-unread-1', 'major', 'The plate could not be read in the first photo.');
+    else if (n1 !== n2) add('plate-differs', 'major', 'The app read different plates in the two photos.');
+    else if (p1.sure === true && p2.sure === true) add('plate-both-sure', 'ok', 'The same plate was read in both photos, by both of the app\'s readers.');
+    else add('plate-unsure', 'minor', `The same plate was read in both photos, but the readers did not both agree on it in ${p1.sure === true ? 'the second' : p2.sure === true ? 'the first' : 'either'} photo.`);
+    if (rec.firstPhoto === false || (rec.firstPhoto == null && !r.photoKept)) add('first-photo-missing', 'minor', 'No first photo was kept on the phone.');
+    if (x) {
+      const exif = ms(k.exifAt), phone = ms(k.phoneAt);
+      if (k.timeSource === 'exif' && isFinite(exif) && isFinite(phone)) {
+        const dS = Math.abs(phone - exif) / 1e3;
+        if (dS <= EXIF_AGREE_S) add('time-exif', 'ok', `The camera's own time in the photo agrees with the phone's clock (${Math.round(dS)} s apart).`);
+        else add('time-exif-differs', 'major', `The camera's time in the photo and the phone's clock differ by ${fmtMin(dS / 60)}.`);
+      } else add('time-phone', 'minor', "The photo carries no camera time; the phone's clock when the photo came back to the app was used.");
+      const ck = k.clock;
+      if (ck && isFinite(+ck.offsetMs)) {
+        const off = Math.abs(+ck.offsetMs) / 1e3;
+        add(off <= CLOCK.okS ? 'clock-ok' : off <= CLOCK.badS ? 'clock-off' : 'clock-wrong', off <= CLOCK.okS ? 'ok' : off <= CLOCK.badS ? 'minor' : 'major', `The phone's clock was checked against a web server ${fmtAt(ck.at)}: ${clockWords(ck)}.`);
+      } else add('clock-unchecked', 'minor', "The phone's clock was not checked against a server when the photo was taken.");
+      add(x.afterMin <= AFTER.closeMin ? 'gap-close' : 'gap-later', x.afterMin <= AFTER.closeMin ? 'ok' : 'minor', x.afterMin <= AFTER.closeMin ? `Taken ${fmtMin(x.afterMin)} after the closing.` : `Taken ${fmtMin(x.afterMin)} after the closing: long enough for the car to have left and come back.`);
+    }
+    const g = out.some(o => o.level === 'major') ? 'weak' : out.some(o => o.level === 'minor') ? 'fair' : 'strong';
+    return { grade: g, reasons: out };
+  }
+  // "1 s apart", "phone 40 s fast"
+  function clockWords(ck) {
+    const s = Math.round(+ck.offsetMs / 1e3);
+    if (Math.abs(s) <= 1) return '1 s apart or less';
+    return `the phone was ${Math.abs(s)} s ${s > 0 ? 'fast' : 'slow'}`;
+  }
+
+  // ---------- the record's facts and its three lines (what it shows, what it rests on, what it does not show) ----------
+  // extra: { reads, firstPhoto, withRef, covers: { first, second } (true when the picture is in), context: { precinct, minute } }
+  function recordFacts(r, ev, extra = {}) {
+    if (!ev || !ev.record) return null;
+    const cl = ev.closing, x = ev.look, k = x.k, c = r.city || null, g = grade(r, ev, extra), v = R.VMAP[r.violation];
+    const key = c && c.key ? String(c.key) : '';
+    const reads = extra.reads || {}, n1 = normPlate((reads.first || { plate: r.plate }).plate), n2 = normPlate((reads.second || { plate: k.plate }).plate);
+    const plateLine = n1 && n2 && n1 === n2 ? 'Same plate read in both photos, hidden here.' : !n2 ? 'The plate could not be read in the second photo.' : !n1 ? 'The plate could not be read in the first photo.' : 'The app read different plates in the two photos.';
+    const accTxt = [x.spot.acc1, x.spot.acc2].every(a => a != null) ? `GPS ±${Math.round(x.spot.acc1)} m and ±${Math.round(x.spot.acc2)} m` : 'GPS accuracy not recorded for every point';
+    const ck = k.clock && isFinite(+k.clock.offsetMs) ? k.clock : null;
+    const clockLine = ck ? `Phone clock checked against a web server ${fmtAt(ck.at)}: ${clockWords(ck)}.` : 'Phone clock not checked against a server.';
+    const facts = {
+      headline: ev.headline,
+      draft: ev.draft ? "DRAFT: the closing time was entered by the rider from 311's message. The city has not published it yet." : '',
+      grade: g.grade, reasons: g.reasons,
+      place: placeBlock(r),
+      reported: `${v ? v.label : 'Illegal parking'}, sent to 311 ${fmtAt(r.sentAt || r.createdAt)}.`,
+      logged: c && c.created ? `311 logged it ${fmtAt(c.created)}.` : '311 has not published this complaint yet.',
+      source: key ? `NYC Open Data, 311 Service Requests, unique key ${key}${ev.match && ev.match.kind === 'time-place' ? ' (a possible match by time and place)' : ' (chosen by the rider as theirs)'}.` : '',
+      ref: extra.withRef && String(r.ref || '').trim() ? `Rider's 311 number: ${String(r.ref).trim()}.` : '',
+      closed: cl.src === 'city' ? `NYPD closed it ${fmtAt(cl.at)}${c && c.created ? `, ${fmtMin(minsBetween(c.created, cl.at))} after 311 logged it` : ''}.` : `Closed ${fmtAt(cl.at)}, by the rider's note of 311's message (not yet published by the city).`,
+      words: cl.words ? `"${String(cl.words).trim()}"` : `(${cl.label})`,
+      photo1: `First photo: ${fmtAt(R.fromLocalInput(r.observedAt) || r.createdAt)}, when reported.`,
+      photo2: `Second photo: ${fmtAt(x.at)}, ${fmtMin(x.afterMin)} after the closing, ${Math.round(x.spot.d)} m from the first (${accTxt}).`,
+      plateLine, clockLine,
+      timeLine: k.timeSource === 'exif' ? "Second photo's time from the camera's own record." : "Second photo's time from the phone's clock (the photo carries none of its own).",
+      standing: 'A closing time is when NYPD entered a result. The city does not publish whether or when an officer came.',
+      footer: 'Made on the rider\'s phone by TattleTale NYC. Not checked by anyone else. Plates and faces are covered.',
+    };
+    facts.shows = `Shows: ${key ? `city row ${key}` : 'a complaint'} closed by NYPD ${fmtAt(cl.at)} as "${closingPhrase(cl.label, cl.words)}"${cl.src === 'rider' ? " (by the rider's note)" : ''}, and a photo ${fmtMin(x.afterMin)} later at the same spot${n1 && n1 === n2 ? ' with the same plate read' : ''}.`;
+    facts.restsOn = `Rests on: ${key ? `the city's public row (NYC Open Data, 311 Service Requests, unique key ${key})` : "the rider's note of 311's closing message"}; this phone's clock (${ck ? 'checked against a server' : 'not checked'}) and GPS; the app's plate read.`;
+    facts.notShown = `Does not show: whether or when an officer came; whether the car left and came back between the closing and the photo; ${ev.match && ev.match.kind === 'rider' ? "that the city row is the rider's own (the rider chose it after comparing)" : "that the city row is the rider's own complaint (it was matched by time and place)"}.`;
+    facts.context = [extra.context && extra.context.precinct ? precinctSentence(extra.context.precinct, c) : '', extra.context && extra.context.minute ? sameMinuteSentence(extra.context.minute) : ''].filter(Boolean);
+    facts.coverNote = extra.covers && (extra.covers.first === false || extra.covers.second === false) ? 'A photo is left out: plates and faces could not be covered on this phone.' : '';
+    return facts;
+  }
+
+  // ---------- context from the city's own data (D) ----------
+  const q = s => String(s || '').replace(/'/g, "''");
+  const BINS = [[5, '0-4'], [10, '5-9'], [30, '10-29'], [60, '30-59'], [120, '60-119'], [180, '120-179']];
+  const binExpr = () => `case(${BINS.map(([m, l]) => `${R.MINS_SQL}<${m},'${l}'`).join(',')},true,'180+')`;
+  const BIN_ORDER = [...BINS.map(b => b[1]), '180+'];
+  // how this precinct closed this kind of complaint over the last 12 months, by closing words and minutes to close
+  function precinctQueryUrl(c, now) {
+    if (!c || !c.precinct || !c.descriptor) return '';
+    const since = R.toLocalInput(new Date(ms(now) - 365 * 864e5)), b = binExpr();
+    const where = `complaint_type='Illegal Parking' AND descriptor='${q(c.descriptor)}' AND police_precinct='${q(c.precinct)}' AND created_date>'${since}' AND closed_date IS NOT NULL`;
+    return `${R.SODA}?$select=${encodeURIComponent(`resolution_description,${b} as bin,count(*) as n`)}&$where=${encodeURIComponent(where)}&$group=${encodeURIComponent(`resolution_description,${b}`)}&$limit=500`;
+  }
+  function parsePrecinct(rows) {
+    let total = 0; const bins = Object.fromEntries(BIN_ORDER.map(b => [b, 0])), labels = {};
+    for (const row of rows || []) {
+      const n = +row.n || 0; if (!n) continue; total += n;
+      if (row.bin in bins) bins[row.bin] += n;
+      const l = R.bucket(row.resolution_description, 'Closed'); labels[l] = (labels[l] || 0) + n;
+    }
+    let cum = 0, median = ''; for (const b of BIN_ORDER) { cum += bins[b]; if (!median && total && cum >= total / 2) median = b; }
+    return { total, f5: bins['0-4'], median, labels: Object.entries(labels).sort((a, b) => b[1] - a[1]) };
+  }
+  const pct = (a, n) => { const v = n ? 100 * a / n : 0; return v > 0 && v < 1 ? '<1' : v < 10 ? v.toFixed(1).replace(/\.0$/, '') : String(Math.round(v)); };
+  function precinctSentence(p, c) {
+    if (!p || !p.total) return '';
+    const who = precinctName(c && c.precinct) || 'this precinct', med = p.median === '180+' ? '3 hours or more' : p.median ? `${p.median.replace('-', ' to ')} minutes` : '';
+    const top = p.labels.slice(0, 4).map(([l, n]) => `${pct(n, p.total)}% ${l.toLowerCase()}`).join(', ');
+    return `In the 12 months before, ${who} closed ${p.total.toLocaleString('en-US')} "${c.descriptor}" complaints: ${pct(p.f5, p.total)}% within 5 minutes of 311 logging them${med ? `, half within ${med}` : ''}; ${top}. (NYC Open Data)`;
+  }
+  // the illegal-parking complaints in the same precinct whose closing was entered within 60 seconds of this one's
+  function sameMinuteQueryUrl(c) {
+    if (!c || !c.precinct || !c.closed) return '';
+    const t = ms(c.closed), a = R.toLocalInput(new Date(t - 60e3)), b = R.toLocalInput(new Date(t + 60e3));
+    const where = `complaint_type='Illegal Parking' AND police_precinct='${q(c.precinct)}' AND closed_date between '${a}' and '${b}'`;
+    return `${R.SODA}?$select=${encodeURIComponent('unique_key,closed_date,incident_address,intersection_street_1,intersection_street_2,latitude,longitude')}&$where=${encodeURIComponent(where)}&$limit=500`;
+  }
+  const addrOf = x => String(x.incident_address || (x.intersection_street_1 ? `${x.intersection_street_1} & ${x.intersection_street_2 || ''}` : '')).replace(/\s+/g, ' ').trim().toUpperCase();
+  function parseSameMinute(rows, c) {
+    const others = (rows || []).filter(x => x && String(x.unique_key) !== String(c.key));
+    const addrs = new Set(others.map(addrOf).filter(Boolean));
+    let maxM = null; for (const x of others) { const d = metres({ lat: x.latitude, lon: x.longitude }, c); if (d != null && (maxM == null || d > maxM)) maxM = d; }
+    return { others: others.length, addresses: addrs.size, maxM: maxM == null ? null : Math.round(maxM) };
+  }
+  function sameMinuteSentence(s) {
+    if (!s) return '';
+    if (!s.others) return 'No other illegal-parking complaint in this precinct had its closing entered within 60 seconds of this one. (NYC Open Data)';
+    const far = s.maxM == null ? '' : s.maxM >= 1000 ? ` up to ${(s.maxM / 1000).toFixed(1)} km from this one` : ` up to ${s.maxM} m from this one`;
+    return `NYPD's closing of this complaint was entered within 60 seconds of ${plural(s.others, 'other illegal-parking complaint', 'other illegal-parking complaints')} in the same precinct, at ${plural(s.addresses, 'address', 'addresses')}${far}. (NYC Open Data)`;
+  }
+
+  // ---------- the offer of a second look, on the Report screen ----------
+  // pos: the phone's fix now { lat, lon, acc }. -> { r, d, agoMin, limit } for the nearest report it applies to, or null
+  function offerFor(r, pos, now) {
+    if (!r || r.kind === 'idling' || !R.isTracked(r) || !hasPt(r) || follow(r).dismissed) return null;
+    const s = sentMs(r), age = minsBetween(s, now); if (!(age >= 0 && age <= OFFER.hours * 60)) return null;
+    const cl = closingOf(r), looks = looksOf(r);
+    if (cl) {
+      if (labelKind(cl.label) !== 'contradicted' || minsBetween(cl.at, now) > AFTER.maxMin) return null;
+      if (looks.some(x => x.at > cl.at && (x.seen === 'there' || x.seen === 'gone'))) return null;
+    } else if (looks.length && minsBetween(looks[looks.length - 1].at, now) < OFFER.againMin) return null;
+    const d = metres(r, pos), limit = spotLimit(r.acc, pos.acc);
+    return d != null && d <= limit ? { r, d: Math.round(d), agoMin: Math.round(age), limit } : null;
+  }
+  function nearbyOffer(reports, pos, now) {
+    if (!hasPt(pos) || !(accOf(pos.acc) != null && pos.acc <= OFFER.maxAccM)) return null;
+    let best = null; for (const r of reports || []) { const o = offerFor(r, pos, ms(now)); if (o && (!best || o.d < best.d)) best = o; }
+    return best;
+  }
+  const offerLine = o => `${placeBlock(o.r)}: you reported a car here ${fmtMin(o.agoMin)} ago. Still there?`;
+  const AFTER_SEND = "If NYPD closes it as gone, a photo from this same spot when you pass again is the proof: the app offers one when you are back here.";
+
+  // ---------- counting: records, and every later look after a closing (still there, gone, could not tell) ----------
+  function tally(reports, ctx = {}) {
+    const t = { reports: 0, sent: 0, ready: 0, waiting: 0, choose: 0, never: 0, open: 0, closed: 0, looks: { there: 0, gone: 0, unsure: 0 }, looksContradicted: { there: 0, gone: 0, unsure: 0 } };
+    for (const r of reports || []) {
+      if (!r || r.kind === 'idling') continue; t.reports++;
+      const ev = evaluate(r, ctx); if (!ev || ev.id === 'not-sent') continue;
+      t.sent++;
+      if (ev.id === 'ready') t.ready++;
+      else if (ev.id === 'ambiguous') t.choose++;
+      else if (ev.id === 'never-published') t.never++;
+      else if (ev.id === 'open') t.open++;
+      else if (['wait-city', 'not-yet'].includes(ev.id)) t.waiting++;
+      const cl = closingOf(r); if (!cl) continue;
+      t.closed++;
+      for (const x of looksAfter(r, cl)) {
+        if (!(x.afterMin > 0 && x.afterMin <= AFTER.maxMin) || (x.spot.known && !x.spot.same)) continue;
+        t.looks[x.seen]++; if (labelKind(cl.label) === 'contradicted') t.looksContradicted[x.seen]++;
+      }
+    }
+    return t;
+  }
+  // the line at the top of My reports. -> { tone, text } ('' text when there is nothing to say)
+  function summaryLine(reports, ctx = {}) {
+    const t = tally(reports, ctx), out = [];
+    if (!t.sent) return { tone: 'warn', empty: true, text: "No report has gone to 311 yet. Once one has, this page follows it: when NYPD closes it, the city's time and words appear here, and a look at the same spot afterwards shows whether the car was still there." };
+    if (t.ready) out.push(`${plural(t.ready, 'report', 'reports')}: NYPD closed it as gone or no action, and your later photo shows the car still there.`);
+    const n = t.looks.there + t.looks.gone + t.looks.unsure;
+    if (n) out.push(`${plural(n, 're-check', 're-checks')} within ${AFTER.maxMin / 60} hours after a closing: ${[t.looks.there && `${t.looks.there} still there`, t.looks.gone && `${t.looks.gone} gone`, t.looks.unsure && `${t.looks.unsure} could not tell`].filter(Boolean).join(', ')}.`);
+    if (t.choose) out.push(`${plural(t.choose, 'report needs', 'reports need')} you to pick its city row.`);
+    if (t.waiting) out.push(`${plural(t.waiting, 'report is', 'reports are')} waiting for the city's data.`);
+    if (t.never) out.push(`311 never published ${plural(t.never, 'report', 'reports')}.`);
+    return { tone: t.ready ? 'bad' : 'warn', text: out.join(' ') || 'Nothing new from the city.', tally: t };
+  }
+
+  // ---------- a row that can be pooled later (E): no plate, photo, face, name, 311 number or exact coordinates ----------
+  const band = (v, edges, unit) => { if (v == null || !isFinite(v)) return 'unknown'; for (let i = 0; i < edges.length; i++) if (v <= edges[i]) return `${i ? edges[i - 1] : 0}-${edges[i]} ${unit}`; return `over ${edges[edges.length - 1]} ${unit}`; };
+  const distBand = d => band(d, [15, 30, 50, 100], 'm');
+  const accBand = a => band(a, [10, 25, 50], 'm');
+  const localMin = t => (isFinite(ms(t)) ? R.toLocalInput(new Date(ms(t))).slice(0, 16) : '');
+  // one row per report with a closing and at least one look after it; ctx: { now, appVersion }
+  function poolRow(r, ctx = {}) {
+    if (!r || r.kind === 'idling') return null;
+    const ev = evaluate(r, ctx), cl = closingOf(r); if (!ev || !cl) return null;
+    const looks = looksAfter(r, cl).filter(x => x.afterMin > 0 && !(x.spot.known && !x.spot.same));
+    const rec = follow(r).record || null; if (!looks.length && !rec) return null;
+    const first = ev.look || looks[0] || null, c = r.city || {}, m = ev.match || matchOf(r);
+    const g = ev.record ? grade(r, ev, rec ? { reads: rec.reads, firstPhoto: rec.firstPhoto } : {}) : null;
+    const k = first ? first.k : {}, ck = k.clock && isFinite(+k.clock.offsetMs) ? k.clock : null;
+    const worstAcc = first && first.spot.known && first.spot.acc1 != null && first.spot.acc2 != null ? Math.max(first.spot.acc1, first.spot.acc2) : null;
+    const plate = first ? (first.plate === 'same' ? 'yes' : first.plate === 'other' ? 'no' : 'unreadable') : 'unreadable';
+    return {
+      format: FORMAT, version: VERSION, event: c.key ? `nyc-311/erm2-nwe9/${c.key}` : '', city_key: c.key ? String(c.key) : '',
+      descriptor: c.descriptor || (R.VMAP[r.violation] ? R.VMAP[r.violation].detail : ''), descriptor_2: c.descriptor2 || '',
+      precinct: (String(c.precinct || '').match(/\d+/) || [''])[0], borough: R.titleCase(r.borough || ''),
+      city_logged: c.created || '', city_closed: c.closed || '', closing_source: cl.src, closing_label: cl.label, closing_words: cl.words || '',
+      match: m.kind === 'rider' ? 'rider' : m.kind === 'time-place' ? 'time-place' : 'none', candidates: m.n == null ? '' : m.n,
+      seen: first ? first.seen : '', seen_at: first ? localMin(first.at) : '', seen_after_close_min: first ? Math.round(first.afterMin) : '',
+      distance_band: first && first.spot.known ? distBand(first.spot.d) : 'unknown', accuracy_band: accBand(worstAcc),
+      same_plate: plate, time_source: k.timeSource === 'exif' ? 'camera' : first ? 'phone' : '',
+      clock_checked: ck ? 'yes' : 'no', clock_offset_s: ck ? Math.round(+ck.offsetMs / 1e3) : '',
+      looks_after_close: looks.map(x => ({ seen: x.seen, after_min: Math.round(x.afterMin), distance_band: x.spot.known ? distBand(x.spot.d) : 'unknown' })),
+      grade: g ? g.grade : '', reasons: g ? g.reasons.map(x => `${x.level}:${x.code}`) : [],
+      record_made: !!(rec && rec.madeAt), sha256_record: rec && rec.hashes ? rec.hashes.record || '' : '',
+      sha256_photo1: rec && rec.hashes ? rec.hashes.first || '' : '', sha256_photo2: rec && rec.hashes ? rec.hashes.second || '' : '',
+      app: ctx.appVersion || '',
+    };
+  }
+  const POOL_COLS = ['format', 'version', 'event', 'city_key', 'descriptor', 'descriptor_2', 'precinct', 'borough', 'city_logged', 'city_closed', 'closing_source', 'closing_label', 'closing_words', 'match', 'candidates', 'seen', 'seen_at', 'seen_after_close_min', 'distance_band', 'accuracy_band', 'same_plate', 'time_source', 'clock_checked', 'clock_offset_s', 'looks_after_close', 'grade', 'reasons', 'record_made', 'sha256_record', 'sha256_photo1', 'sha256_photo2', 'app'];
+  function poolCSV(rows) {
+    const cell = v => { const s = Array.isArray(v) ? v.map(x => (typeof x === 'object' ? `${x.seen}@${x.after_min}min/${x.distance_band}` : x)).join('; ') : String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    return [POOL_COLS.join(','), ...(rows || []).map(r => POOL_COLS.map(c => cell(r[c])).join(','))].join('\n');
+  }
+
+  const api = { FORMAT, VERSION, CITY, MATCH, SPOT, AFTER, OFFER, CLOCK, EXIF_AGREE_S, RIDER_DIFF_MIN, CONTRADICTED, DONE, UNCLEAR_WHY, SEEN,
+    labelKind, closingPhrase, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
+    checksOf, candidates, applyCheck, choose, matchOf, neverPublished, closingOf, riderClosed, nextCheckAt, dueForCheck, queryUrl,
+    decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
+    precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence,
+    offerFor, nearbyOffer, offerLine, AFTER_SEND, tally, summaryLine, poolRow, poolCSV, POOL_COLS, distBand, accBand };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.TTFollow = api;
+})(typeof self !== 'undefined' ? self : this);

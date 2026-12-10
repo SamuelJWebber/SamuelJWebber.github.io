@@ -1,0 +1,155 @@
+/* TattleTale NYC: covering plates and faces before a record is shared. The pure parts: where the caption strip starts,
+   the tiles each detector reads, decoding the two detectors' outputs from typed arrays, growing and merging boxes, and
+   checking that a region is fully covered. The detectors themselves run in redact-worker.js.
+   Tuned to hide too much rather than too little: low score floors, every box grown, the picture read whole and in
+   overlapping tiles, every plate and every face (not only the reported car's), each covered by a solid block.
+   A classic script: window.TTRedact in the browser and in redact-worker.js, module.exports under Node (tools/tests). */
+(function (root) {
+  'use strict';
+
+  // ---------- the caption strip ----------
+  // app.js captioned() prints the plate, the block and the time in a black strip of max(28, round(h * 0.045)) rows
+  // under a picture h rows high. A record must cut it off exactly: it holds the plate as text.
+  const STRIP = { min: 28, k: 0.045 };
+  const stripRows = h => Math.max(STRIP.min, Math.round(h * STRIP.k));
+  // the picture's own height inside a stored photo of height H, or null when no picture height gives H (then the
+  // photo did not come from captioned(), and nothing can say where its caption is: the caller leaves it out)
+  function imageHeight(H) {
+    H = Math.round(+H); if (!(H > STRIP.min)) return null;
+    let lo = 1, hi = H; // h + stripRows(h) grows strictly with h, so a binary search finds the one h, if there is one
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (mid + stripRows(mid) < H) lo = mid + 1; else hi = mid; }
+    return lo + stripRows(lo) === H ? lo : null;
+  }
+
+  // ---------- tuning: chosen on the photos that are not held out (tt-follow/FINDINGS.md) ----------
+  const TUNE = {
+    plate: { S: 384, tile: 768, overlap: 0.25, min: 0.05, grow: { x: 0.25, y: 0.45, px: 6 } },
+    face: { S: 640, tile: 640, overlap: 0.25, min: 0.3, grow: { x: 0.3, top: 0.5, bottom: 0.25, px: 6 } },
+    mergeIoU: 0, // covers that overlap at all become one (their union): more hidden, never less
+  };
+
+  // ---------- tiles ----------
+  // evenly spaced starts so the last tile ends at the edge; neighbours overlap by at least `overlap`
+  function starts(L, side, overlap) {
+    if (L <= side) return [0];
+    const step = Math.max(1, Math.floor(side * (1 - overlap))), n = Math.ceil((L - side) / step) + 1;
+    return Array.from({ length: n }, (_, i) => Math.round(i * (L - side) / (n - 1)));
+  }
+  // the whole picture first, then square tiles of `side` px read at the detector's own size (small things get bigger)
+  function tiles(W, H, side, overlap = 0.25) {
+    const out = [{ x: 0, y: 0, w: W, h: H, whole: true }];
+    if (Math.max(W, H) <= side * 1.15) return out;
+    for (const y of starts(H, side, overlap)) for (const x of starts(W, side, overlap)) out.push({ x, y, w: Math.min(side, W - x), h: Math.min(side, H - y) });
+    return out;
+  }
+  // a region fitted into an S x S square, aspect kept, centred (the way both detectors are fed)
+  function letterbox(rw, rh, S) {
+    const k = Math.min(S / rw, S / rh), nw = Math.max(1, Math.round(rw * k)), nh = Math.max(1, Math.round(rh * k));
+    return { k, nw, nh, px0: (S - nw) >> 1, py0: (S - nh) >> 1 };
+  }
+
+  // ---------- decoding ----------
+  // plate-det.onnx (YOLOv9-t end2end): rows of [batch, x1, y1, x2, y2, class, score] in the S x S input
+  function decodePlates(data, rows, lb, region, min, W, H) {
+    const out = [];
+    for (let i = 0; i < rows; i++) {
+      const o = i * 7, score = data[o + 6]; if (!(score >= min)) continue;
+      const un = (v, pad, off) => (v - pad) / lb.k + off;
+      const b = { x1: Math.max(0, un(data[o + 1], lb.px0, region.x)), y1: Math.max(0, un(data[o + 2], lb.py0, region.y)), x2: Math.min(W, un(data[o + 3], lb.px0, region.x)), y2: Math.min(H, un(data[o + 4], lb.py0, region.y)), score, kind: 'plate' };
+      if (b.x2 - b.x1 >= 2 && b.y2 - b.y1 >= 2) out.push(b);
+    }
+    return out;
+  }
+  // face-det.onnx (YuNet 2023mar, 640 x 640, anchor-free): for strides 8, 16, 32 the outputs cls_s, obj_s (one value per
+  // cell), bbox_s (4 per cell: dx, dy, log w, log h) and kps_s. Score = sqrt(cls * obj), as OpenCV's FaceDetectorYN.
+  const STRIDES = [8, 16, 32];
+  function decodeFaces(out, S, lb, region, min, W, H) {
+    const res = [], clamp = v => Math.min(1, Math.max(0, v));
+    for (const st of STRIDES) {
+      const cls = out['cls_' + st], obj = out['obj_' + st], bb = out['bbox_' + st]; if (!cls || !obj || !bb) throw new Error('face model outputs missing');
+      const cols = Math.floor(S / st), rows = Math.floor(S / st);
+      if (cls.length !== cols * rows) throw new Error(`face model: ${cls.length} cells at stride ${st}, expected ${cols * rows}`);
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const i = r * cols + c, score = Math.sqrt(clamp(cls[i]) * clamp(obj[i])); if (!(score >= min)) continue;
+        const cx = (c + bb[i * 4]) * st, cy = (r + bb[i * 4 + 1]) * st, w = Math.exp(bb[i * 4 + 2]) * st, h = Math.exp(bb[i * 4 + 3]) * st;
+        const un = (v, pad, off) => (v - pad) / lb.k + off;
+        const b = { x1: Math.max(0, un(cx - w / 2, lb.px0, region.x)), y1: Math.max(0, un(cy - h / 2, lb.py0, region.y)), x2: Math.min(W, un(cx + w / 2, lb.px0, region.x)), y2: Math.min(H, un(cy + h / 2, lb.py0, region.y)), score, kind: 'face' };
+        if (b.x2 - b.x1 >= 2 && b.y2 - b.y1 >= 2) res.push(b);
+      }
+    }
+    return res;
+  }
+
+  // ---------- boxes ----------
+  const area = b => Math.max(0, b.x2 - b.x1) * Math.max(0, b.y2 - b.y1);
+  function iou(a, b) { const w = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1), h = Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1); if (w <= 0 || h <= 0) return 0; return w * h / (area(a) + area(b) - w * h); }
+  // a box grown by a share of its own size on each side (at least px), kept inside the picture
+  function grow(b, g, W, H) {
+    const w = b.x2 - b.x1, h = b.y2 - b.y1, px = g.px || 0;
+    const left = Math.max(px, w * (g.x ?? 0)), top = Math.max(px, h * (g.top ?? g.y ?? 0)), bottom = Math.max(px, h * (g.bottom ?? g.y ?? 0));
+    return { ...b, x1: Math.max(0, b.x1 - left), y1: Math.max(0, b.y1 - top), x2: Math.min(W, b.x2 + left), y2: Math.min(H, b.y2 + bottom) };
+  }
+  // overlapping boxes become their union, repeatedly, so a cover is never smaller than any box inside it
+  function merge(boxes, thr = TUNE.mergeIoU) {
+    let list = boxes.map(b => ({ ...b }));
+    for (let changed = true; changed;) {
+      changed = false;
+      outer: for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+        const a = list[i], b = list[j];
+        if (iou(a, b) > thr || inside(a, b) || inside(b, a)) {
+          list[i] = { x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2), score: Math.max(a.score || 0, b.score || 0), kind: a.kind === b.kind ? a.kind : 'mixed' };
+          list.splice(j, 1); changed = true; break outer;
+        }
+      }
+    }
+    return list;
+  }
+  const inside = (a, b) => a.x1 >= b.x1 && a.y1 >= b.y1 && a.x2 <= b.x2 && a.y2 <= b.y2;
+  // is every point of `t` inside the union of `covers`? (cells between all edges, each tested at its centre)
+  function fullyCovered(t, covers) {
+    const xs = [t.x1, t.x2], ys = [t.y1, t.y2];
+    for (const c of covers) { for (const x of [c.x1, c.x2]) if (x > t.x1 && x < t.x2) xs.push(x); for (const y of [c.y1, c.y2]) if (y > t.y1 && y < t.y2) ys.push(y); }
+    xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i++) for (let j = 0; j + 1 < ys.length; j++) {
+      if (xs[i + 1] - xs[i] <= 0 || ys[j + 1] - ys[j] <= 0) continue;
+      const cx = (xs[i] + xs[i + 1]) / 2, cy = (ys[j] + ys[j + 1]) / 2;
+      if (!covers.some(c => cx >= c.x1 && cx <= c.x2 && cy >= c.y1 && cy <= c.y2)) return false;
+    }
+    return true;
+  }
+  // the share of t's area that the covers hide (for reporting how close a miss was)
+  function coveredShare(t, covers) {
+    const w = t.x2 - t.x1, h = t.y2 - t.y1; if (w <= 0 || h <= 0) return 1;
+    const n = 40, sx = w / n, sy = h / n; let hit = 0;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const x = t.x1 + (i + 0.5) * sx, y = t.y1 + (j + 0.5) * sy; if (covers.some(c => x >= c.x1 && x <= c.x2 && y >= c.y1 && y <= c.y2)) hit++; }
+    return hit / (n * n);
+  }
+  // the covers for one picture: detected plates and faces, grown and merged, plus any the rider drew (kept apart:
+  // "undo" removes only the rider's). A box the plate reader itself found (readBoxes) is covered too.
+  function planCovers(found, W, H, o = {}) {
+    const t = o.tune || TUNE;
+    const plates = (found.plates || []).filter(b => b.score >= t.plate.min).map(b => grow(b, t.plate.grow, W, H));
+    const faces = (found.faces || []).filter(b => b.score >= t.face.min).map(b => grow(b, t.face.grow, W, H));
+    const read = (found.readBoxes || []).map(b => grow({ ...b, kind: 'plate', score: 1 }, t.plate.grow, W, H));
+    const auto = merge([...plates, ...read, ...faces]).map(b => ({ ...b, by: 'auto' }));
+    const rider = (o.rider || []).map(n => fromNorm(n, W, H)).filter(b => area(b) > 0).map(b => ({ ...b, by: 'rider', kind: 'rider' }));
+    return [...auto, ...rider];
+  }
+  // a rider's cover is kept as fractions of the picture, so it can be redrawn at any size
+  const toNorm = (b, W, H) => [b.x1 / W, b.y1 / H, b.x2 / W, b.y2 / H].map(v => Math.round(Math.min(1, Math.max(0, v)) * 1e4) / 1e4);
+  const fromNorm = (n, W, H) => { const [a, b, c, d] = (n || []).map(Number); return { x1: Math.min(a, c) * W, y1: Math.min(b, d) * H, x2: Math.max(a, c) * W, y2: Math.max(b, d) * H }; };
+  // a drag on the preview -> a rectangle in picture pixels, at least min px on each side
+  function dragRect(x0, y0, x1, y1, W, H, min = 12) {
+    let a = Math.max(0, Math.min(x0, x1)), b = Math.max(0, Math.min(y0, y1)), c = Math.min(W, Math.max(x0, x1)), d = Math.min(H, Math.max(y0, y1));
+    if (c - a < min) { const m = (a + c) / 2; a = Math.max(0, m - min / 2); c = Math.min(W, a + min); }
+    if (d - b < min) { const m = (b + d) / 2; b = Math.max(0, m - min / 2); d = Math.min(H, b + min); }
+    return { x1: a, y1: b, x2: c, y2: d };
+  }
+  // the hold-out rule fixed before tonight's tuning: a photo is held out when the first byte of the SHA-256 of its
+  // lower-cased file name without extension is divisible by 3 (the caller supplies the byte)
+  const heldOut = firstByte => firstByte % 3 === 0;
+
+  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, letterbox, decodePlates, decodeFaces, STRIDES, area, iou, grow, merge, inside, fullyCovered, coveredShare, planCovers, toNorm, fromNorm, dragRect, heldOut };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.TTRedact = api;
+})(typeof self !== 'undefined' ? self : this);
