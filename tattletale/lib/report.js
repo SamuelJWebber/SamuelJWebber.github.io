@@ -34,27 +34,46 @@
   const minsBetween = (a, b) => (fromLocalInput(b) - fromLocalInput(a)) / 60e3;
 
   // ---------- the message ----------
+  // Street names come from the city's street map (CSCL), which shortens some words in ways nobody writes them:
+  // "GRAND CONC", "BCH 116 ST", "KINGS HWY". 311's own records write them out (GRAND CONCOURSE, BEACH 116 STREET).
+  // Those are spelled out here. St, Ave, Pl, Rd, Blvd, E and W stay short: 311 agents and the city's address search
+  // read them, and the city's records mix both forms themselves (ST EDWARDS STREET, SAINT EDWARDS STREET).
+  const LONG_WORDS = { CONC: 'CONCOURSE', BCH: 'BEACH', CRES: 'CRESCENT', PLZ: 'PLAZA', ALY: 'ALLEY', EXPY: 'EXPRESSWAY', EXPWY: 'EXPRESSWAY', BRG: 'BRIDGE', BRDG: 'BRIDGE', TPKE: 'TURNPIKE', HWY: 'HIGHWAY', TUNL: 'TUNNEL', ESPL: 'ESPLANADE', PROM: 'PROMENADE', GRN: 'GREEN', VLG: 'VILLAGE', TRL: 'TRAIL', HTS: 'HEIGHTS', GDNS: 'GARDENS' };
+  const streetName = s => titleCase(String(s || '').trim().split(/\s+/).map(w => LONG_WORDS[w.toUpperCase()] || w).join(' '));
+  // The map names some short pieces of road "CONNECTOR", a ramp or a footpath, and leaves some ends unnamed: none of
+  // these tells a 311 agent where the car is ("2260 Grand Conc, Bronx, between Connector and E 183 St").
+  const NOT_A_CROSS = /^(CONNECTOR|DEAD END)\b|\b(RAMP|EXIT|ENTRANCE|EN|ET|NB|SB|EB|WB|RB|OPAS)\b|\bPED(ESTRIAN)?\b|\bBIKE (PATH|LINK)\b/;
+  const crossOk = s => !!String(s || '').trim() && !NOT_A_CROSS.test(String(s).trim().toUpperCase());
+  const crossesOf = r => [...new Set([r.crossFrom, r.crossTo].filter(crossOk).map(streetName))];
   function where(r) {
-    const st = titleCase(r.street), b = titleCase(r.borough);
+    const st = streetName(r.street), b = titleCase(r.borough);
     if (!st) return '';
-    if (r.where === 'intersection') return `${st} & ${titleCase(r.crossFrom || r.crossTo)}, ${b}`;
-    const between = r.crossFrom && r.crossTo ? `, between ${titleCase(r.crossFrom)} and ${titleCase(r.crossTo)}` : '';
-    return `${r.houseNumber ? r.houseNumber + ' ' : ''}${st}, ${b}${between}`;
+    const xs = crossesOf(r), at = (s, tail = '') => [s, b].filter(Boolean).join(', ') + tail;
+    if (r.where === 'intersection') return at(xs.length ? `${st} & ${xs[0]}` : st);
+    const near = xs.length === 2 ? `, between ${xs[0]} and ${xs[1]}` : xs.length === 1 ? `, near ${xs[0]}` : '';
+    return at(`${r.houseNumber ? r.houseNumber + ' ' : ''}${st}`, near);
   }
+  // a place that names only a street (no house number, no usable cross street) gets the GPS point as well
+  const weakPlace = r => !!r && !!String(r.street || '').trim() && !(r.where !== 'intersection' && r.houseNumber) && !crossesOf(r).length;
+  const hasPoint = r => [r.lat, r.lon].every(x => x != null && x !== '' && isFinite(+x));
+  const gpsNote = r => (weakPlace(r) && hasPoint(r) ? ` (GPS ${(+r.lat).toFixed(5)}, ${(+r.lon).toFixed(5)})` : '');
   // "I have a photo" only when a full-size photo is actually saved on this phone
   const photoLine = r => r.photoKept ? 'I have a photo.' : 'Photo not kept.';
+  // 311 asks for the vehicle's colour, make and model with the plate (KA-01986); vehicleDesc is free text, when given
+  const vehicleOf = r => [r.vehicleDesc && String(r.vehicleDesc).trim(), r.plate ? `plate ${r.plate} (${r.plateState})` : 'plate not readable'].filter(Boolean).join(', ');
   function smsBody(r) {
     const v = VMAP[r.violation] || VIOLATIONS[0];
     const lines = [`311 complaint: Illegal Parking - ${v.detail}`];
-    lines.push(`Where: ${where(r) || '[address]'}`);
-    lines.push(`Vehicle: ${r.plate ? `plate ${r.plate} (${r.plateState})` : 'plate not readable'}, ${v.phrase}`);
+    lines.push(`Where: ${where(r) ? where(r) + gpsNote(r) : '[address]'}`);
+    lines.push(`Vehicle: ${vehicleOf(r)}, ${v.phrase}`);
     lines.push(`Seen: ${fmtShort(r.observedAt)}`);
     lines.push(`Please file this with NYPD. ${photoLine(r)}`);
     return lines.join('\n');
   }
   function webDescription(r) {
     const v = VMAP[r.violation] || VIOLATIONS[0];
-    let s = `A vehicle${r.plate ? ` with plate ${r.plate} (${r.plateState})` : ''} was ${v.phrase} at ${where(r)} on ${fmtDate(r.observedAt)} at ${fmtTime(r.observedAt)}.`;
+    const desc = r.vehicleDesc && String(r.vehicleDesc).trim();
+    let s = `A vehicle${desc ? ` (${desc})` : ''}${r.plate ? ` with plate ${r.plate} (${r.plateState})` : ''} was ${v.phrase} at ${where(r)}${gpsNote(r)} on ${fmtDate(r.observedAt)} at ${fmtTime(r.observedAt)}.`;
     if (r.violation === 'bike_lane' && r.hasBikeLane) s += ` This block has a ${r.bikeLane} on the city's street map.`;
     return `${s} ${photoLine(r)}`;
   }
@@ -123,8 +142,12 @@
   }
 
   // ---------- what 311 actually filed ----------
+  // Field names checked against the dataset's own column list on 2026-12-09. Its timestamps are New York wall-clock
+  // time without an offset (no complaints in the 2:00 hour of 2026-03-08, a double 1:00 hour on 2025-11-02).
   const SODA = 'https://data.cityofnewyork.us/resource/erm2-nwe9.json';
-  const CITY_FIELDS = 'unique_key,created_date,closed_date,status,complaint_type,descriptor,resolution_description,police_precinct,incident_address,cross_street_1,cross_street_2,intersection_street_1,intersection_street_2,latitude,longitude';
+  const CITY_FIELDS = 'unique_key,created_date,closed_date,status,complaint_type,descriptor,descriptor_2,resolution_description,resolution_action_updated_date,police_precinct,incident_address,cross_street_1,cross_street_2,intersection_street_1,intersection_street_2,latitude,longitude';
+  // Every closing text 311 gave illegal-parking complaints from 2026-09-10 to 2026-12-08 falls in one of these but one
+  // (a single complaint closed with a homeless-encampment text).
   function bucket(desc, status) {
     if (!desc) return status === 'Closed' ? 'Closed, no detail' : 'Still open';
     if (/issued a summons/i.test(desc)) return 'Ticketed';
@@ -134,6 +157,10 @@
     if (/upon their arrival|no evidence of a criminal violation/i.test(desc)) return 'Gone when police came';
     if (/police action was not necessary/i.test(desc)) return 'Police said no action needed';
     if (/does not fall under the jurisdiction/i.test(desc)) return 'Sent to another agency';
+    // "reviewed your complaint and provided additional information below": the information is not in the open data
+    if (/reviewed your complaint and provided additional information/i.test(desc)) return 'Reviewed, no details';
+    if (/a report was prepared/i.test(desc)) return 'Report prepared';
+    if (/unable to gain entry/i.test(desc)) return 'Could not get in';
     return 'Other';
   }
   // ---------- Stats: street complaints, apart from complaints logged at police station houses ----------
@@ -201,29 +228,45 @@
     return `Left out: ${f(s.station.total)} complaint${s.station.total === 1 ? '' : 's'} logged within ${STATION_M} m of ${n} police station house${n === 1 ? '' : 's'}; ${f(tk(s.station))} of those (${pctText(tk(s.station), s.station.total)}%) were ticketed, against ${pctText(tk(s.street), s.street.total)}% of street complaints.`;
   }
 
-  // With an SR number: that one row, no descriptor, radius or time filter (a 311 agent may have filed it differently).
+  // With an SR number: the row whose unique_key is those digits. WARNING: a 311 service request number is not the
+  // dataset's unique_key. A third party published one pair (311-17323508 = unique_key 60061097, 2024-01-18); the city's
+  // data has 60061097 at that time and address, and unique_key=17323508 returns nothing. So this lookup finds nothing for
+  // a real 311 number; nearestQueryUrl(r, { anyDescriptor: true }) with pickNearest(rows, r, { byPlace: true }) can.
+  // Kept because app.js calls it.
   function srQueryUrl(digits) { return `${SODA}?$select=${CITY_FIELDS}&unique_key=${encodeURIComponent(digits)}`; }
   // Without one: the nearest complaint in time of the type sent, within 300 m and 6 h. Only ever a possible match.
-  function nearestQueryUrl(r) {
+  // o.anyDescriptor: any illegal-parking complaint, so one a 311 agent filed under another descriptor is found too.
+  function nearestQueryUrl(r, o = {}) {
     const v = VMAP[r.violation]; if (!v || r.lat == null) return '';
-    const sent = new Date(r.sentAt || r.createdAt);
-    const w = `complaint_type='Illegal Parking' AND descriptor='${v.detail}' AND created_date between '${toLocalInput(new Date(+sent - 15 * 60e3))}' and '${toLocalInput(new Date(+sent + 6 * 3600e3))}' AND within_circle(location,${(+r.lat).toFixed(5)},${(+r.lon).toFixed(5)},300)`;
+    const sent = new Date(r.sentAt || r.createdAt), m = +o.radius > 0 ? Math.round(+o.radius) : 300;
+    const w = `complaint_type='Illegal Parking'${o.anyDescriptor ? '' : ` AND descriptor='${v.detail}'`} AND created_date between '${toLocalInput(new Date(+sent - 15 * 60e3))}' and '${toLocalInput(new Date(+sent + 6 * 3600e3))}' AND within_circle(location,${(+r.lat).toFixed(5)},${(+r.lon).toFixed(5)},${m})`;
     return `${SODA}?$select=${CITY_FIELDS}&$where=${encodeURIComponent(w)}&$order=created_date&$limit=20`;
   }
   const s19 = x => x ? String(x).slice(0, 19) : '';
+  // older rows pad the house number with spaces ("180 EAST   94 STREET")
+  const oneSpace = s => String(s || '').replace(/\s+/g, ' ').trim();
   function cityRecord(row, match) {
     const lat = row.latitude != null && row.latitude !== '' ? +row.latitude : null, lon = row.longitude != null && row.longitude !== '' ? +row.longitude : null;
-    const address = row.incident_address || (row.intersection_street_1 ? `${row.intersection_street_1} & ${row.intersection_street_2 || ''}`.trim() : '');
+    const address = oneSpace(row.incident_address || (row.intersection_street_1 ? `${row.intersection_street_1} & ${row.intersection_street_2 || ''}` : ''));
     return {
       key: row.unique_key, match, created: s19(row.created_date), closed: s19(row.closed_date),
       result: row.closed_date ? bucket(row.resolution_description, row.status) : 'Still open', precinct: row.police_precinct || '',
-      complaintType: row.complaint_type || '', descriptor: row.descriptor || '', address,
+      complaintType: row.complaint_type || '', descriptor: row.descriptor || '', descriptor2: row.descriptor_2 || '', address,
       cross1: row.cross_street_1 || '', cross2: row.cross_street_2 || '', lat: isFinite(lat) ? lat : null, lon: isFinite(lon) ? lon : null,
+      // the city's own words, its status, and when the record was last updated (for closed illegal-parking complaints,
+      // 2 to 12 seconds after closed_date in a sample of 60: the same event, not a later visit)
+      resolution: row.resolution_description || '', status: row.status || '', updated: s19(row.resolution_action_updated_date),
     };
   }
-  function pickNearest(rows, r) {
+  // the row nearest in time to the send; o.byPlace also weighs distance (20 m counts like a minute), for a search that
+  // takes any descriptor and so may hold other people's complaints on the same block
+  function pickNearest(rows, r, o = {}) {
     const sent = new Date(r.sentAt || r.createdAt); let best = null, bd = Infinity;
-    for (const x of rows || []) { const d = Math.abs(fromLocalInput(s19(x.created_date)) - sent); if (d < bd) { bd = d; best = x; } }
+    for (const x of rows || []) {
+      let d = Math.abs(fromLocalInput(s19(x.created_date)) - sent);
+      if (o.byPlace && r.lat != null && x.latitude != null && x.latitude !== '') d += metersBetween({ lat: +r.lat, lon: +r.lon }, { lat: +x.latitude, lon: +x.longitude }) * 3000;
+      if (d < bd) { bd = d; best = x; }
+    }
     return best;
   }
   // warn lines when what 311 filed differs from what was sent
@@ -255,7 +298,7 @@
   }
 
   const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, MINS_SQL, STATION_M, atStations, stationsNear, statsScope, statsUrl, timingUrl, parseStats, parseTiming, pctText, timingSentences, outcomeSentence, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
-    where, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, isSent, isTracked, srDigits, confirmSent, migrateReport,
+    where, streetName, weakPlace, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, isSent, isTracked, srDigits, confirmSent, migrateReport,
     bucket, srQueryUrl, nearestQueryUrl, cityRecord, pickNearest, cityMismatch, toCSV, CSV_COLS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTReport = api;

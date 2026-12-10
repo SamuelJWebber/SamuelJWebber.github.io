@@ -142,6 +142,126 @@ test('city: without an SR number, the nearest-in-time row is picked and kept as 
   assert.match(u.searchParams.get('$where'), /descriptor='Blocked Bike Lane'/);
 });
 
+// ---------- checked against NYC Open Data (erm2-nwe9) on 2026-12-09; rows below are hand-written in the same shape ----------
+
+// Every complaint_type 'Illegal Parking' descriptor with a complaint from 2026-09-10 to 2026-12-08 (the same 14 as a
+// year earlier). Copied from the grouped counts, not from any one complaint.
+const LIVE_DESCRIPTORS = ['Blocked Hydrant', 'Posted Parking Sign Violation', 'Blocked Sidewalk', 'Commercial Overnight Parking', 'Blocked Crosswalk',
+  'Double Parked Blocking Traffic', 'Blocked Bike Lane', 'Double Parked Blocking Vehicle', 'License Plate Obscured', 'Parking Permit Improper Use',
+  'Paper License Plates', 'Unauthorized Bus Layover', 'Overnight Commercial Storage', 'Detached Trailer'];
+
+test('descriptors: every button files under a descriptor the city uses today, and the keys saved reports carry are unchanged', () => {
+  for (const v of R.VIOLATIONS) assert.ok(LIVE_DESCRIPTORS.includes(v.detail), `${v.key}: "${v.detail}" is not a live descriptor`);
+  assert.deepEqual(R.VIOLATIONS.map(v => v.key), ['bike_lane', 'double_traffic', 'hydrant', 'crosswalk', 'sidewalk', 'bus', 'double_vehicle', 'permit', 'posted_sign']);
+  // 311's own page sends a blocked bus stop to "Posted Parking Sign Violation" (KA-01986); there is no bus descriptor
+  assert.equal(R.VMAP.bus.detail, 'Posted Parking Sign Violation');
+});
+
+test('place: the street map\'s own short forms are spelled out the way 311 writes them; St, Ave and E stay', () => {
+  const at = o => R.where(report({ crossFrom: '', crossTo: '', ...o }));
+  assert.equal(at({ houseNumber: '2470', street: 'GRAND CONC', borough: 'BRONX', crossFrom: 'E 188 ST', crossTo: 'E FORDHAM RD' }), '2470 Grand Concourse, Bronx, between E 188 St and E Fordham Rd');
+  assert.equal(at({ houseNumber: '110-20', street: 'BCH 116 ST', borough: 'QUEENS', crossFrom: 'ROCKAWAY BEACH BLVD', crossTo: 'NEWPORT AVE' }), '110-20 Beach 116 St, Queens, between Rockaway Beach Blvd and Newport Ave');
+  assert.equal(at({ houseNumber: '1700', street: 'KINGS HWY', borough: 'BROOKLYN', crossFrom: 'E 17 ST', crossTo: 'E 18 ST' }), '1700 Kings Highway, Brooklyn, between E 17 St and E 18 St');
+  assert.equal(at({ where: 'intersection', street: 'HORACE HARDING EXPY', borough: 'QUEENS', crossFrom: '217 ST' }), 'Horace Harding Expressway & 217 St, Queens');
+  assert.equal(R.streetName('CADMAN PLZ E'), 'Cadman Plaza E');
+  assert.equal(R.streetName('ST NICHOLAS AVE'), 'St Nicholas Ave');
+});
+
+test('place: "Connector", ramps, footpaths and unnamed ends are never given as a cross street', () => {
+  const at = o => R.where(report({ houseNumber: '', crossFrom: '', crossTo: '', ...o }));
+  // seen on the data: the map named both ends of a Grand Concourse block "CONNECTOR"
+  assert.equal(at({ houseNumber: '1920', street: 'GRAND CONC', borough: 'BRONX', crossFrom: 'CONNECTOR', crossTo: 'CONNECTOR' }), '1920 Grand Concourse, Bronx');
+  assert.equal(at({ houseNumber: '2250', street: 'GRAND CONC', borough: 'BRONX', crossFrom: 'CONNECTOR', crossTo: 'E 183 ST' }), '2250 Grand Concourse, Bronx, near E 183 St');
+  assert.equal(at({ where: 'intersection', street: 'GRAND CONC', borough: 'BRONX', crossFrom: 'CONNECTOR' }), 'Grand Concourse, Bronx');
+  assert.equal(at({ where: 'intersection', street: 'W 17 ST', borough: 'MANHATTAN', crossFrom: '' }), 'W 17 St, Manhattan', 'no "W 17 St & , Manhattan"');
+  assert.equal(at({ houseNumber: '230', street: 'BETTS AVE', borough: 'BRONX', crossFrom: 'GILDERSLEEVE AVE', crossTo: 'DEAD END' }), '230 Betts Ave, Bronx, near Gildersleeve Ave');
+  assert.equal(at({ houseNumber: '1040', street: '5 AVE', borough: 'MANHATTAN', crossFrom: '86 ST TRANSVERSE', crossTo: '86 ST TRANSVERSE' }), '1040 5 Ave, Manhattan, near 86 St Transverse');
+  assert.equal(at({ street: 'HAVEMEYER AVE', borough: 'BRONX', crossFrom: 'BRUCKNER EP EB EN PELHAM PY WB', crossTo: 'WATSON AVE' }), 'Havemeyer Ave, Bronx, near Watson Ave');
+  assert.equal(at({ street: 'BROADWAY', borough: '' , houseNumber: '520' }), '520 Broadway', 'no dangling comma without a borough');
+});
+
+test('place: a text that names only a street carries the GPS point; one with a number or a cross street does not', () => {
+  const weak = report({ where: 'front', houseNumber: '', street: 'W 17 ST', borough: 'MANHATTAN', crossFrom: '', crossTo: '', lat: 40.7448, lon: -74.0083 });
+  assert.equal(R.weakPlace(weak), true);
+  assert.equal(R.smsBody(weak).split('\n')[1], 'Where: W 17 St, Manhattan (GPS 40.74480, -74.00830)');
+  assert.match(R.webDescription(weak), / at W 17 St, Manhattan \(GPS 40\.74480, -74\.00830\) on /);
+  assert.equal(R.weakPlace(report()), false);
+  assert.doesNotMatch(R.smsBody(report()), /GPS/);
+  assert.doesNotMatch(R.smsBody({ ...weak, lat: null }), /GPS/, 'no point, no GPS note');
+  assert.equal(R.weakPlace(report({ where: 'intersection', crossFrom: 'SPRING ST', crossTo: '' })), false);
+});
+
+test('message: a vehicle description, when the report has one, goes before the plate (311 asks for colour, make and model)', () => {
+  const r = report({ vehicleDesc: 'white Ford van', photoKept: true });
+  assert.equal(R.smsBody(r).split('\n')[2], 'Vehicle: white Ford van, plate TST1234 (NY), parked in the bike lane');
+  assert.match(R.webDescription(r), /^A vehicle \(white Ford van\) with plate TST1234 \(NY\) was parked in the bike lane at /);
+  assert.equal(R.smsBody(report()).split('\n')[2], 'Vehicle: plate TST1234 (NY), parked in the bike lane', 'unchanged without one');
+});
+
+// NYPD's closing texts for illegal parking, 2026-09-10 to 2026-12-08, as the dataset gives them, with the bucket each
+// belongs in. These are the department's standard wording, the same for every complaint, not anyone's report.
+const POLITE = ' We count on New Yorkers like yourself to maintain a safe City, so please let us know if you see other conditions that require our attention.';
+const AGAIN = ' If the problem persists, please contact 311 to create another complaint. If possible, provide contact information so responding officers may reach out to you for more details.';
+const CLOSINGS = [
+  ['The New York City Police Department responded to the complaint and observed no criminal violation upon their arrival.' + AGAIN + POLITE, 'Gone when police came'],
+  ['The New York City Police Department responded to the complaint and their investigation determined that a violation of law occurred. Police issued a summons in response to the complaint. Thank you for attention to this matter.' + POLITE, 'Ticketed'],
+  ['The New York City Police Department responded to the complaint and their investigation determined that no criminal violation existed. The condition was corrected without the need to issue a summons or effect an arrest.' + AGAIN + " If necessary, your complaint may be referred to your local precinct's special operations units (Quality of Life, etc.). Thank you for your attention to this matter." + POLITE, 'Moved along, no ticket'],
+  ['The New York City Police Department responded to the complaint and their investigation determined that police action was not necessary.' + AGAIN + POLITE, 'Police said no action needed'],
+  ['The New York City Police Department responded to the complaint and with the information available observed no evidence of a criminal violation at that time.' + AGAIN + " If necessary, your complaint may be referred to your local precinct's special operations units (Quality of Life, etc.)." + POLITE, 'Gone when police came'],
+  ['Your complaint has been received but does not fall under the jurisdiction of the New York City Police Department.  Please contact your local precinct for more information, including which City agency your request was referred to.' + POLITE, 'Sent to another agency'],
+  ['The Police Department reviewed your complaint and provided additional information below.', 'Reviewed, no details'],
+  ['The New York City Police Department responded to the complaint and a report was prepared as part of their investigation. Thank you for attention to this matter.' + POLITE, 'Report prepared'],
+  ['The New York City Police Department responded to the complaint but officers were unable to gain entry into the premises. If the problem persists, please contact 311 to create another complaint and ensure that contact information (e.g., buzzer number, phone number, etc.) is available to assist the responding officers in gaining entry to properly investigate the complaint. ' + POLITE, 'Could not get in'],
+  ['The New York City Police Department responded to the complaint and their investigation determined that a violation of law occurred. Police made an arrest in response to the complaint. Thank you for attention to this matter.' + POLITE, 'Arrest'],
+];
+
+test('outcomes: every closing text NYPD gave illegal-parking complaints in 90 days lands in a named bucket, none in "Other"', () => {
+  for (const [text, want] of CLOSINGS) assert.equal(R.bucket(text, 'Closed'), want, text.slice(0, 90));
+  // the one left in Other: a single complaint closed with the homeless-encampment text
+  assert.equal(R.bucket('The New York City Police Department responded to the complaint and observed no encampment at the noted location.' + AGAIN + POLITE, 'Closed'), 'Other');
+  assert.equal(R.bucket('', 'Closed'), 'Closed, no detail');
+  assert.equal(R.bucket('', 'In Progress'), 'Still open');
+});
+
+test('city: cityRecord keeps the closing text, the status, the update time and the second-level descriptor', () => {
+  const row = { ...SODA_ROWS.filedDifferently, descriptor: 'Parking Permit Improper Use', descriptor_2: 'Parked In Bike Lane', resolution_action_updated_date: '2026-11-20T12:30:05.000', incident_address: '80 CENTRE   STREET' };
+  const c = R.cityRecord(row, 'sr');
+  assert.equal(c.resolution, SODA_ROWS.filedDifferently.resolution_description);
+  assert.equal(c.status, 'Closed');
+  assert.equal(c.updated, '2026-11-20T12:30:05');
+  assert.equal(c.descriptor2, 'Parked In Bike Lane');
+  assert.equal(c.address, '80 CENTRE STREET', 'runs of spaces in older rows are collapsed');
+  const open = R.cityRecord({ ...SODA_ROWS.sameAsSent, closed_date: undefined, status: 'In Progress', resolution_description: undefined }, 'nearest');
+  assert.equal(open.resolution, ''); assert.equal(open.status, 'In Progress'); assert.equal(open.updated, ''); assert.equal(open.result, 'Still open');
+  // the existing fields are all still there
+  for (const k of ['key', 'match', 'created', 'closed', 'result', 'precinct', 'complaintType', 'descriptor', 'address', 'cross1', 'cross2', 'lat', 'lon']) assert.ok(k in c, k);
+  const sel = new URL(R.srQueryUrl('61234567')).searchParams.get('$select');
+  assert.match(sel, /resolution_action_updated_date/); assert.match(sel, /descriptor_2/);
+});
+
+test('city: the any-descriptor search finds a complaint 311 filed under another descriptor; the default search is unchanged', () => {
+  const plain = new URL(R.nearestQueryUrl(report())).searchParams.get('$where');
+  assert.match(plain, /descriptor='Blocked Bike Lane'/); assert.match(plain, /,300\)$/);
+  const any = new URL(R.nearestQueryUrl(report(), { anyDescriptor: true, radius: 150 })).searchParams.get('$where');
+  assert.doesNotMatch(any, /descriptor=/); assert.match(any, /^complaint_type='Illegal Parking' AND created_date between/); assert.match(any, /,150\)$/);
+  // 311 logs times as New York wall-clock time: sent 15:00:05Z = 10:00:05 in New York, so the window opens at 09:45:05
+  assert.match(any, /between '2026-11-20T09:45:05' and '2026-11-20T16:00:05'/);
+});
+
+test('city: by place, a complaint on the reporter\'s block beats an earlier-in-time one a block away', () => {
+  const r = report({ sentAt: '2026-11-20T15:00:00.000Z' }); // 10:00:00 New York time
+  const near = { ...SODA_ROWS.sameAsSent, unique_key: 'near', created_date: '2026-11-20T10:03:00.000' };
+  const away = { ...SODA_ROWS.sameAsSent, unique_key: 'away', created_date: '2026-11-20T10:01:00.000', latitude: String(BROADWAY.lat + 0.0025) }; // ~280 m
+  assert.equal(R.pickNearest([away, near], r).unique_key, 'away', 'by time alone the earlier one wins');
+  assert.equal(R.pickNearest([away, near], r, { byPlace: true }).unique_key, 'near');
+});
+
+test('time: 311 timestamps are New York wall-clock time, across both clock changes', () => {
+  assert.equal(R.fromLocalInput('2026-12-07T20:12:48').toISOString(), '2026-12-08T01:12:48.000Z');
+  assert.equal(R.fromLocalInput('2026-07-07T20:12:48').toISOString(), '2026-07-08T00:12:48.000Z');
+  assert.equal(R.fromLocalInput('2026-03-08T03:30:00').toISOString(), '2026-03-08T07:30:00.000Z');
+});
+
 test('CSV: acc, photo, city_descriptor, city_address and match columns', () => {
   const r = report({ acc: 7.6, photoKept: true, status: 'texted', ref: '311-61234568', city: R.cityRecord(SODA_ROWS.filedDifferently, 'sr') });
   const [head, row] = R.toCSV([r]).split('\n');
