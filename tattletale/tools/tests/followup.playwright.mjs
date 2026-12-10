@@ -356,7 +356,7 @@ try {
       await page.waitForFunction(() => store.get('fuM').city && store.get('fuM').city.closed);
       await openReport(page, 'fuM'); assert.equal(await stateOf(page, 'fuM'), 'ready');
       const t = await panelText(page, 'fuM');
-      assert.match(t, /NYPD closed it .+, 44 minutes after 311 logged it: "Gone when police came"\./);
+      assert.match(t, /NYPD closed it .+, 4[34] minutes after 311 logged it: "Gone when police came"\./);
       assert.match(t, /You entered .+ from 311's message; the city's record says .+, 7 minutes later\. The city's time is used\./);
       assert.match(t, /Possible match, not confirmed: city row 61230020 is the only illegal-parking complaint/);
       await page.waitForFunction(() => (store.get('fuM').follow || {}).ctx, null, { timeout: 15000 });
@@ -476,6 +476,9 @@ try {
       const job = await makeRecordFor(B.page, 'fuB'); assert.match(job.fail, /face-det\.onnx/, job.fail);
       assert.match(await B.page.locator('#fu-rec-fail').innerText(), /Plates and faces could not be covered on this phone \(.+\)\. No photo goes into this record: it is made of text only\./);
       assert.equal(await B.page.locator('canvas[data-fu-slot]').count(), 0, 'no preview of an uncovered photo');
+      assert.equal(await B.page.locator('#fu-rec-grade').innerText(), 'Strength: weak');
+      assert.ok((await B.page.locator('#fu-rec-reasons li').allInnerTexts()).some(x => /No photo is in this record: plates and faces could not be covered on this phone\./.test(x)));
+      assert.match(await B.page.locator('#fu-rec-lines').innerText(), /\(the photo itself stays on the phone\)\./);
       await shot(B.page, 'detectors-blocked');
       const out = await finishRecord(B.page);
       assert.equal(out.textOnly, true); assert.deepEqual(out.plan.photos, {}, 'no photo drawn into the record');

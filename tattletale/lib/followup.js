@@ -408,6 +408,8 @@
     else if (p1.sure === true && p2.sure === true) add('plate-both-sure', 'ok', 'The same plate was read in both photos, by both of the app\'s readers.');
     else add('plate-unsure', 'minor', `The same plate was read in both photos, but the readers did not both agree on it in ${p1.sure === true ? 'the second' : p2.sure === true ? 'the first' : 'either'} photo.`);
     if (rec.firstPhoto === false || (rec.firstPhoto == null && !r.photoKept)) add('first-photo-missing', 'minor', 'No first photo was kept on the phone.');
+    // a record whose photos were left out (the detectors could not cover them): a reader sees no photo at all
+    if (rec.covers && rec.covers.first === false && rec.covers.second === false) add('photos-left-out', 'major', 'No photo is in this record: plates and faces could not be covered on this phone. The photos stay on the phone.');
     if (x) {
       const exif = ms(k.exifAt), phone = ms(k.phoneAt);
       if (k.timeSource === 'exif' && isFinite(exif) && isFinite(phone)) {
@@ -461,7 +463,8 @@
       standing: 'A closing time is when NYPD entered a result. The city does not publish whether or when an officer came.',
       footer: `Made on the rider's phone by TattleTale NYC. Not checked by anyone else. ${extra.covers && extra.covers.first === false && extra.covers.second === false ? 'It holds no photo.' : 'Plates and faces are covered.'}`,
     };
-    facts.shows = `Shows: ${key ? `city row ${key}` : 'a complaint'} closed by NYPD ${fmtAt(cl.at)} as "${closingPhrase(cl.label, cl.words)}"${cl.src === 'rider' ? " (by the rider's note)" : ''}, and a photo ${fmtMin(x.afterMin)} later at the same spot${n1 && n1 === n2 ? ' with the same plate read' : ''}.`;
+    const noPhotos = extra.covers && extra.covers.first === false && extra.covers.second === false;
+    facts.shows = `Shows: ${key ? `city row ${key}` : 'a complaint'} closed by NYPD ${fmtAt(cl.at)} as "${closingPhrase(cl.label, cl.words)}"${cl.src === 'rider' ? " (by the rider's note)" : ''}, and ${noPhotos ? 'the facts of ' : ''}a photo ${fmtMin(x.afterMin)} later at the same spot${n1 && n1 === n2 ? ' with the same plate read' : ''}${noPhotos ? ' (the photo itself stays on the phone)' : ''}.`;
     facts.restsOn = `Rests on: ${key ? `the city's public row (NYC Open Data, 311 Service Requests, unique key ${key})` : "the rider's note of 311's closing message"}; this phone's clock (${ck ? 'checked against a server' : 'not checked'}) and GPS; the app's plate read.`;
     facts.notShown = `Does not show: whether or when an officer came; whether the car left and came back between the closing and the photo; ${ev.match && ev.match.kind === 'rider' ? "that the city row is the rider's own (the rider chose it after comparing)" : "that the city row is the rider's own complaint (it was matched by time and place)"}.`;
     facts.context = [extra.context && extra.context.precinct ? precinctSentence(extra.context.precinct, c) : '', extra.context && extra.context.minute ? sameMinuteSentence(extra.context.minute) : ''].filter(Boolean);

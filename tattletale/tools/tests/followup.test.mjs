@@ -287,6 +287,10 @@ test('the record\'s facts: order, the three lines, no plate, the 311 number only
   F.choose(r, '61234567'); assert.match(F.recordFacts(r, ev(r, 27), { reads }).notShown, /the rider chose it after comparing/);
   const un = readyReport({ plate: '' }); assert.equal(F.recordFacts(un, ev(un, 27), {}).plateLine, 'The plate could not be read in the second photo.');
   assert.match(F.recordFacts(r, ev(r, 27), { reads, covers: { first: false, second: true } }).coverNote, /A photo is left out/);
+  // text only: the grade is weak and says why, and "Shows" does not claim a photo the reader cannot see
+  const t = F.recordFacts(r, ev(r, 27), { reads, covers: { first: false, second: false } });
+  assert.equal(t.grade, 'weak'); assert.ok(t.reasons.some(x => x.code === 'photos-left-out' && x.level === 'major'));
+  assert.match(t.shows, /and the facts of a photo 23 minutes later at the same spot with the same plate read \(the photo itself stays on the phone\)\.$/);
 });
 
 test('context from the city\'s data: the precinct\'s closings and the closings entered in the same minute', () => {
