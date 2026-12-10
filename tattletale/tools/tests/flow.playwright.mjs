@@ -109,6 +109,128 @@ try {
     assert.deepEqual(after, { status: 'logged', sentAt: undefined, photo: true, bar: false });
   });
 
+  // ---- what the rider's walk found (tools/tests/rider.playwright.mjs) ----
+  const onReport = async () => { await page.evaluate(() => { draft = null; document.querySelector('#modal-root').innerHTML = ''; location.hash = 'report'; }); await page.waitForFunction(() => cam.on && location.hash === '#report', null, { timeout: 15000 }); };
+  const texts = () => page.evaluate(() => (window.__curbTest.smsLog || []).length);
+  // a fresh fix: Playwright's GPS answers only when it is moved, and a fix over 15 s old stops a one tap (rightly)
+  let jig = 0; const freshFix = async (acc = 8) => { jig = (jig + 1) % 5; await ctx.setGeolocation({ latitude: POINT.latitude + jig * 0.000001, longitude: POINT.longitude, accuracy: acc }); await page.waitForFunction(a => here.placeAt && here.placeAt.acc === a && Date.now() - here.placeAt.ts < 3000, acc, { timeout: 10000 }); };
+  // the live reader's answer, scripted for one plate (the fake camera shows a test pattern, which would clear it)
+  const liveSays = (plate, ms = 250) => page.evaluate(([plate, ms]) => { window.__realRead ||= ocr.read; ocr.read = (b, o = {}) => (o.live ? (b.close?.(), (o.frames || []).forEach(f => f.close?.()), new Promise(r => setTimeout(() => r({ plate, state: 'NY', score: 5, sure: true, agree: true, via: 'plate', ms }), ms))) : window.__realRead.call(ocr, b, o)); cam.live = null; cam.votes = []; }, [plate, ms]);
+  // back to the real reader; a scripted read still on its way is let through and forgotten
+  const liveReal = async () => { await page.evaluate(() => { if (window.__realRead) ocr.read = window.__realRead; }); await page.waitForTimeout(800); await page.evaluate(() => { cam.live = null; cam.votes = []; }); };
+  await step('two quick taps on one car open one text and keep one report', async () => {
+    await onReport(); await freshFix();
+    const r0 = await page.evaluate(() => store.all().length), n0 = await texts();
+    await page.evaluate(() => { cam.live = { plate: 'TST2001', state: 'NY', score: 5, agree: 2, unsure: false, ts: Date.now() }; });
+    await page.click('#vgrid [data-v="bike_lane"]'); await page.click('#vgrid [data-v="bike_lane"]');
+    await page.waitForFunction(n => window.__curbTest.smsLog.length > n, n0, { timeout: 10000 }); await page.waitForTimeout(1500);
+    assert.equal(await texts(), n0 + 1, 'one text'); assert.equal(await page.evaluate(() => store.all().length), r0 + 1, 'one report');
+  });
+  await step('the same car tapped again within 30 minutes stops on the check screen and says when the first text was opened', async () => {
+    await onReport(); const n0 = await texts();
+    await page.evaluate(() => { cam.live = { plate: 'TST2001', state: 'NY', score: 5, agree: 2, unsure: false, ts: Date.now() }; });
+    await page.click('#vgrid [data-v="hydrant"]');
+    await page.waitForFunction(() => location.hash === '#result' && document.querySelector('#why'), null, { timeout: 10000 });
+    const t = await page.evaluate(() => ({ why: document.querySelector('#why').textContent, checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent) }));
+    assert.equal(await texts(), n0, 'no second text');
+    assert.match(t.why, /A text about TST2001 was already opened: send again only for a new complaint\./);
+    assert.ok(t.checks.some(c => /A text about TST2001 was opened \d+ min ago \(Crosby St & Spring St, Manhattan\)\. Send again only if this is a new complaint\./.test(c)), t.checks.join(' | '));
+    await page.click('[data-act="discard"]');
+  });
+  await step('a tap on a plate read once waits for the second frame that agrees, then opens the text in one tap', async () => {
+    await page.waitForFunction(() => ocr.full, null, { timeout: 90000 }); // until the second reader is in, no plate can be sure, and a tap does not wait
+    await onReport(); await liveSays('TST2002', 600); const n0 = await texts();
+    await page.evaluate(() => { window.__atTap = null; document.querySelector('#vgrid').addEventListener('click', () => { window.__atTap = livePlate() && { agree: livePlate().agree, unsure: livePlate().unsure }; }, { capture: true, once: true }); });
+    await freshFix();
+    await page.waitForFunction(() => cam.live && cam.live.plate === 'TST2002' && cam.live.agree === 1, null, { timeout: 10000 });
+    await page.click('#vgrid [data-v="bike_lane"]');
+    await page.waitForFunction(n => window.__curbTest.smsLog.length > n, n0, { timeout: 10000 });
+    assert.deepEqual(await page.evaluate(() => window.__atTap), { agree: 1, unsure: true }, 'the tap landed before the plate was sure');
+    assert.match(await page.evaluate(() => window.__curbTest.sms), /plate TST2002 \(NY\)/);
+    await liveReal();
+  });
+  await step('an old GPS fix: the block chip says so, and the tap waits for the fresh fix instead of stopping', async () => {
+    await onReport(); await liveSays('TST2003'); await page.waitForFunction(() => cam.live && cam.live.plate === 'TST2003' && !cam.live.unsure, null, { timeout: 10000 });
+    await page.evaluate(() => { here.placeAt.ts = here.ts = Date.now() - 20000; updateChips(); });
+    const chip = await page.evaluate(() => ({ text: document.querySelector('#chip-loc').textContent, ok: document.querySelector('#chip-loc').classList.contains('ok'), hint: document.querySelector('#tap-hint').textContent }));
+    assert.match(chip.text, /^GPS updating… · Crosby St & Spring St, Manhattan$/); assert.equal(chip.ok, false, 'not green while a tap would stop');
+    assert.match(chip.hint, /^A tap now opens the check screen: GPS updating…\.$/);
+    const n0 = await texts();
+    await page.click('#vgrid [data-v="bike_lane"]'); await ctx.setGeolocation({ latitude: POINT.latitude + 0.000002, longitude: POINT.longitude, accuracy: 8 });
+    await page.waitForFunction(n => window.__curbTest.smsLog.length > n, n0, { timeout: 10000 });
+    assert.match(await page.evaluate(() => window.__curbTest.sms), /plate TST2003 \(NY\)/);
+    await liveReal();
+  });
+  await step('a tap the browser no longer counts as the rider\'s opens no text: the check screen says to tap Text 311', async () => {
+    await onReport(); await freshFix(); const n0 = await texts();
+    await page.evaluate(() => { Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: false, hasBeenActive: true } }); cam.votes = []; cam.live = { plate: 'TST2004', state: 'NY', score: 5, agree: 2, unsure: false, ts: Date.now() }; });
+    await page.click('#vgrid [data-v="bike_lane"]');
+    await page.waitForFunction(() => location.hash === '#result' && document.querySelector('#why'), null, { timeout: 10000 });
+    const t = await page.evaluate(() => ({ why: document.querySelector('#why').textContent, status: draft.status }));
+    await page.evaluate(() => { delete navigator.userActivation; });
+    assert.equal(await texts(), n0); assert.equal(t.status, 'draft'); assert.match(t.why, /Messages did not open from that tap: tap Text 311\./);
+    await page.click('#sms-link'); await page.waitForFunction(n => window.__curbTest.smsLog.length > n, n0, { timeout: 10000 });
+    await page.waitForSelector('#sent-yes'); await page.click('#sent-yes');
+  });
+  await step('375 x 812: after a text the bar is short, the next car is one tap away, and "Use the 311 website instead" files the same report', async () => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await onReport(); await freshFix(); const n0 = await texts();
+    await page.evaluate(() => { window.scrollTo(0, 0); cam.live = { plate: 'TST2005', state: 'NY', score: 5, agree: 2, unsure: false, ts: Date.now() }; });
+    await page.click('#vgrid [data-v="bike_lane"]'); await page.waitForFunction(n => window.__curbTest.smsLog.length > n, n0, { timeout: 10000 });
+    await page.waitForSelector('#sent-bar');
+    const lay = await page.evaluate(() => ({ main: document.querySelector('#vgrid [data-v="bike_lane"]').getBoundingClientRect().bottom, vh: innerHeight, bar: document.querySelector('#sent-bar').getBoundingClientRect().height, text: document.querySelector('#sent-bar p').textContent }));
+    assert.ok(lay.main <= lay.vh, `the next car's button ends at ${lay.main} px of ${lay.vh}`);
+    assert.match(lay.text, /^Text to 311 opened for TST2005 at Crosby St & Spring St, Manhattan\. Nothing goes to 311 until you press Send in Messages\.$/);
+    await page.click('#sent-web');
+    await page.waitForSelector('#modal-root #open-311');
+    const m = await page.evaluate(() => ({ steps: document.querySelector('#modal-root ol').innerText, rows: store.all().filter(r => r.plate === 'TST2005').map(r => [r.status, r.channel]) }));
+    assert.deepEqual(m.rows, [['opened', 'web']], 'the same report, now on the website route, not confirmed');
+    assert.match(m.steps, /Address: tap the search icon, type Crosby St & Spring St, Manhattan, pick the match/);
+    assert.match(m.steps, /Attach the photo: tap Save photo here first, then add it on the form/);
+    await page.click('#web-close'); await page.waitForFunction(() => location.hash === '#report' && !document.querySelector('#modal-root .modal'));
+  });
+  await step('375 x 812: the check screen says first why it stopped, and Text 311 stays on screen', async () => {
+    await ctx.setGeolocation({ latitude: POINT.latitude + 0.00001, longitude: POINT.longitude, accuracy: 60 }); await fixWith(60);
+    await onReport(); await page.evaluate(() => { cam.live = { plate: 'TST2006', state: 'NY', score: 5, agree: 2, unsure: false, ts: Date.now() }; });
+    await page.click('#vgrid [data-v="crosswalk"]');
+    await page.waitForFunction(() => location.hash === '#result' && document.querySelector('#why'), null, { timeout: 10000 });
+    const t = await page.evaluate(() => { const b = document.querySelector('#sms-link').getBoundingClientRect(); return { why: document.querySelector('#why').textContent, top: b.top, bottom: b.bottom, vh: innerHeight, tip: document.querySelector('#view-result .tip').textContent }; });
+    assert.match(t.why, /^Not sent yet\. GPS is ±60 m: check the block\./);
+    assert.ok(t.top >= 0 && t.bottom <= t.vh, `Text 311 at ${t.top}-${t.bottom} of ${t.vh}`);
+    assert.match(t.tip, /A live 311 agent answers\. They may ask questions, file it and text a 311 number, or point you to the website\./);
+    assert.ok(!/replies with a service request number/.test(t.tip));
+    await page.click('[data-act="discard"]');
+    await page.setViewportSize({ width: 412, height: 839 }); await ctx.setGeolocation({ ...POINT, accuracy: 8 }); await fixWith(8);
+  });
+  await step('block names: map words spelled out, no empty house number, and no corner named after a CONNECTOR', async () => {
+    const t = await page.evaluate(() => ({
+      mid: placeLine({ street: 'GRAND CONC', houseNumber: '2260', borough: 'BRONX', atIntersection: false }),
+      corner: placeLine({ street: 'GRAND CONC', borough: 'BRONX', atIntersection: true, nearestCross: 'CONNECTOR', crossFrom: 'CONNECTOR', crossTo: 'E 183 ST' }),
+      fields: placeFields({ street: 'GRAND CONC', borough: 'BRONX', atIntersection: true, nearestCross: 'CONNECTOR', crossFrom: 'CONNECTOR', crossTo: 'E 183 ST' }).crossFrom,
+      web: webAddress({ where: 'front', houseNumber: '', street: 'W 17 ST', borough: 'MANHATTAN' }),
+    }));
+    assert.deepEqual(t, { mid: '2260 Grand Concourse, Bronx', corner: 'Grand Concourse & E 183 St, Bronx', fields: 'E 183 ST', web: 'W 17 St, Manhattan' });
+  });
+  await step('first visit: a tap on a violation before "Turn on camera and location" asks for the location too and fills in the block', async () => {
+    const c3 = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'] });
+    try {
+      await c3.route(u => !/^http:\/\/(127\.0\.0\.1|localhost)/.test(u.href), r => r.abort());
+      await c3.addInitScript(() => {
+        window.__curbTest = {}; let asked = false; const q = navigator.permissions.query.bind(navigator.permissions), g = navigator.geolocation, w = g.watchPosition.bind(g);
+        navigator.permissions.query = d => (d && d.name === 'geolocation' && !asked ? Promise.resolve({ state: 'prompt' }) : q(d)); // a phone that was never asked
+        g.watchPosition = (...a) => { asked = true; window.__geoAsked = true; return w(...a); };
+      });
+      const p3 = await c3.newPage(); const errs = []; p3.on('pageerror', e => errs.push(e.message));
+      await p3.goto(url); await p3.waitForFunction(() => typeof store !== 'undefined' && store.backend);
+      await p3.click('#vgrid [data-v="hydrant"]');
+      await p3.waitForFunction(() => location.hash === '#result' && draft && draft.street, null, { timeout: 20000 });
+      const d = await p3.evaluate(() => ({ asked: !!window.__geoAsked, street: draft.street, src: draft.locSource, checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent) }));
+      assert.equal(d.asked, true); assert.equal(d.street, 'CROSBY ST'); assert.equal(d.src, 'current');
+      assert.ok(d.checks.some(c => /Location: Crosby St & Spring St, Manhattan \(your current location\)/.test(c)), d.checks.join(' | '));
+      assert.deepEqual(errs, []);
+    } finally { await c3.close(); }
+  });
+
   // ---- the camera path and the plate models ----
   await step('camera: zoom buttons, the region the reader is given, and what the camera gave', async () => {
     await page.evaluate(() => { location.hash = 'report'; });

@@ -62,7 +62,10 @@ async function reverseGeocode(lat, lon) {
 // placeAt is the fix (lat, lon, acc, ts) that here.place was looked up from; the send gate judges that fix
 const here = { lat: null, lon: null, acc: null, ts: 0, place: null, placeAt: null, watching: false, denied: false };
 let geoSeq = 0;
-function placeLine(p) { if (!p) return ''; return p.atIntersection ? `${titleCase(p.street)} & ${titleCase(p.nearestCross)}, ${titleCase(p.borough)}` : `${p.houseNumber ? p.houseNumber + ' ' : ''}${titleCase(p.street)}, ${titleCase(p.borough)}`; }
+// the map names some short pieces of road CONNECTOR and leaves some ends blank: a corner is named after the other end
+const noCross = s => !String(s || '').trim() || /^(CONNECTOR|DEAD END)\b/i.test(String(s).trim());
+const cornerOf = p => { const a = p.nearestCross, b = a === p.crossFrom ? p.crossTo : p.crossFrom; return noCross(a) && !noCross(b) ? b : a; };
+function placeLine(p) { if (!p) return ''; const st = TTReport.streetName(p.street), b = titleCase(p.borough); return p.atIntersection ? (noCross(cornerOf(p)) ? `${st}, ${b}` : `${st} & ${TTReport.streetName(cornerOf(p))}, ${b}`) : `${p.houseNumber ? p.houseNumber + ' ' : ''}${st}, ${b}`; }
 function startLocation() {
   if (here.watching || !navigator.geolocation) return;
   here.watching = true;
@@ -173,7 +176,7 @@ async function startCamera() {
     return false;
   }
 }
-function stopCamera() { if (!cam.on) return; video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; video.style.transform = ''; cam.on = false; cam.track = null; cam.capture = null; cam.live = null; cam.votes = []; cam.torch = false; cam.fast = false; $('#vf-start').hidden = false; $('#vf-overlay').hidden = true; $('#vf-tools').innerHTML = ''; drawGuide(); }
+function stopCamera() { if (!cam.on) return; video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; video.style.transform = ''; cam.on = false; cam.track = null; cam.capture = null; cam.live = null; cam.votes = []; cam.torch = false; cam.fast = false; $('#vf-start').hidden = false; $('#vf-overlay').hidden = true; $('#vf-tools').innerHTML = ''; drawGuide(); tapHint(); }
 // Zoom: the camera's own where it offers one (real detail on a phone with a big sensor), else a crop of the frame.
 function setZoom(z, quiet) {
   const r = cam.zoomRange || { min: 1, max: 4 }; z = Math.max(r.min, Math.min(r.max, +z || 1)); cam.zoom = z;
@@ -309,16 +312,43 @@ function drawGuide() {
   Object.assign(el.style, { left: `${b.x1 * k + ox}px`, top: `${b.y1 * k + oy}px`, width: `${(b.x2 - b.x1) * k}px`, height: `${(b.y2 - b.y1) * k}px` });
   el.className = lp.unsure ? 'vbox' : 'vbox ok'; el.hidden = false;
 }
+// The send gate on the fix the block was looked up from, as a one tap would judge it now (null: no block yet).
+// The block chip is green only when this passes, so a green chip and a ✓ mean the tap opens the text.
+function liveGate(now = Date.now()) { const f = here.placeAt, p = here.place; return p && f ? TTReport.sendGate({ street: p.street }, { acc: f.acc, ts: f.ts, matchM: p.distanceM, source: 'live' }, now) : null; }
+// why the block is not good enough for one tap, in a few words (the GATE numbers are in lib/report.js)
+function placeTrouble() {
+  const f = here.placeAt, G = TTReport.GATE; if (!f || !here.place) return '';
+  if (!(f.acc <= G.accM)) return f.acc == null ? 'GPS accuracy unknown' : `GPS ±${Math.round(f.acc)} m`;
+  if (!(Date.now() - f.ts <= G.ageMs)) return 'GPS updating…';
+  return here.place.distanceM > G.matchM ? 'off the street map' : '';
+}
+// the fix is fine but old: a fresh one is on its way while the GPS is being watched (the page was away in Messages)
+const fixComing = () => here.watching && !here.denied && !!here.placeAt && here.placeAt.acc <= TTReport.GATE.accM && here.place?.distanceM <= TTReport.GATE.matchM && placeTrouble() === 'GPS updating…';
 function updateChips() {
-  const loc = $('#chip-loc'), pl = $('#chip-plate');
+  const loc = $('#chip-loc'), pl = $('#chip-plate'), g = liveGate();
   if (here.denied) { loc.textContent = 'Location off: you will type the address'; loc.className = 'vchip'; }
-  else if (here.place) { const rough = here.placeAt?.acc > TTReport.GATE.accM; loc.textContent = placeLine(here.place) + (here.place.hasBikeLane ? ' · bike lane' : '') + (rough ? ` · GPS ±${Math.round(here.placeAt.acc)} m` : ''); loc.className = rough ? 'vchip' : 'vchip ok'; }
+  else if (here.place) { const bad = !g.ok; loc.textContent = bad ? `${placeTrouble() || 'GPS unsure'} · ${placeLine(here.place)}` : placeLine(here.place) + (here.place.hasBikeLane ? ' · bike lane' : ''); loc.className = bad ? 'vchip' : 'vchip ok'; }
   else if (here.lat) { loc.textContent = 'Not on a NYC street'; loc.className = 'vchip'; }
   else { loc.textContent = 'Finding your block…'; loc.className = 'vchip'; }
   const lp = livePlate();
   if (lp) { pl.textContent = `${lp.plate} ${lp.state || ''}`.trim() + (lp.rivals ? ' · two plates in view' : !ocr.full ? ' · will need a check' : lp.small ? ' · small: zoom in or step closer' : lp.unsure ? ' · hold steady' : ' ✓'); pl.className = lp.unsure ? 'vchip mono' : 'vchip mono ok'; }
-  else { pl.textContent = !ocr.ready ? (ocr.total ? `Plate reader loading: ${ocrPct()}%` : 'Plate reader loading') : cam.dark ? (cam.canTorch && !cam.torch ? 'Dark: tap Light, or use Phone camera' : 'Dark: move closer, or use Phone camera') : TTCapture.shaky(cam.skips) ? 'Shaky: hold still a moment, or use Phone camera' : 'Plate: point at it, zoom if it is small'; pl.className = 'vchip mono'; }
+  else { pl.textContent = !ocr.ready ? (ocr.total ? `Plate reader loading: ${ocrPct()}%` : 'Plate reader loading') : cam.dark ? (cam.canTorch && !cam.torch ? 'Dark: tap Light, or use Phone camera' : 'Dark: move closer, or use Phone camera') : TTCapture.shaky(cam.skips) ? 'Shaky: hold still, or use Phone camera' : 'Plate: point at it, zoom if it is small'; pl.className = 'vchip'; }
+  tapHint(lp, g);
   drawGuide();
+}
+// One line under the camera: what a tap does right now. The rider should not have to read both chips to know.
+function tapHint(lp = livePlate(), g = liveGate()) {
+  const el = $('#tap-hint'); if (!el) return;
+  if (!cam.on) { el.hidden = true; return; }
+  el.hidden = false;
+  if (tapBusy) { el.textContent = 'Checking the plate and the block…'; el.className = 'taphint'; return; }
+  if (settings.review) { el.textContent = '"Let me check before texting" is on: a tap opens the check screen.'; el.className = 'taphint'; return; }
+  const plate = !ocr.ready ? 'the plate reader is loading' : !lp ? 'no plate read yet' : lp.rivals ? 'two plates in view' : !ocr.full ? 'the second reader is loading' : lp.small ? 'the plate is too small' : lp.unsure ? 'unsure' : '';
+  const place = here.denied ? 'location is off' : !here.place ? (here.lat ? 'not on a city street' : 'finding your block') : g.ok ? '' : placeTrouble() || 'GPS unsure';
+  if (!plate && !place && isPhone()) { el.textContent = '✓ One tap opens the text to 311'; el.className = 'taphint ok'; return; }
+  if (plate === 'unsure' && (!place || fixComing())) { el.textContent = 'Hold steady: reading the plate again'; el.className = 'taphint'; return; }
+  el.textContent = `A tap now opens the check screen: ${[plate === 'unsure' ? 'the plate is not sure' : plate, place].filter(Boolean).join(', ') || 'not on a phone'}.`;
+  el.className = 'taphint warn';
 }
 // A short burst at the camera's own resolution, the sharpest frame kept: the frame a tap happens to land on is often
 // smeared, and a lens still finding focus gets a little longer (TTCapture.burstDone). In dim light the last few other
@@ -353,7 +383,7 @@ async function grabStill(ms = 1200) {
 
 // ---------- building a report ----------
 function placeFields(p) {
-  return { houseNumber: p?.houseNumber || '', street: p?.street || '', borough: p?.borough || '', zip: p?.zip || '', crossFrom: (p?.atIntersection ? p.nearestCross : p?.crossFrom) || '', crossTo: (p?.atIntersection ? '' : p?.crossTo) || '',
+  return { houseNumber: p?.houseNumber || '', street: p?.street || '', borough: p?.borough || '', zip: p?.zip || '', crossFrom: (p?.atIntersection ? cornerOf(p) : p?.crossFrom) || '', crossTo: (p?.atIntersection ? '' : p?.crossTo) || '',
     where: p?.atIntersection ? 'intersection' : 'front', bikeLane: p?.bikeLane || '', hasBikeLane: !!p?.hasBikeLane, mapChecked: !!p };
 }
 function newReport(vkey, opts = {}) {
@@ -419,24 +449,53 @@ const photoName = (r, k = '') => `tattletale-${r.plate || 'car'}-${String(r.obse
 let lastShot = null, pendingSent = null;
 // the fix behind here.place, as the send gate sees it
 const liveFix = () => here.placeAt ? { ...here.placeAt, source: 'current' } : null;
-async function onViolationTap(vkey) {
-  if (!cam.on) { const ok = await startCamera(); if (!ok) { toast('Camera is off. Pick a photo instead, or allow the camera in your browser settings.'); return; } await sleep(600); }
-  const lp = livePlate(), fix = liveFix();
+// A text already opened for this plate in the last 30 minutes: the same car tapped twice. It never goes out in one
+// tap again; the check screen says when the first one was opened.
+const DUP_MS = 30 * 60e3;
+function sentBefore(plate, id) { if (!plate) return null; const now = Date.now(); return store.all().find(x => x.id !== id && x.plate === plate && TTReport.isTracked(x) && now - Date.parse(x.sentAt || x.createdAt) < DUP_MS) || null; }
+// Messages opens only from a tap the browser still counts as the rider's (about 5 s in Chrome): after that, the
+// check screen's own button opens it instead of a text that never appeared
+const tapStillCounts = () => !navigator.userActivation || navigator.userActivation.isActive;
+// A tap waits up to this long (the burst included) for what it lacks that more looking can bring: the second frame
+// that agrees on the plate already read, or a fresh GPS fix after the page was away. Nothing else changes: the plate
+// must still be sure and the place sure.
+const TAP_WAIT_MS = 1800;
+let tapBusy = false;
+async function onViolationTap(vkey, btn) {
+  if (tapBusy) return; // a second tap while the first is still at work is the same car
+  tapBusy = true; btn?.setAttribute('aria-busy', 'true'); tapHint();
+  try { await tapReport(vkey); } finally { tapBusy = false; btn?.removeAttribute('aria-busy'); tapHint(); }
+}
+async function tapReport(vkey) {
+  const t0 = Date.now();
+  // the first tap may be on a violation rather than on "Turn on camera and location": start both
+  if (!cam.on) { startLocation(); const ok = await startCamera(); if (!ok) { toast('Camera is off. Pick a photo instead, or allow the camera in your browser settings.'); return; } await sleep(600); }
+  const lp0 = livePlate();
   const { best: frame, rest } = await sharpFrame();
+  // only the plate already read before the photo may be confirmed after it, so the photo shows the car that was read
+  const plateNow = () => { const l = livePlate(); return l && lp0 && l.plate === lp0.plate ? l : null; };
+  const plateHope = () => !!lp0 && lp0.unsure && !lp0.rivals && !lp0.small && ocr.full;
+  const placeOK = () => !!liveGate()?.ok;
+  while (Date.now() - t0 < TAP_WAIT_MS && !settings.review && isPhone() && !(plateNow() && !plateNow().unsure && placeOK())
+    && ((plateNow() && !plateNow().unsure) || plateHope()) && (placeOK() || fixComing())) await sleep(80);
+  const lp = plateNow() || lp0, fix = liveFix();
   let c = canvasFrom(frame, 1920);
   lastShot = { canvas: c, box: null, full: frame };
   const r = newReport(vkey, { place: here.place, lat: fix?.lat ?? here.lat, lon: fix?.lon ?? here.lon, plate: lp?.plate, state: lp?.state || 'NY', thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7), fix });
   r.plateUnsure = !!lp?.unsure; if (lp?.rivals) r.plateNote = 'rivals'; else if (lp && !ocr.full) r.plateNote = 'partial'; else if (lp?.small) r.plateNote = 'small';
-  if (lp) r._read = { plate: lp.plate, score: +lp.score.toFixed(2), agree: lp.agree, unsure: lp.unsure, via: 'live' };
+  if (lp) r._read = { plate: lp.plate, score: +lp.score.toFixed(2), agree: lp.agree, unsure: lp.unsure, via: 'live', waitedMs: Date.now() - t0 };
   const gate = TTReport.sendGate(r, TTReport.fixOf(r), Date.now());
-  const ready = r.street && r.plate && !r.plateUnsure && gate.ok && isPhone() && !settings.review;
+  const ready = r.street && r.plate && !r.plateUnsure && gate.ok && isPhone() && !settings.review && !sentBefore(r.plate, r.id);
   if (ready) {
-    await within(keepPhoto(r, c), 2500);
-    r.message = smsBody(r); r.status = 'opened'; r.channel = 'sms'; r.sentAt = new Date().toISOString(); store.save(r); pendingSent = r.id;
-    openSms(r.message);
-    showSentBar(r);
-    rest.forEach(f => f.close?.());
-    return;
+    await within(keepPhoto(r, c), Math.max(800, 4200 - (Date.now() - t0)));
+    if (tapStillCounts()) {
+      r.message = smsBody(r); r.status = 'opened'; r.channel = 'sms'; r.sentAt = new Date().toISOString(); store.save(r); pendingSent = r.id;
+      openSms(r.message);
+      showSentBar(r);
+      rest.forEach(f => f.close?.());
+      return;
+    }
+    r._late = true; // too long since the tap for the browser to open Messages: the check screen's button does it
   }
   // Not a one-tap. When the plate is missing or unsure, a full-resolution still is the best thing to read and to keep.
   const reread = !r.plate || r.plateUnsure, still = reread ? await grabStill() : null;
@@ -445,9 +504,23 @@ async function onViolationTap(vkey) {
   if (reread && rest.length) burst = still ? [await createImageBitmap(frame), ...rest] : rest; else rest.forEach(f => f.close?.());
   if (still) { c = canvasFrom(still, 1920); lastShot = { canvas: c, box: null, full: still }; r.thumb = canvasFrom(c, 360).toDataURL('image/jpeg', 0.7); frame.close?.(); }
   r.camera = { ...cam.facts, zoom: +cam.zoom.toFixed(1), torch: cam.torch, antiBlur: cam.fast, brightness: Math.round(cam.lum), source: still ? 'still' : 'frame' };
-  await within(keepPhoto(r, c), 2500);
+  if (!r.photoKept) await within(keepPhoto(r, c), 2500);
   draft = r; go('result');
+  // no block yet (the GPS had not answered, or was only just asked for): fill it in when it answers
+  if (!r.street && !here.denied && navigator.geolocation) locateLater(r);
   if (reread) readShot(lastShot.full, burst ? { burst, still: !!still } : null);
+}
+// The block for a draft that has none yet, from where the phone is now (it was taken a moment ago, here)
+async function locateLater(d) {
+  d._locating = true; if (draft === d) renderResult();
+  const p = await hereNow();
+  if (draft !== d) { d._locating = false; return; }
+  const pl = p && (!d.street || d.locSource === 'signs') ? await reverseGeocode(p.lat, p.lon) : null;
+  if (draft !== d) { d._locating = false; return; }
+  if (pl) Object.assign(d, placeFields(pl), { lat: p.lat, lon: p.lon }, fixFields({ acc: p.acc, ts: p.ts, source: 'current' }, pl));
+  d._locating = false;
+  if (!d.msgTouched) d.message = smsBody(d);
+  renderResult(); pickFollowUp(false);
 }
 // src: the photo or frame at its full size (a bitmap or a canvas). The AI assist is sent the display copy instead.
 // more.burst: video frames from a dim camera. Without a still they are the same scene as src and are averaged with
@@ -510,13 +583,18 @@ async function sharedAssist(d, canvas, res) {
   d._ai = false;
   if (draft === d) { if (!d.msgTouched) d.message = smsBody(d); renderResult(); }
 }
+// After a text opens: one short bar above the camera, so the next car is still one tap away when the rider comes
+// back from Messages. The 311 number arrives later, by text: its field waits under "More".
 function showSentBar(r) {
-  const bar = document.createElement('div'); bar.className = 'card'; bar.id = 'sent-bar';
-  bar.innerHTML = `<div><b>Text to 311 opened</b> for ${esc(r.plate)} at ${esc(where(r))}. Press Send in Messages. My reports shows it as opened until you confirm it went.</div>
-    <label class="f" for="sent-ref">311 texts back a service request number. Paste it here to track the result<input id="sent-ref" class="mono" placeholder="311-12345678" autocomplete="off"></label>
-    <div class="row"><button class="btn primary" type="button" id="sent-save">Save number</button><button class="btn" type="button" id="sent-yes">I sent it</button></div>
-    <div class="row">${r.photoKept ? '<button class="btn small" type="button" id="sent-photo">Save photo</button>' : ''}<button class="btn small" type="button" id="sent-edit">Fix details and resend</button><button class="btn small" type="button" id="sent-undo">I didn't send it</button></div>`;
+  const bar = document.createElement('div'); bar.className = 'sentbar'; bar.id = 'sent-bar';
+  bar.innerHTML = `<p><b>Text to 311 opened</b> for ${esc(r.plate)} at ${esc(where(r))}. Nothing goes to 311 until you press Send in Messages.</p>
+    <div class="row"><button class="btn small" type="button" id="sent-yes">I sent it</button><button class="btn small" type="button" id="sent-undo">I didn't send it</button><button class="btn small" type="button" id="sent-web">Use the 311 website instead</button><button class="btn small" type="button" id="sent-more" aria-expanded="false">More</button></div>
+    <div id="sent-extra" hidden>
+      <label class="f" for="sent-ref">311 number, if 311 texts you one<input id="sent-ref" class="mono" placeholder="311-12345678" autocomplete="off"></label>
+      <div class="row"><button class="btn small primary" type="button" id="sent-save">Save number</button>${r.photoKept ? '<button class="btn small" type="button" id="sent-photo">Save photo</button>' : ''}<button class="btn small" type="button" id="sent-edit">Fix details and resend</button></div>
+    </div>`;
   $('#sent-bar')?.remove(); $('#view-report').prepend(bar);
+  $('#sent-more').onclick = e => { const x = $('#sent-extra'); x.hidden = !x.hidden; e.currentTarget.setAttribute('aria-expanded', String(!x.hidden)); };
   $('#sent-save').onclick = () => {
     const l = store.get(r.id), ref = $('#sent-ref').value.trim();
     if (l) { l.ref = ref; if (TTReport.srDigits(ref)) TTReport.confirmSent(l); store.save(l); }
@@ -527,6 +605,12 @@ function showSentBar(r) {
   // not sent is not the same as unwanted: the report and its photo stay, as saved only (Delete is in My reports)
   $('#sent-undo').onclick = () => { const l = store.get(r.id); if (l) { l.status = 'logged'; delete l.sentAt; store.save(l); } bar.remove(); toast('Kept in My reports as saved, not sent'); };
   $('#sent-edit').onclick = () => { draft = store.get(r.id) || r; bar.remove(); go('result'); };
+  // 311 may answer the text with "please use the website": the same report goes there, no second one is made
+  $('#sent-web').onclick = async () => {
+    const l = store.get(r.id) || r; bar.remove();
+    await copyText(webDescription(l)); l.status = 'opened'; l.channel = 'web'; l.sentAt = new Date().toISOString(); store.save(l);
+    showWebSteps(l, 'report');
+  };
 }
 
 // ---------- AI assist: Jev, an open-weights model, or your own computer (lib/ai.js) ----------
@@ -628,7 +712,7 @@ function bindAI() {
 
 // ---------- quick pick (photos shared to the app or chosen from the gallery) ----------
 const gateOf = r => TTReport.sendGate(r, TTReport.fixOf(r), Date.parse(r.createdAt) || Date.now());
-function solidDraft(r) { return !!(r && r.street && r.plate && !r.plateUnsure && !r._ai && r.locSource !== 'signs' && r.timeSource !== 'file' && !r._reading && !r._locating && gateOf(r).ok); }
+function solidDraft(r) { return !!(r && r.street && r.plate && !r.plateUnsure && !r._ai && r.locSource !== 'signs' && r.timeSource !== 'file' && !r._reading && !r._locating && gateOf(r).ok && !sentBefore(r.plate, r.id)); }
 const finalMessage = r => r.msgTouched ? TTReport.fixPhotoClaim(r.message, r) : smsBody(r);
 function sendDraftNow() {
   const r = draft; if (!r) return;
@@ -679,11 +763,32 @@ function checksFor(r) {
   out.push(r.street ? [r.locSource === 'signs' ? 'warn' : 'ok', `Location: ${where(r)}${locNote}`] : r._locating ? ['warn', 'Finding where you are…'] : ['bad', r.gpsBlanked ? 'Android removed this photo\'s location. Pick it with "Choose photos" (it opens Files, which keeps it), or type the address.' : r.fromPhoto ? 'No location in this photo. Type the address.' : here.denied ? 'Location is off for this site. Type the address, or allow location in your browser settings.' : 'No GPS fix yet. Type the address.']);
   // the location gate: why this one did not go out in one tap
   if (r.street && r.locSource && r.locSource !== 'signs' && !r.locEdited) for (const w of gateOf(r).warn) out.push(['warn', w]);
+  const dup = sentBefore(r.plate, r.id);
+  if (dup) out.push(['warn', `A text about ${r.plate} was opened ${fmtMins((Date.now() - Date.parse(dup.sentAt || dup.createdAt)) / 60e3)} ago${dup.street ? ` (${where(dup)})` : ''}. Send again only if this is a new complaint.`]);
   out.push(r.photoKept ? ['ok', 'Full-size photo saved on this phone (Save photo in My reports).'] : ['warn', 'Photo not saved on this phone, so the text says "Photo not kept."']);
   if (r.timeSource) out.push(r.timeSource === 'photo' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (from the photo)`] : r.timeSource === 'camera' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (just now, with the phone's camera)`] : ['warn', `No capture time in this photo; using ${fmtWhen(r.observedAt)}. Fix it below if that's wrong.`]);
   out.push(...aiLines(r));
   if (r.violation === 'bike_lane' && r.mapChecked) out.push(r.hasBikeLane ? ['ok', `City map shows a ${r.bikeLane} on this block`] : ['warn', 'The city map shows no bike lane on this block.']);
   return out;
+}
+// The first line of the check screen: why this report did not go out in one tap, or that nothing is left to check.
+// The Text 311 button stays on screen below it (index.html, .sendbar), so the next thing to press is always in reach.
+function stopLine(r) {
+  if ((r.fromPhoto && !r._pick) || !['draft', 'queued'].includes(r.status)) return '';
+  const why = [];
+  if (r._reading) why.push('Reading the plate…');
+  else if (!r.plate) why.push('No plate read: type it below, or send without it.');
+  else if (r.plateUnsure) why.push('The plate is not sure: check it against the photo.');
+  if (!r.street) why.push(r._locating ? 'Finding the block…' : 'No block: type the address.');
+  else if (r.locSource === 'signs') why.push('The block was read from street signs: check it.');
+  else if (r.locSource && !r.locEdited) why.push(...gateOf(r).warn);
+  if (sentBefore(r.plate, r.id)) why.push(`A text about ${r.plate} was already opened: send again only for a new complaint.`);
+  if (r.timeSource === 'file') why.push('The photo has no time in it: check "Seen at".');
+  if (r._late) why.push('Messages did not open from that tap: tap Text 311.');
+  if (!why.length && settings.review) why.push('"Let me check before texting" is on.');
+  if (!why.length) return '<p class="notice ok small" id="why"><b>Not sent yet.</b> The app found nothing to fix: tap Text 311, then press Send in Messages.</p>';
+  const addr = !r.street && !r._locating ? ' <button class="btn small" type="button" data-act="addr">Type the address</button>' : '';
+  return `<p class="notice ${addr ? 'bad' : 'warn'} small" id="why"><b>Not sent yet.</b> ${esc(why[0])}${why.length > 1 ? ` (${why.length - 1} more below)` : ''}${addr}</p>`;
 }
 function renderResult() {
   const el = $('#view-result'); if (!draft) { el.innerHTML = ''; return; }
@@ -694,16 +799,17 @@ function renderResult() {
   el.innerHTML = `<div class="card">
       <div class="row" style="justify-content:space-between"><h2>Check and send</h2>${qCtx && qCtx.id === r.id ? '' : '<button class="btn small" type="button" data-act="discard">Start over</button>'}</div>
       ${qCtx && qCtx.id === r.id ? `<div class="notice small">Car ${Math.min(qCtx.done + 1, qCtx.total)} of ${qCtx.total} in your photo queue. Nothing is sent until you tap, and you press Send in Messages.<div class="row" style="margin-top:6px"><button class="btn small" type="button" data-q="skip">Skip</button><button class="btn small" type="button" data-q="discard">Discard</button><button class="btn small" type="button" data-q="back">Back to the list</button></div></div>` : ''}
+      ${stopLine(r)}
       ${photo}
       ${pickBlock(r)}
       <ul class="checks">${checksFor(r).map(([l, t]) => `<li class="${l}"><span class="i">${l === 'ok' ? '✓' : l === 'warn' ? '!' : '✕'}</span><span>${esc(t)}</span></li>`).join('')}</ul>
       ${lastShot?.canvas ? `<div class="row"><button class="btn small" type="button" data-act="badread"${r._missId ? ' disabled' : ''}>${r._missId ? 'Kept as a bad read' : 'Bad read'}</button><span class="small muted">${r._missId ? 'Type the right plate below so it can be checked later.' : 'Wrong or missing plate? Keep this picture on the phone to test the reader.'}</span></div>` : ''}
       <div id="block-stats" class="small muted"></div>
     </div>
+    <div class="sendbar${r.fromPhoto && !r._pick ? ' loose' : ''}"><a class="btn primary big" id="sms-link" href="${esc(smsHref(r.message))}" data-act="sms">Text 311 (you press Send)</a></div>
     <div class="card">
-      <a class="btn primary big" id="sms-link" href="${esc(smsHref(r.message))}" data-act="sms">Text 311 (you press Send)</a>
       <div class="row"><button class="btn" type="button" data-act="web">Use the 311 website</button><button class="btn" type="button" data-act="save">Just save it</button></div>
-      <p class="tip">Texting goes to 311's text line, 311-692. An agent may text back a question, then replies with a service request number: paste it into the app to track the result. The website takes about a minute: the description is copied for you.</p>
+      <p class="tip">Texting goes to 311's text line, 311-692. A live 311 agent answers. They may ask questions, file it and text a 311 number, or point you to the website. The website takes about a minute: the description is copied for you.</p>
     </div>
     <div class="card">
       <h3>Fix anything that's wrong</h3>
@@ -730,6 +836,7 @@ document.addEventListener('change', e => { if (e.target.dataset?.r && draft && e
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]'); if (!a || !draft && !['still-plate', 'still-co', 'idle-save', 'idle-discard'].includes(a.dataset.act)) return;
   const act = a.dataset.act;
+  if (act === 'addr') { const f = $('#r-street'); f?.scrollIntoView({ block: 'center' }); f?.focus(); return; }
   if (act === 'discard') { if (!store.get(draft.id)) store.delPhoto(draft.id); draft = null; go('report'); }
   if (act === 'badread') {
     // the picture as the reader saw it, what it said, and the camera's settings: kept on this phone only
@@ -764,23 +871,28 @@ document.addEventListener('click', async e => {
 });
 // a bad read the rider then corrected: the plate they typed is what the picture really shows
 function noteTruth(d) { if (d && d._missId && d.plateTouched && d.plate) misses.setTruth(d._missId, d.plate, d.plateState).catch(() => {}); }
-function clean(r) { const { _reading, _noPlate, _locating, _pick, _ai, _res, _read, _missId, aiFirst, aiAltBy, plateTouched, plateUnsure, fromPhoto, aiCands, aiNote, aiAltPlate, locEdited, ...rest } = r; return rest; }
-function showWebSteps(r) {
+function clean(r) { const { _reading, _noPlate, _locating, _pick, _ai, _res, _read, _missId, _late, aiFirst, aiAltBy, plateTouched, plateUnsure, fromPhoto, aiCands, aiNote, aiAltPlate, locEdited, ...rest } = r; return rest; }
+// the address for 311's address search: a corner, or a house number and street, never "between" (TTReport.where says that)
+const webAddress = r => r.where === 'intersection' ? where(r) : `${r.houseNumber ? r.houseNumber + ' ' : ''}${TTReport.streetName(r.street)}, ${titleCase(r.borough)}`;
+function showWebSteps(r, back = 'log') {
   const v = VMAP[r.violation];
   $('#modal-root').innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="311 website steps"><div class="card">
     <h2>File on the 311 website</h2>
     <p class="small">The description is copied. On 311's form:</p>
     <ol class="small" style="margin:0;padding-left:20px;display:grid;gap:4px">
       <li>Problem Detail: <b>${esc(v.detail)}</b></li>
+      ${r.violation === 'permit' ? '<li>If 311 asks what the car was doing, pick it</li>' : ''}
       <li>Date/Time Observed: use the calendar, ${esc(fmtShort(r.observedAt))}</li>
       <li>Description: paste</li>
-      <li>Address: tap the search icon, type <b>${esc(r.where === 'intersection' ? `${titleCase(r.street)} & ${titleCase(r.crossFrom || r.crossTo)}, ${titleCase(r.borough)}` : `${r.houseNumber} ${titleCase(r.street)}, ${titleCase(r.borough)}`)}</b>, pick the match</li>
+      <li>Address: tap the search icon, type <b>${esc(webAddress(r))}</b>, pick the match</li>
+      ${r.photoKept ? '<li>Attach the photo: tap Save photo here first, then add it on the form</li>' : ''}
       <li>Stay anonymous or add your email to get the result</li>
       <li>Submit, then add the 311 number in My reports</li>
     </ol>
-    <div class="row"><a class="btn primary" href="${LINK_311}" target="_blank" rel="noopener" id="open-311">Open 311 form</a><button class="btn" type="button" id="web-done">I submitted it</button><button class="btn" type="button" id="web-close">Not yet</button></div>
+    <div class="row"><a class="btn primary" href="${LINK_311}" target="_blank" rel="noopener" id="open-311">Open 311 form</a>${r.photoKept ? '<button class="btn" type="button" id="web-photo">Save photo</button>' : ''}<button class="btn" type="button" id="web-done">I submitted it</button><button class="btn" type="button" id="web-close">Not yet</button></div>
   </div></div>`;
-  const close = sent => { if (sent) { const l = store.get(r.id); if (l) store.save(TTReport.confirmSent(l)); } $('#modal-root').innerHTML = ''; draft = null; go('log'); };
+  $('#web-photo') && ($('#web-photo').onclick = () => savePhoto(r.id, photoName(r)));
+  const close = sent => { if (sent) { const l = store.get(r.id); if (l) store.save(TTReport.confirmSent(l)); } $('#modal-root').innerHTML = ''; draft = null; go(back); };
   $('#web-done').onclick = () => close(true);
   $('#web-close').onclick = () => close(false);
 }
@@ -1488,7 +1600,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 // ---------- start ----------
 $('#vgrid').innerHTML = VIOLATIONS.slice(0, 7).map((v, i) => `<button class="vbtn${i === 0 ? ' main' : ''}" type="button" data-v="${v.key}">${esc(v.btn)}</button>`).join('');
-$('#vgrid').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) onViolationTap(b.dataset.v); });
+$('#vgrid').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) onViolationTap(b.dataset.v, b); });
 $('#btn-start').onclick = async () => { startLocation(); await startCamera(); };
 $('#btn-pick').onclick = async () => { const fs = await pickMedia('image', true); if (fs?.length) openPicked(fs, 'picker'); };
 // The phone's own camera app, for when the live view cannot do it (night, a far plate, a moving phone): it has the
