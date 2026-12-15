@@ -51,7 +51,9 @@ of 2026-12-08 are in `README.md` ("Plate benchmark") and in this file's history.
   those 30 pictures more than half black.
 - Third measurement: boxes of impossible size are dropped and covers joined only above an overlap of 0.3. On the
   56 development pictures (tuned on): pictures more than half covered 9 -> 0, the same faces and all plates hidden.
-  A clean figure on 30 further photos was being made when this was written: see `HIDING-RESULTS.md`.
+  **Held out, 30 further photos, a rater who built nothing: 2 of 69 faces left visible** (95% 0.8 to 10.0%), both
+  in shadow behind glass (drivers); no picture more than 25% covered. The record screen's warning quotes this.
+  Every face missed in all three measurements is dark and behind glass.
 - The photos and labels stay outside the repository (public Commons photos; source lists beside them).
 
 ## Only a real phone can tell (Android, Chrome). About > "The plate reader" prints what the camera gave the app
@@ -81,7 +83,8 @@ of 2026-12-08 are in `README.md` ("Plate benchmark") and in this file's history.
 - The plate detector's licence caveat (GPL training code) stands as `NOTICE.md` states it. The face detector is
   YuNet (MIT); its training set's own terms were not checked.
 - `research/closed-still-there/`: a pre-registered study of NYPD's closings in the public 311 data (spec committed
-  2026-12-10 before any request). Its state is in `BURN-2026-12-15.md`.
+  2026-12-10 before any request), finished 2026-12-15: `STUDY-RESULTS.md` (23 tables on 629,843 complaints) and
+  `EVIDENCE-DESIGN.md`, whose nine proposals for the app's words and thresholds are not applied yet.
 
 ## Still open from before (the owner's)
 - **Its own home.** Storage belongs to a web address, and here every dashboard's scripts can read the plates. A
