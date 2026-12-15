@@ -17,10 +17,11 @@ const IDLE_OUTCOMES = ['Waiting', 'Rejected by DEP', 'Summons issued', 'Upheld a
 
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
-// "After 311" (lib/followup.js, lib/followup-ui.js and what they load) is an extra. If one of its files fails to load
-// (a server error half-way through a new release), reporting, My reports and the saved copy must still open: these
-// stand-ins then do nothing, and My reports says that part did not load.
-const FU = window.TTFollowUI || { missing: true, STATUS_311: 'https://portal.311.nyc.gov/check-status/', init() {}, offer() {}, afterLog() {}, summaryHTML: () => '', chipHTML: () => '', panelHTML: () => '' };
+// "After 311" (lib/followup.js, lib/redact.js, lib/record.js, lib/followup-ui.js) is an extra. If any one of its files
+// fails to load (a server error half-way through a new release), reporting, My reports and the saved copy must still
+// open: these stand-ins then do nothing, and My reports says that part did not load. All four or none: followup-ui.js
+// loads without the others and only throws later, when a screen is drawn.
+const FU = (window.TTFollowUI && window.TTFollow && window.TTRedact && window.TTRecord) ? window.TTFollowUI : { missing: true, STATUS_311: 'https://portal.311.nyc.gov/check-status/', init() {}, offer() {}, afterLog() {}, summaryHTML: () => '', chipHTML: () => '', panelHTML: () => '' };
 const FU_AFTER_SEND = (window.TTFollow && window.TTFollow.AFTER_SEND) || '';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));

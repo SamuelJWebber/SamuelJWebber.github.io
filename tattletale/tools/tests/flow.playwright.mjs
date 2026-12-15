@@ -700,7 +700,7 @@ try {
     assert.ok(nav[0] <= nav[1], `tab bar is ${nav[0]} px wide in a ${nav[1]} px space`);
   });
   // a release half-way through its upload can answer one script with an error: the app must still open
-  for (const lost of ['lib/followup-ui.js', 'lib/followup.js']) {
+  for (const lost of ['lib/followup-ui.js', 'lib/followup.js', 'lib/redact.js', 'lib/record.js']) {
     await step(`the After 311 scripts fail to load (${lost}): reporting and My reports still open, and say so`, async () => {
       const ctx2 = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'], serviceWorkers: 'block' });
       try {
