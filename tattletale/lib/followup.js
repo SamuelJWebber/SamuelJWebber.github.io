@@ -136,6 +136,10 @@
   // a rider who never got a 311 number (the text went, nobody answered) is never told to compare with one
   const hasRef = r => !!String(r && r.ref || '').trim();
   const NO_REF = "If 311 texts you a number, paste it in the 311 number box above and check it on 311's status page.";
+  // the send time the search rests on is when the text or the website was opened ("I sent it" does not move it)
+  const openedWhat = r => (r.channel === 'web' ? 'opened the 311 website' : 'opened the text to 311');
+  // a report the search never found: said as what is known, never as "311 never published it"
+  const NOT_FOUND = "Not found in the city's data";
 
   // ---------- places ----------
   const num = x => (x == null || x === '' || !isFinite(+x) ? null : +x);
@@ -332,10 +336,12 @@
       }
       if (match.kind === 'none') {
         if (neverPublished(r)) {
-          ev.id = 'never-published'; ev.tone = 'bad'; ev.title = '311 never published it';
-          const days = [...new Set(cs.map(x => fmtDay(x.at)))];
-          say('bad', `The city's data was looked at on ${days.length} different days (${days.join(', ')}), the last ${fmtMin(minsBetween(s, last.at))} after you sent it, and holds no illegal-parking complaint of any kind within ${CITY.radiusM} m of here in the 6 hours after.`);
-          say('warn', `That can mean 311 did not file it as a service request, filed it at another place or time, or it was never sent. ${hasRef(r) ? "Look up your 311 number on 311's status page: if it shows an address and a status, compare them; if it shows nothing, the number may be mistyped." : `With no 311 number on this report the app cannot tell which. ${NO_REF}`}`);
+          // What is known is only this: nothing within the radius in the hours after the send time, which is when the
+          // text or the website was opened ("I sent it" does not move it). A complaint sent later is never found.
+          ev.id = 'never-published'; ev.tone = 'warn'; ev.title = NOT_FOUND;
+          const days = [...new Set(cs.map(x => fmtDay(x.at)))], opened = openedWhat(r);
+          say('warn', `Not found by time and place: the city's data, looked at on ${days.length} different days (${days.join(', ')}), the last ${fmtMin(minsBetween(s, last.at))} after you ${opened}, holds no illegal-parking complaint of any kind within ${CITY.radiusM} m of here in the ${CITY.afterH} hours after you ${opened}.`);
+          say('warn', `That can mean 311 did not file it as a service request or filed it at another place, or that it was sent more than ${CITY.afterH} hours after you ${opened}, or not at all. ${hasRef(r) ? "Look up your 311 number on 311's status page: if it shows an address and a status, compare them; if it shows nothing, the number may be mistyped." : `With no 311 number on this report the app cannot tell which. ${NO_REF}`}`);
           return withActions(ev, r, null);
         }
         const nextAt = nextCheckAt(r, now);
@@ -834,7 +840,7 @@
     if (n) out.push(`${plural(n, 're-check', 're-checks')} within ${AFTER.maxMin / 60} hours after a closing: ${[t.looks.there && `${t.looks.there} still there`, t.looks.gone && `${t.looks.gone} gone`, t.looks.unsure && `${t.looks.unsure} could not tell`].filter(Boolean).join(', ')}.`);
     if (t.choose) out.push(`${plural(t.choose, 'report needs', 'reports need')} you to pick its city row.`);
     if (t.waiting) out.push(`${plural(t.waiting, 'report is', 'reports are')} waiting for the city's data.`);
-    if (t.never) out.push(`311 never published ${plural(t.never, 'report', 'reports')}.`);
+    if (t.never) out.push(`${plural(t.never, 'report was', 'reports were')} not found in the city's data.`);
     return { tone: t.ready ? 'bad' : 'warn', text: out.join(' ') || 'Nothing new from the city.', tally: t };
   }
 
@@ -882,7 +888,7 @@
     checksOf, candidates, applyCheck, choose, unchoose, matchOf, neverPublished, closingOf, riderClosed, riderClosedWhy, RIDER_CLOSED_WHY, nextCheckAt, dueForCheck, queryUrl,
     decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
     precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence, SAME_MINUTE,
-    offerFor, nearbyOffer, offerLine, offerNote, OFFER_NOTE, CLOSED_BY, AFTER_SEND, LOOK_NOW, NO_REF, hasRef, tally, summaryLine, poolRow, poolCSV, POOL_COLS, distBand, accBand };
+    NOT_FOUND, offerFor, nearbyOffer, offerLine, offerNote, OFFER_NOTE, CLOSED_BY, AFTER_SEND, LOOK_NOW, NO_REF, hasRef, tally, summaryLine, poolRow, poolCSV, POOL_COLS, distBand, accBand };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTFollow = api;
 })(typeof self !== 'undefined' ? self : this);

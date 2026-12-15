@@ -48,13 +48,18 @@ test('not yet: looked once after 20 hours and nothing there; says when it looks 
   assert.match(text(e), /Not in the city's data when looked at Sat Nov 21, 7:00 AM\. It is published once a day, about a day behind: the app looks again after Sun Nov 22, 3:00 AM\./);
 });
 
-test('"311 never published it": two different days, the last at least 72 hours on, and no complaint of any kind', () => {
+test('"Not found in the city\'s data": two different days, the last at least 72 hours on, and no complaint of any kind', () => {
   const r = report(); checked(r, [], 21); checked(r, [], 45);
   assert.equal(ev(r, 46).id, 'not-yet', 'two days but the last only 45 hours after sending');
   checked(r, [], 73);
   const e = ev(r, 74);
-  assert.equal(e.id, 'never-published'); assert.equal(e.tone, 'bad');
-  assert.match(text(e), /looked at on 3 different days \(Sat Nov 21, Sun Nov 22, Mon Nov 23\), the last 3 days after you sent it, and holds no illegal-parking complaint of any kind within 150 m of here in the 6 hours after\./);
+  // only what is known: nothing found by time and place after the text was opened; never "311 never published it"
+  assert.equal(e.id, 'never-published'); assert.equal(e.tone, 'warn'); assert.equal(e.title, "Not found in the city's data");
+  assert.equal(e.lines[0][1], "Not found by time and place: the city's data, looked at on 3 different days (Sat Nov 21, Sun Nov 22, Mon Nov 23), the last 3 days after you opened the text to 311, holds no illegal-parking complaint of any kind within 150 m of here in the 6 hours after you opened the text to 311.");
+  assert.match(e.lines[1][1], /^That can mean 311 did not file it as a service request or filed it at another place, or that it was sent more than 6 hours after you opened the text to 311, or not at all\. /);
+  assert.doesNotMatch(text(e), /never published|did not publish/i);
+  assert.match(text(ev({ ...JSON.parse(JSON.stringify(r)), channel: 'web' }, 74)), /after you opened the 311 website, holds no/);
+  const sum = F.summaryLine([r], { now: after(74) }); assert.match(sum.text, /1 report was not found in the city's data\./); assert.doesNotMatch(sum.text, /never published/);
   assert.match(text(e), /may be mistyped/);
   assert.doesNotMatch(text(e), /your number is missing/i);
   // the same 72 hours but both looks on one New York day: not enough

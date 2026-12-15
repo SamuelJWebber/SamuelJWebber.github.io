@@ -169,7 +169,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     // a city row found by time and place is only a possible match until the rider picks it
     if (ev.id === 'ready') return ev.draft ? chip('bad', 'Closed, still there (draft)') : ev.match && ev.match.kind === 'time-place' ? chip('warn', 'Possible match: closed, still there') : chip('bad', 'Closed, and still there');
     if (ev.id === 'ambiguous') return chip('warn', 'Pick your city row');
-    if (ev.id === 'never-published') return chip('bad', '311 never published it');
+    if (ev.id === 'never-published') return chip('warn', F.NOT_FOUND);
     if (ev.id === 'open') return chip('warn', 'NYPD: open');
     if (['wait-city', 'not-yet'].includes(ev.id)) return chip('', 'City data: not yet');
     const c = r.city, cl = ev.closing;

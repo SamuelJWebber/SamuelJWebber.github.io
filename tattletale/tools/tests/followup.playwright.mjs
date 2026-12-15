@@ -324,10 +324,11 @@ try {
       const t = await panelText(page, 'fuW'); assert.match(t, /Closed: Other/); assert.doesNotMatch(t, /criminal violation/i);
       assert.equal(await page.locator('[data-fu="record"][data-id="fuW"]').count(), 0, 'no record from "Other"');
     });
-    await step('"311 never published it": two days, the last 79 hours on, nothing of any kind within 150 m', async () => {
+    await step('"Not found in the city\'s data": two days, the last 79 hours on, nothing of any kind within 150 m', async () => {
       await openReport(page, 'fuN'); assert.equal(await stateOf(page, 'fuN'), 'never-published');
       const t = await panelText(page, 'fuN');
-      assert.match(t, /311 never published it/); assert.match(t, /holds no illegal-parking complaint of any kind within 150 m of here in the 6 hours after\./); assert.match(t, /may be mistyped/);
+      assert.match(t, /Not found in the city's data/); assert.doesNotMatch(t, /never published/); assert.match(t, /holds no illegal-parking complaint of any kind within 150 m of here in the 6 hours after you opened the text to 311\./); assert.match(t, /may be mistyped/);
+      assert.equal(await page.locator('[data-open="fuN"] [data-fu-chip="never-published"]').innerText(), "Not found in the city's data");
       assert.ok(await page.locator('[data-open="fuN"] [data-fu-chip="never-published"]').count(), 'the chip in the list says so too');
       await shot(page, 'never-published', card('fuN'));
     });
