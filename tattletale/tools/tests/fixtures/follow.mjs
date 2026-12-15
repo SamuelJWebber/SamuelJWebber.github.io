@@ -6,6 +6,8 @@ export const SENT = '2026-11-20T15:00:05.000Z'; // 10:00:05 in New York
 
 export const WORDS = {
   gone: 'The New York City Police Department responded to the complaint and observed no criminal violation upon their arrival. If the problem persists, please contact 311 to create another complaint.',
+  // the same closing in the longer standard wording seen live on 2026-12-15 (434 characters)
+  goneLong: 'The New York City Police Department responded to the complaint and observed no criminal violation upon their arrival. If the problem persists, please contact 311 to create another complaint. If possible, provide contact information so responding officers may reach out to you for more details. We count on New Yorkers like yourself to maintain a safe City, so please let us know if you see other conditions that require our attention.',
   noEvidence: 'The New York City Police Department responded to the complaint and with the information available observed no evidence of a criminal violation at that time.',
   noAction: 'The New York City Police Department responded to the complaint and their investigation determined that police action was not necessary.',
   corrected: 'The New York City Police Department responded to the complaint and their investigation determined that no criminal violation existed. The condition was corrected without the need to issue a summons or effect an arrest.',

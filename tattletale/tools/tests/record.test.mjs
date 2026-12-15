@@ -20,7 +20,7 @@ test('the plan: 1080 px wide, in the brief\'s order, photos side by side with th
   assert.equal(p.width, 1080); assert.ok(p.height > 1200 && p.height < 4000, `${p.height}`);
   const texts = p.ops.filter(o => o.t === 'text').map(o => o.text), all = texts.join(' ');
   const at = s => { const i = all.indexOf(s); assert.ok(i >= 0, s); return i; };
-  const order = ['TATTLETALE NYC', 'Possible match: NYPD closed', 'PLACE', 'Broadway, Manhattan', 'COMPLAINT', '311 logged it', 'unique key 61234567', 'CLOSING', 'NYPD closed it', '"The New York City Police', 'PHOTOS', 'First photo', 'Same plate read in both photos', 'STRENGTH: STRONG', 'Shows:', 'Rests on:', 'Does not show:', 'A closing time is when NYPD', 'Not checked by anyone else'];
+  const order = ['TATTLETALE NYC', 'Possible match: NYPD closed', 'PLACE', 'Broadway, Manhattan', 'COMPLAINT', '311 logged it', 'unique key 61234567', 'CLOSING', 'NYPD closed it', '"The New York City Police', 'PHOTOS', 'First photo', 'Same plate read in both photos', 'STRENGTH: STRONG', 'Shows:', 'Rests on:', 'Does not show:', 'A closing time is when NYPD', 'Made on the rider\'s phone'];
   for (let i = 1; i < order.length; i++) assert.ok(at(order[i - 1]) < at(order[i]), `${order[i - 1]} before ${order[i]}`);
   const imgs = p.ops.filter(o => o.t === 'img');
   assert.equal(imgs.length, 2); assert.equal(imgs[0].y, imgs[1].y, 'side by side'); assert.ok(imgs[1].x > imgs[0].x + imgs[0].w);
@@ -77,7 +77,8 @@ test('text only (the detectors could not load): both photos are said in their pl
   const all = p.ops.filter(o => o.t === 'text').map(o => o.text).join(' ');
   assert.equal(all.split('Left out: plates and faces could not be').length - 1, 2);
   assert.match(all, /A photo is left out: plates and faces could not be covered on this phone\./);
-  assert.match(f.footer, /Not checked by anyone else\. It holds no photo\.$/); assert.match(facts().footer, /Plates and faces are covered\.$/);
+  assert.match(f.footer, /Not checked by anyone else\. It holds no photo\.$/); assert.match(facts().footer, /covered by the app; the person who made it has not checked the covers/);
+  assert.match(facts({}, { checked: true }).footer, /covered by the app and checked by the person who made it/);
 });
 
 test('the exported file: no EXIF, XMP, IPTC or comment before the image data; anything else is refused', async () => {
