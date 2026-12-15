@@ -35,10 +35,11 @@ function init() {
   return ready;
 }
 
-// one region of the bitmap, fitted into S x S, as the model's input tensor
+// one region of the bitmap, fitted into S x S (flipped left to right when region.mirror), as the model's input tensor
 function input(bitmap, region, S, fill, bgr) {
   const lb = T.letterbox(region.w, region.h, S), c = new OffscreenCanvas(S, S), g = c.getContext('2d', { willReadFrequently: true });
   g.fillStyle = fill; g.fillRect(0, 0, S, S); g.imageSmoothingQuality = 'high';
+  if (region.mirror) { g.translate(lb.px0 + lb.px0 + lb.nw, 0); g.scale(-1, 1); }
   g.drawImage(bitmap, region.x, region.y, region.w, region.h, lb.px0, lb.py0, lb.nw, lb.nh);
   const px = g.getImageData(0, 0, S, S).data, plane = S * S, data = new Float32Array(3 * plane);
   if (bgr) for (let i = 0; i < plane; i++) { data[i] = px[i * 4 + 2]; data[plane + i] = px[i * 4 + 1]; data[2 * plane + i] = px[i * 4]; }
@@ -56,11 +57,11 @@ async function plates(bitmap, tune) {
 }
 async function faces(bitmap, tune) {
   const W = bitmap.width, H = bitmap.height, out = [], t = tune.face;
-  for (const r of T.tiles(W, H, t.tile, t.overlap)) {
+  for (const r of T.faceRegions(W, H, t)) {
     const { lb, tensor } = input(bitmap, r, t.S, '#000', true);
     const o = await faceSess.run({ [faceSess.inputNames[0]]: tensor }), arr = {};
     for (const k of faceSess.outputNames) arr[k] = o[k].data;
-    out.push(...T.decodeFaces(arr, t.S, lb, r, t.min, W, H));
+    out.push(...T.decodeFaceRegion(arr, t.S, lb, r, t.min, W, H));
   }
   return out;
 }
@@ -73,7 +74,7 @@ self.onmessage = async e => {
       await init();
       const tune = m.tune || T.TUNE, bmp = m.bitmap;
       const t1 = performance.now(), p = await plates(bmp, tune), t2 = performance.now(), f = await faces(bmp, tune), t3 = performance.now();
-      const runs = T.tiles(bmp.width, bmp.height, tune.plate.tile, tune.plate.overlap).length + T.tiles(bmp.width, bmp.height, tune.face.tile, tune.face.overlap).length;
+      const runs = T.tiles(bmp.width, bmp.height, tune.plate.tile, tune.plate.overlap).length + T.faceRegions(bmp.width, bmp.height, tune.face).length;
       bmp.close && bmp.close();
       postMessage({ type: 'result', id: m.id, plates: p, faces: f, runs, ms: Math.round(t3 - t0), plateMs: Math.round(t2 - t1), faceMs: Math.round(t3 - t2) });
     } catch (err) { postMessage({ type: 'error', id: m.id, message: String(err && err.message || err) }); }
