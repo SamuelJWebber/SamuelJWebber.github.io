@@ -511,8 +511,9 @@ test('empty: no report sent yet; the summary says what the page will do', () => 
 });
 
 test('summary counts both kinds of look after a closing: still there and gone', () => {
-  const a = readyReport(), b = readyReport({ seen: 'gone', plate: '' }), c = readyReport({ seen: 'unsure' });
-  const far = readyReport({ lat: SPOT.lat + 0.002 }); // 220 m away: not a look at this spot
+  // each on its own city row (two reports on one row count that closing once: see the test of shared rows)
+  const a = readyReport(), b = readyReport({ seen: 'gone', plate: '' }, { unique_key: '61234568' }), c = readyReport({ seen: 'unsure' }, { unique_key: '61234569' });
+  const far = readyReport({ lat: SPOT.lat + 0.002 }, { unique_key: '61234570' }); // 220 m away: not a look at this spot
   const s = F.summaryLine([a, b, c, far, report()], { now: after(27) });
   assert.equal(s.tally.looks.there, 1); assert.equal(s.tally.looks.gone, 1); assert.equal(s.tally.looks.unsure, 1);
   // a row found by time and place and not picked is a possible match, counted apart, and the line is not red
@@ -522,11 +523,39 @@ test('summary counts both kinds of look after a closing: still there and gone', 
   // reports saved with the older labels count the same
   const old = [a, b, c].map(r => { const x = JSON.parse(JSON.stringify(r)); x.city.result = 'Gone when police came'; return x; });
   assert.deepEqual(F.summaryLine([...old, far], { now: after(27) }).tally.looksNoTicket, { there: 1, gone: 1, unsure: 1 });
-  assert.match(F.summaryLine([a, readyReport()], { now: after(27) }).text, /^2 possible matches \(city rows found by time and place, not yet picked as yours\): closed by NYPD with no ticket in the closing, and your photo after each closing shows a car still parked at the spot\./);
+  assert.match(F.summaryLine([a, readyReport({}, { unique_key: '61234571' })], { now: after(27) }).text, /^2 possible matches \(city rows found by time and place, not yet picked as yours\): closed by NYPD with no ticket in the closing, and your photo after each closing shows a car still parked at the spot\./);
   // picked by the rider: settled, said without doubt, in red
-  const p1 = readyReport(), p2 = readyReport(); F.choose(p1, '61234567'); F.choose(p2, '61234567');
+  const p1 = readyReport({}, { unique_key: '61234572' }), p2 = readyReport({}, { unique_key: '61234573' }); F.choose(p1, '61234572'); F.choose(p2, '61234573');
   const sp = F.summaryLine([p1, p2, a], { now: after(27) });
   assert.match(sp.text, /^2 reports closed by NYPD with no ticket in the closing, and your photo after each closing shows a car still parked at the spot\. 1 possible match \(a city row/); assert.equal(sp.tone, 'bad');
+});
+
+test('two of the rider\'s reports on one city row: both say so, neither is graded better than minor, the closing counts once', () => {
+  // two reports from the same block in the same hour, and only one row published: both match it by time and place
+  const a = readyReport(), b = readyReport({ plate: 'TST5678' }); b.plate = 'TST5678'; b.sentAt = '2026-11-20T15:05:00.000Z';
+  const list = [a, b], ea = F.evaluate(a, { now: after(27), reports: list }), eb = F.evaluate(b, { now: after(27), reports: list });
+  assert.equal(ea.id, 'ready'); assert.equal(eb.id, 'ready', 'both would make a record on their own');
+  assert.equal(a.city.key, b.city.key);
+  assert.ok(ea.lines.some(l => l[0] === 'warn' && l[1] === 'City row 61234567 is also the match of your report of Fri Nov 20, 10:05 AM, TST5678: one of them is not this complaint.'), text(ea));
+  assert.ok(eb.lines.some(l => l[1] === 'City row 61234567 is also the match of your report of Fri Nov 20, 10:00 AM, TST1234: one of them is not this complaint.'), text(eb));
+  assert.equal(ea.match.strong, false, 'no longer a strong match'); assert.ok(ea.lines.every(l => !/^Possible match/.test(l[1]) || l[0] === 'warn'));
+  const ga = F.grade(a, ea); assert.ok(ga.reasons.some(x => x.code === 'match-shared' && x.level === 'minor')); assert.notEqual(ga.grade, 'strong');
+  // the closing is counted once, and the record-ready report once
+  const t = F.summaryLine(list, { now: after(27) }).tally;
+  assert.equal(t.closed, 1); assert.equal(t.maybe + t.ready, 1); assert.equal(t.looks.there, 1); assert.equal(t.sent, 2);
+  // without the other reports (no index), nothing is said: the check needs the list
+  assert.ok(!text(F.evaluate(a, { now: after(27) })).includes('is also the match'));
+  // both picked as "mine": the pick is no longer 'ok', and both still say so
+  F.choose(a, '61234567'); F.choose(b, '61234567');
+  const pa = F.evaluate(a, { now: after(27), reports: list }), gp = F.grade(a, pa);
+  assert.equal(gp.reasons.find(x => x.code === 'match-rider').level, 'minor'); assert.ok(gp.reasons.some(x => x.code === 'match-shared')); assert.notEqual(gp.grade, 'strong');
+  assert.match(text(pa), /City row 61234567 is also the match of your report of Fri Nov 20, 10:05 AM, TST5678/);
+  // two reports, two rows: nothing is said, each closing counts
+  const c = readyReport(), d = readyReport({ plate: 'TST5678' }, { unique_key: '61234599' }); d.plate = 'TST5678';
+  const two = [c, d], ec = F.evaluate(c, { now: after(27), reports: two });
+  assert.ok(!text(ec).includes('is also the match')); assert.deepEqual(ec.shared, []); assert.equal(ec.match.strong, true);
+  assert.ok(!F.grade(c, ec).reasons.some(x => x.code === 'match-shared'));
+  const t2 = F.summaryLine(two, { now: after(27) }).tally; assert.equal(t2.closed, 2); assert.equal(t2.maybe, 2);
 });
 
 test('due for a city check: nothing before 20 hours, then about once a day, at most 3 a visit, stopping when settled', () => {
