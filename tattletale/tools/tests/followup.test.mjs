@@ -185,16 +185,65 @@ test('the grade says a car there later is at odds with the closing words, not th
   assert.doesNotMatch(JSON.stringify(g), /contradicted/);
 });
 
-test('a photo whose plate the app read but found no cover for is left out of the record, per photo, until the rider covers it', () => {
+test('the gate tests the cover where the reader read the plate, not a plate cover somewhere in the photo', () => {
+  const X = require('../../lib/redact.js'), W = 1600, H = 1200;
+  // two cars: the detectors found only the other car's plate (right), the reader read the reported car's (middle)
+  const other = { x1: 1250, y1: 900, x2: 1490, y2: 1010, score: 0.8, kind: 'plate' }, readBox = { x1: 560, y1: 620, x2: 1040, y2: 840 }, read = { plate: 'TST1234', box: readBox };
+  const found = { plates: [other], faces: [] }, detected = X.planCovers(found, W, H), covers = X.planCovers({ ...found, readBoxes: [readBox] }, W, H);
+  // the rule before: a plate cover anywhere let the photo in, though nothing lay on the reported car's plate
+  assert.equal(X.fullyCovered(readBox, detected), false, "the detectors' covers leave the reported plate bare");
+  assert.ok(detected.some(c => c.by === 'auto' && c.kind === 'plate'));
+  // now: the reader's box is covered by the app, and the gate tests that box
+  assert.ok(X.fullyCovered(readBox, covers.filter(c => c.by === 'auto')), "the reader's box is under the app's cover");
+  assert.deepEqual(F.photoGate('TST1234', covers, read, detected), { in: true, why: '', on: 'box' });
+  // fail closed: covers that leave the reader's box bare keep the photo out, whatever else is covered
+  assert.deepEqual(F.photoGate('TST1234', detected, read, detected), { in: false, why: 'plate', on: 'box' });
+  const half = X.planCovers(found, W, H, { rider: [X.toNorm({ x1: 540, y1: 600, x2: 800, y2: 860 }, W, H)] });
+  assert.deepEqual(F.photoGate('TST1234', half, read, half), { in: false, why: 'plate', on: 'box' }, 'half the plate under a cover is not covered');
+  // a cover of the rider's own over all of it puts it back; one elsewhere does not
+  const mine = X.planCovers(found, W, H, { rider: [X.toNorm({ x1: 540, y1: 600, x2: 1060, y2: 860 }, W, H)] });
+  assert.deepEqual(F.photoGate('TST1234', mine, read, mine), { in: true, why: '', byRider: true, on: 'box' });
+  const aside = X.planCovers(found, W, H, { rider: [X.toNorm({ x1: 0, y1: 0, x2: 200, y2: 200 }, W, H)] });
+  assert.deepEqual(F.photoGate('TST1234', aside, read, aside), { in: false, why: 'plate', on: 'box' });
+  // case and spacing do not make another plate; a plate read only now (none stored) is tested the same way
+  assert.equal(F.photoGate('tst 1234', covers, read, detected).on, 'box');
+  assert.deepEqual(F.photoGate('', covers, read, detected), { in: true, why: '', on: 'box' });
+});
+
+test('a photo whose plate the reader did not place at record time: the rule before, said in the photo\'s line, per photo', () => {
   const plate = { x1: 10, y1: 10, x2: 50, y2: 30, kind: 'plate', by: 'auto' }, face = { x1: 60, y1: 10, x2: 80, y2: 40, kind: 'face', by: 'auto' };
   const mine = { x1: 0, y1: 0, x2: 20, y2: 20, kind: 'rider', by: 'rider' }, mixed = { ...plate, kind: 'mixed' };
-  assert.deepEqual(F.photoGate('TST1234', [plate, face]), { in: true, why: '' });
-  assert.deepEqual(F.photoGate('TST1234', [mixed]), { in: true, why: '' }, 'a plate merged with a face is still a plate cover');
-  assert.deepEqual(F.photoGate('TST1234', [face]), { in: false, why: 'plate' }, 'a face cover is not a plate cover');
-  assert.deepEqual(F.photoGate('TST1234', []), { in: false, why: 'plate' });
-  assert.deepEqual(F.photoGate('TST1234', [face, mine]), { in: true, why: '', byRider: true }, 'a cover of the rider\'s own puts it back');
-  assert.deepEqual(F.photoGate('', []), { in: true, why: '' }, 'no plate read: nothing to look for');
-  assert.deepEqual(F.photoGate('  ', [face]), { in: true, why: '' });
+  const IN = "It is in because the app covered a plate in it: check that it is this car's.", MINE = 'It is in because you covered something in it: check that the plate is under a cover.';
+  // the reader found no plate this time
+  assert.deepEqual(F.photoGate('TST1234', [plate, face], null, [plate, face]), { in: true, why: '', on: 'any', note: `${F.GATE_WHY.unread} ${IN}` });
+  assert.equal(F.GATE_WHY.unread, 'The plate reader did not find the plate again in this photo, so the app could not check that a cover lies on it.');
+  assert.equal(F.photoGate('TST1234', [mixed], { plate: '', box: null }, [mixed]).in, true, 'a plate merged with a face is still a plate cover');
+  assert.deepEqual(F.photoGate('TST1234', [face], null, [face]), { in: false, why: 'plate', on: 'any', note: F.GATE_WHY.unread }, 'a face cover is not a plate cover');
+  assert.deepEqual(F.photoGate('TST1234', [], null, []), { in: false, why: 'plate', on: 'any', note: F.GATE_WHY.unread });
+  assert.deepEqual(F.photoGate('TST1234', [face, mine], null, [face, mine]), { in: true, why: '', byRider: true, on: 'any', note: `${F.GATE_WHY.unread} ${MINE}` }, "a cover of the rider's own puts it back");
+  // the reader read the plate but gave no place for it
+  assert.deepEqual(F.photoGate('TST1234', [plate], { plate: 'TST1234', box: null }, [plate]), { in: true, why: '', on: 'any', note: `${F.GATE_WHY.nobox} ${IN}` });
+  assert.deepEqual(F.photoGate('', [face], { plate: 'TST1234', box: null }, [face]), { in: false, why: 'plate', on: 'any', note: F.GATE_WHY.nobox }, 'a plate read only now, with no place');
+  // it read another plate: that plate's box is covered (it is in covers), but only the detectors' covers count
+  const readOther = { x1: 100, y1: 100, x2: 160, y2: 130, kind: 'plate', by: 'auto' };
+  assert.deepEqual(F.photoGate('TST1234', [readOther, face], { plate: 'TST9999', box: { x1: 110, y1: 105, x2: 150, y2: 125 } }, [face]), { in: false, why: 'plate', on: 'any', note: F.GATE_WHY.other });
+  assert.equal(F.photoGate('TST1234', [readOther, plate], { plate: 'TST9999', box: { x1: 110, y1: 105, x2: 150, y2: 125 } }, [plate]).note, `${F.GATE_WHY.other} ${IN}`);
+  // no plate read then or now: nothing to look for
+  assert.deepEqual(F.photoGate('', [], null, []), { in: true, why: '', on: '' });
+  assert.deepEqual(F.photoGate('  ', [face], { plate: '', box: null }, [face]), { in: true, why: '', on: '' });
+  // without the detectors' list the covers given are used (nothing read: no reader's box among them)
+  assert.equal(F.photoGate('TST1234', [plate], null).in, true);
+});
+
+test('the reader\'s box, kept inside the picture it was read on; anything else is no box', () => {
+  assert.deepEqual(F.readBoxOf({ plate: 'TST1234', box: { x1: 10.5, y1: 20, x2: 90, y2: 50, score: 0.9 } }, 100, 100), { x1: 10.5, y1: 20, x2: 90, y2: 50 });
+  assert.deepEqual(F.readBoxOf({ box: { x1: -30, y1: 80, x2: 60, y2: 130 } }, 100, 100), { x1: 0, y1: 80, x2: 60, y2: 100 }, 'a widened box is cut to the picture');
+  assert.deepEqual(F.readBoxOf({ box: { x1: 60, y1: 50, x2: 20, y2: 10 } }, 100, 100), { x1: 20, y1: 10, x2: 60, y2: 50 }, 'corners in any order');
+  for (const res of [null, {}, { box: null }, { box: { x1: 'a', y1: 0, x2: 5, y2: 5 } }, { box: { x1: 120, y1: 10, x2: 150, y2: 20 } }, { box: { x1: 10, y1: 10, x2: 11, y2: 40 } }]) assert.equal(F.readBoxOf(res, 100, 100), null, JSON.stringify(res));
+  assert.equal(F.readBoxOf({ box: { x1: 1, y1: 1, x2: 5, y2: 5 } }, 0, 100), null);
+});
+
+test('a photo left out of the record is said in its place and by the grade, per photo', () => {
   assert.equal(F.leftOutText('plate'), 'Left out: the app read a plate in this photo but could not find it to cover.');
   assert.match(F.PLATE_BACK, /a cover of your own puts the photo back in/);
   // the record says which photo is out and why; one out is minor, both out is major

@@ -16,6 +16,7 @@ import { WORDS } from './fixtures/follow.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const REC = require('../../lib/record.js');
+const FU = require('../../lib/followup.js');
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const SIZES = arg('--sizes', '375x812,412x915').split(',').map(s => s.split('x').map(Number));
@@ -32,10 +33,18 @@ let RIDER_CLOSED = 0; // the minute the rider types as 311's closing time (set w
 // ---------- the app, served here; the face detector can be made unreachable ----------
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm', '.png': 'image/png', '.jpg': 'image/jpeg', '.txt': 'text/plain' };
 let blockFace = false;
+// [x1, y1, x2, y2]: the plate detector's boxes over this part of a picture are dropped, as if it had missed that plate.
+// redact-worker.js is then served wrapped: the wrapper filters its results and loads the real file (?real=1).
+let dropPlates = null;
+const dropWrapper = d => `const DROP = ${JSON.stringify(d)}, post = self.postMessage.bind(self), hit = b => b.x1 < DROP[2] && b.x2 > DROP[0] && b.y1 < DROP[3] && b.y2 > DROP[1];
+self.postMessage = (m, t) => post(m && m.type === 'result' ? { ...m, plates: (m.plates || []).filter(b => !hit(b)) } : m, t);
+importScripts('redact-worker.js?real=1');
+`;
 const server = http.createServer((req, res) => {
-  const name = decodeURIComponent(new URL(req.url, 'http://x').pathname), file = path.resolve(APP, '.' + (name.endsWith('/') ? name + 'index.html' : name));
+  const u = new URL(req.url, 'http://x'), name = decodeURIComponent(u.pathname), file = path.resolve(APP, '.' + (name.endsWith('/') ? name + 'index.html' : name));
   if (!(file + path.sep).startsWith(APP + path.sep)) { res.writeHead(403); res.end(); return; }
   if (blockFace && name.endsWith('/models/face-det.onnx')) { res.writeHead(404); res.end(); return; }
+  if (dropPlates && name.endsWith('/redact-worker.js') && !u.searchParams.has('real')) { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(dropWrapper(dropPlates)); return; }
   fs.readFile(file, (err, buf) => { if (err) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream' }); res.end(buf); });
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -111,24 +120,31 @@ function seedSet() {
 
 // a drawn car with a TST plate (the flow test's drawing); with the painting standing at the kerb as a passer-by
 const PLATE = [560, 620, 1040, 840], FACE_AT = [1300, 870, 0.9]; // painting at (1300, 870), scaled 0.9
+const OTHER = [100, 990, 400, 1120]; // a second, smaller car's plate, bottom left (__draw's `other`)
 const FACE_INNER = [90, 105, 185, 205].map((v, i) => (i % 2 ? FACE_AT[1] : FACE_AT[0]) + v * FACE_AT[2]); // eyes to chin
 const DRAG = [250, 300, 450, 480]; // a cover the rider adds by hand, on the car's side
+const meets = (b, r) => b.x1 < r[2] && b.x2 > r[0] && b.y1 < r[3] && b.y2 > r[1];
 async function addHelpers(page) {
   await page.evaluate(() => {
-    window.__draw = async (plate, painting, noPlate) => {
+    window.__draw = async (plate, painting, noPlate, other) => {
       const c = document.createElement('canvas'); c.width = 1600; c.height = 1200; const g = c.getContext('2d');
       g.fillStyle = '#6d7379'; g.fillRect(0, 0, 1600, 1200); g.fillStyle = '#2e3236'; g.fillRect(200, 250, 1200, 600);
       if (!noPlate) { // noPlate: the car with no plate on it, so the detectors find none to cover
         g.fillStyle = '#f7f3e3'; g.fillRect(560, 620, 480, 220); g.strokeStyle = '#111'; g.lineWidth = 8; g.strokeRect(560, 620, 480, 220);
         g.fillStyle = '#12306b'; g.font = 'bold 40px Arial'; g.textAlign = 'center'; g.fillText('NEW YORK', 800, 668); g.font = 'bold 120px Arial'; g.fillText(plate, 800, 800);
       }
+      if (other) { // another car, smaller and off to the side, with a plate of its own (OTHER)
+        g.fillStyle = '#4a3b35'; g.fillRect(20, 900, 460, 290);
+        g.fillStyle = '#f7f3e3'; g.fillRect(100, 990, 300, 130); g.strokeStyle = '#111'; g.lineWidth = 6; g.strokeRect(100, 990, 300, 130);
+        g.fillStyle = '#12306b'; g.font = 'bold 24px Arial'; g.textAlign = 'center'; g.fillText('NEW YORK', 250, 1020); g.font = 'bold 72px Arial'; g.fillText(other, 250, 1100);
+      }
       if (painting) { const b = await createImageBitmap(await (await fetch('tools/tests/fixtures/painted-face.jpg')).blob()); g.drawImage(b, 1300, 870, b.width * 0.9, b.height * 0.9); }
       return c;
     };
     window.__seed = async list => {
       for (const r of list) {
-        if (r._photo) { const c = await window.__draw(r._photo.plate, r._photo.painting); delete r._photo; await keepPhoto(r, c); }
-        if (r._photo2) { const c = await window.__draw(r._photo2.plate, true, r._photo2.noPlate); const key = r.id + '#k1'; await keepPhoto({ ...r, observedAt: TTReport.toLocalInput(new Date(r.rechecks[0].at)) }, c, key); r.rechecks[0].photo = key; delete r._photo2; }
+        if (r._photo) { const c = await window.__draw(r._photo.plate, r._photo.painting, false, r._photo.other); delete r._photo; await keepPhoto(r, c); }
+        if (r._photo2) { const c = await window.__draw(r._photo2.plate, true, r._photo2.noPlate, r._photo2.other); const key = r.id + '#k1'; await keepPhoto({ ...r, observedAt: TTReport.toLocalInput(new Date(r.rechecks[0].at)) }, c, key); r.rechecks[0].photo = key; delete r._photo2; }
         if (r._rows) { TTFollow.applyCheck(r, r._rows, r._at); delete r._rows; delete r._at; }
         for (const k of r.rechecks || []) if (k.thumb === '*') k.thumb = (await window.__draw('TST1234')).toDataURL('image/jpeg', 0.5).replace(/^(data:image\/jpeg;base64,)/, '$1');
         if (r._checks) { for (const [rows, a] of r._checks) TTFollow.applyCheck(r, rows, a); delete r._checks; }
@@ -517,7 +533,10 @@ try {
       await page.evaluate(list => window.__seed(list), [{ ...r, _photo: { plate: 'TST1234' }, _photo2: { plate: 'TST1234', noPlate: true }, _rows: rows, _at: iso(T0 - 0.1 * H) }]);
       await openReport(page, 'fuNF'); assert.equal(await stateOf(page, 'fuNF'), 'ready');
       const job = await makeRecordFor(page, 'fuNF'); assert.equal(job.fail, '');
-      assert.deepEqual(job.gates.second, { in: false, why: 'plate' }, JSON.stringify(job.covers.second)); assert.equal(job.gates.first.in, true);
+      // the reader finds no plate in the second photo this time, so the rule before applies, and its line says so
+      assert.deepEqual(job.gates.second, { in: false, why: 'plate', on: 'any', note: FU.GATE_WHY.unread }, JSON.stringify([job.reads.second, job.covers.second]));
+      assert.equal(job.gates.first.in, true); assert.equal(job.gates.first.on, 'box', 'the first photo: the cover is tested where the reader read its plate');
+      assert.equal(await page.locator('[data-fu-note="second"]').innerText(), FU.GATE_WHY.unread); assert.equal(await page.locator('[data-fu-note="first"]').count(), 0);
       assert.equal(await page.locator('[data-fu-out="second"]').innerText(), 'Left out: the app read a plate in this photo but could not find it to cover. Drag across the plate to cover it yourself: a cover of your own puts the photo back in.');
       assert.equal(await page.locator('[data-fu-out="first"]').count(), 0);
       await page.locator('[data-fu-out="second"]').scrollIntoViewIfNeeded(); await shot(page, 'record-plate-not-found');
@@ -528,8 +547,9 @@ try {
       // a cover of the rider's own on that photo puts it back
       const cv = page.locator('canvas[data-fu-slot="second"]'); await cv.scrollIntoViewIfNeeded(); const b = await cv.boundingBox(), k = b.width / job.sizes.second.w;
       await page.mouse.move(b.x + PLATE[0] * k, b.y + PLATE[1] * k); await page.mouse.down(); await page.mouse.move(b.x + PLATE[2] * k, b.y + PLATE[3] * k, { steps: 6 }); await page.mouse.up();
-      assert.deepEqual(await page.evaluate(() => window.__curbTest.recordJob.gates.second), { in: true, why: '', byRider: true });
+      assert.deepEqual(await page.evaluate(() => window.__curbTest.recordJob.gates.second), { in: true, why: '', byRider: true, on: 'any', note: `${FU.GATE_WHY.unread} It is in because you covered something in it: check that the plate is under a cover.` });
       assert.equal(await page.locator('[data-fu-out="second"]').count(), 0, 'the notice is gone');
+      assert.match(await page.locator('[data-fu-note="second"]').innerText(), /check that the plate is under a cover\.$/);
       out = await finishRecord(page); assert.ok(out.plan.photos.second, 'the second photo is back in');
       await closeModal(page);
     });
@@ -610,6 +630,39 @@ try {
     });
     await step('detectors blocked: no uncaught page errors', async () => { assert.deepEqual(B.errors, []); });
     await B.ctx.close(); blockFace = false;
+
+    // ======== two cars, and the detectors miss the reported car's plate: the reader's own box is covered ========
+    dropPlates = PLATE;
+    const C = await phone(w, h, { serviceWorkers: 'block' }); current = C.page;
+    await step('two cars, the detectors find only the other plate: the cover lands where the reader read the reported one', async () => {
+      T0 = Date.now(); const r = base('fuTC', 21, 2); r.rechecks = [look(r, -0.2)]; const rows = [rowFor(r, { key: '61230050', closed: T0 - 40 * M })];
+      await C.page.evaluate(list => window.__seed(list), [{ ...r, _photo: { plate: 'TST1234', other: 'TST9876' }, _photo2: { plate: 'TST1234', other: 'TST9876' }, _rows: rows, _at: iso(T0 - 0.1 * H) }]);
+      await openReport(C.page, 'fuTC'); assert.equal(await stateOf(C.page, 'fuTC'), 'ready');
+      const job = await makeRecordFor(C.page, 'fuTC'); assert.equal(job.fail, '');
+      const iou = (a, q) => { const x = Math.min(a.x2, q[2]) - Math.max(a.x1, q[0]), y = Math.min(a.y2, q[3]) - Math.max(a.y1, q[1]); if (x <= 0 || y <= 0) return 0; return x * y / ((a.x2 - a.x1) * (a.y2 - a.y1) + (q[2] - q[0]) * (q[3] - q[1]) - x * y); };
+      for (const s of ['first', 'second']) {
+        const f = job.found[s], rd = job.reads[s];
+        assert.ok(!f.plates.some(b => meets(b, PLATE)), `${s}: no detector box left on the reported plate: ${JSON.stringify(f.plates)}`);
+        assert.ok(f.plates.some(b => meets(b, OTHER)), `${s}: the detectors found the other car's plate, so a plate cover lies in the photo: ${JSON.stringify(f.plates)}`);
+        assert.equal(FU.normPlate(rd && rd.plate), 'TST1234', `${s}: the reader read ${JSON.stringify(rd)}`);
+        // the reader's box, in the pixels of the picture the record draws, lies on the drawn plate
+        assert.ok(iou(rd.box, PLATE) >= 0.5, `${s}: the reader's box ${JSON.stringify(rd.box)} on the drawn plate ${PLATE} (IoU ${iou(rd.box, PLATE).toFixed(2)})`);
+        assert.deepEqual(f.readBoxes, [rd.box]);
+        assert.deepEqual(job.gates[s], { in: true, why: '', on: 'box' });
+        notes.push(`${W}: two cars, ${s} photo: reader's box ${[rd.box.x1, rd.box.y1, rd.box.x2, rd.box.y2].map(Math.round).join(',')} on the drawn plate ${PLATE.join(',')} (IoU ${iou(rd.box, PLATE).toFixed(2)})`);
+      }
+      // the covers without the reader's box leave the reported plate bare: the rule before would have let it out uncovered
+      const bare = await C.page.evaluate(P => { const j = window.__curbTest.recordJob, X = TTRedact; return ['first', 'second'].map(s => X.fullyCovered({ x1: P[0], y1: P[1], x2: P[2], y2: P[3] }, X.planCovers({ plates: j.found[s].plates, faces: j.found[s].faces }, j.sizes[s].w, j.sizes[s].h))); }, PLATE);
+      assert.deepEqual(bare, [false, false], 'without the reader\'s box nothing covers the reported plate');
+      assert.equal(await C.page.locator('[data-fu-note]').count(), 0, 'nothing to say: the cover was checked where the plate was read');
+      await finishRecord(C.page);
+      const px = await recordPixels(C.page, [['plate1', 'first', PLATE], ['plate2', 'second', PLATE], ['other1', 'first', OTHER], ['other2', 'second', OTHER], ['open', 'second', [20, 20, 180, 200]]]);
+      for (const k of ['plate1', 'plate2', 'other1', 'other2']) assert.ok(px[k].max < 60, `${k} covered in the exported record: ${JSON.stringify(px[k])}`);
+      assert.ok(px.open.mean > 90 && px.open.mean < 135, 'the rest of the photo is there: ' + JSON.stringify(px.open));
+      await saveRecord(C.page, 6); await closeModal(C.page);
+    });
+    await step('two cars: no uncaught page errors', async () => { assert.deepEqual(C.errors, []); });
+    await C.ctx.close(); dropPlates = null;
   }
 } finally { await browser.close(); server.close(); server.closeAllConnections?.(); }
 

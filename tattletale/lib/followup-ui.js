@@ -356,14 +356,17 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     return { canvas: c, blob, stored: { w: bmp.width, h: h + X.stripRows(h) } };
   }
   const SLOTS = ['first', 'second'];
+  // every cover of a picture: the detectors' plates and faces, the plate reader's own box (readBoxes), the rider's
   const coversOf = slot => { const p = job.pics[slot]; return p && p.canvas && job.found[slot] ? X.planCovers(job.found[slot], p.canvas.width, p.canvas.height, { rider: job.rider[slot] }) : []; };
+  // the same without the reader's box: the rule for a photo whose plate the reader did not place this time
+  const detectedOf = slot => { const p = job.pics[slot], f = job.found[slot]; return p && p.canvas && f ? X.planCovers({ plates: f.plates, faces: f.faces }, p.canvas.width, p.canvas.height, { rider: job.rider[slot] }) : []; };
   // whether a photo goes into the record, and why not: the detectors failed (every photo out), none is kept, or the
-  // app read a plate in it that no automatic cover lies on and the rider has not covered it (F.photoGate)
+  // app read a plate in it and no cover lies on where the reader read it (F.photoGate)
   function gateOf(s) {
     const p = job.pics[s];
     if (job.fail) return { in: false, why: 'detectors' };
     if (!p || !p.canvas) return { in: false, why: 'nophoto' };
-    return F.photoGate(s === 'first' ? job.plate1 : job.k.plate, coversOf(s));
+    return F.photoGate(s === 'first' ? job.plate1 : job.k.plate, coversOf(s), job.readAt[s], detectedOf(s));
   }
   const gates = () => Object.fromEntries(SLOTS.map(s => [s, gateOf(s)]));
   const leftOutWhy = (s, g) => (g.why === 'nophoto' ? `Left out. ${job.pics[s].why}` : F.leftOutText(g.why));
@@ -378,12 +381,20 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const r = D.store.get(id), ev = r && F.evaluate(r, ctx()); if (!ev || !ev.record) { D.toast('No record can be made for this report yet.'); return; }
     if (job && job.worker) job.worker.end();
     const rec = (r.follow && r.follow.record) || {}, rc = rec.covers || {};
-    job = { id, k: ev.look.k, plate1: r.plate || '', rider: { first: [...(rc.first || [])], second: [...(rc.second || [])] }, stack: [], withRef: !!rec.withRef, pics: {}, found: {}, fail: '', t0: performance.now(), times: {} };
+    job = { id, k: ev.look.k, plate1: r.plate || '', rider: { first: [...(rc.first || [])], second: [...(rc.second || [])] }, stack: [], withRef: !!rec.withRef, pics: {}, found: {}, readAt: {}, fail: '', t0: performance.now(), times: {} };
     const my = job;
     modal(`<div class="fu-head"><h2>Make the record</h2>${btn('rec-close', id, 'Close')}</div><div class="fu-scroll"><p class="small" id="fu-rec-status" role="status">Covering plates and faces, on this phone…</p><div id="fu-rec-body"></div></div>`);
     for (const s of SLOTS) my.pics[s] = await loadPhoto(s === 'first' ? r.id : my.k.photo);
-    // the first photo is read again, so the record can say whether both of the app's readers agree on its plate
-    const first = my.pics.first.canvas ? await within(D.read(await createImageBitmap(my.pics.first.canvas), { maxSide: 1600, zoom: true }).catch(() => null), 20000) : null;
+    // Each photo is read again, on the very picture the record draws: the reader says where it read the plate (its
+    // box, in that picture's pixels), and that is covered whatever the detectors find. The first photo's read also
+    // tells whether both of the app's readers agree on its plate.
+    const rd = {}; my.readAt = {};
+    for (const s of SLOTS) {
+      const c = my.pics[s].canvas;
+      rd[s] = c ? await within(D.read(await createImageBitmap(c), { maxSide: 1600, zoom: true }).catch(() => null), 20000) : null;
+      my.readAt[s] = rd[s] ? { plate: rd[s].plate || '', box: F.readBoxOf(rd[s], c.width, c.height) } : null;
+    }
+    const first = rd.first;
     my.reads = { first: { plate: r.plate, sure: first ? !!(first.plate && F.normPlate(first.plate) === F.normPlate(r.plate) && first.sure) : null }, second: { plate: my.k.plate || '', sure: my.k.plateSure ?? null } };
     // the detectors: any failure leaves every photo out (fail closed); the record is then text only and says why
     const t1 = performance.now();
@@ -391,8 +402,8 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
       my.worker = await startWorker(); my.times.load = Math.round(performance.now() - t1);
       for (const s of SLOTS) {
         const p = my.pics[s]; if (!p.canvas) continue;
-        const res = await my.worker.detect(await createImageBitmap(p.canvas));
-        my.found[s] = { plates: res.plates || [], faces: res.faces || [] }; my.times[s] = res.ms;
+        const res = await my.worker.detect(await createImageBitmap(p.canvas)), rb = my.readAt[s] && my.readAt[s].box;
+        my.found[s] = { plates: res.plates || [], faces: res.faces || [], readBoxes: rb ? [rb] : [] }; my.times[s] = res.ms;
       }
     } catch (err) { my.fail = String(err && err.message || err || 'unknown error'); my.found = {}; }
     finally { if (my.worker) { my.worker.end(); my.worker = null; } }
@@ -424,7 +435,9 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
       for (const s of SLOTS) {
         const p = job.pics[s], label = s === 'first' ? 'First photo, when reported' : 'Second photo, after the closing';
         const out = p.canvas && !g[s].in ? `<div class="notice bad small" data-fu-out="${s}">${esc(F.leftOutText(g[s].why))} ${esc(F.PLATE_BACK)}</div>` : '';
-        h += `<div class="fu-pic">${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered. Tap to see it full size; drag to cover."></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}<span>${label}</span>${out}</div>`;
+        // the reader did not place the plate this time: the photo's line says the cover could not be checked on it
+        const note = p.canvas && g[s].note ? `<div class="notice warn small" data-fu-note="${s}">${esc(g[s].note)}</div>` : '';
+        h += `<div class="fu-pic">${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered. Tap to see it full size; drag to cover."></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}<span>${label}</span>${note}${out}</div>`;
       }
       h += `</div><div class="row">${btn('rec-undo', job.id, 'Undo my last cover', '', job.stack.length ? '' : ' disabled')}<span class="small muted" id="fu-rec-count">${coverCount()}</span></div>`;
       if (needTick()) h += `<label class="cb fu-tick" for="fu-rec-ok"><input type="checkbox" id="fu-rec-ok"><span>${esc(F.TICK)}</span></label>`;
@@ -439,7 +452,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const ok = $('#fu-rec-ok'); if (ok) ok.onchange = e => { job.checked = e.target.checked; if (job.out) makeRecord(); else shareState(); };
     for (const cv of document.querySelectorAll('canvas[data-fu-slot]')) paintPreview(cv), bindDrag(cv);
     paintZoom();
-    if (test()) test().recordJob = { fail: job.fail, gates: gates(), needTick: needTick(), times: { ...job.times }, found: JSON.parse(JSON.stringify(job.found)), sizes: Object.fromEntries(SLOTS.map(s => [s, job.pics[s].canvas ? { w: job.pics[s].canvas.width, h: job.pics[s].canvas.height, stored: job.pics[s].stored } : null])), covers: Object.fromEntries(SLOTS.map(s => [s, coversOf(s)])) };
+    if (test()) test().recordJob = { fail: job.fail, gates: gates(), reads: JSON.parse(JSON.stringify(job.readAt)), needTick: needTick(), times: { ...job.times }, found: JSON.parse(JSON.stringify(job.found)), sizes: Object.fromEntries(SLOTS.map(s => [s, job.pics[s].canvas ? { w: job.pics[s].canvas.width, h: job.pics[s].canvas.height, stored: job.pics[s].stored } : null])), covers: Object.fromEntries(SLOTS.map(s => [s, coversOf(s)])) };
   }
   const coverCount = () => SLOTS.map(s => { const cs = coversOf(s), a = cs.filter(x => x.by === 'auto').length, m = cs.length - a; return `${s === 'first' ? 'first photo' : 'second photo'} ${a} by the app${m ? ` + ${m} by you` : ''}`; }).join(', ');
   function paintPreview(cv) { const c = covered(cv.dataset.fuSlot, true); cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); }

@@ -492,19 +492,48 @@
   }
 
   // ---------- which photo may go into a record ----------
+  // When the record is made, the plate reader reads each photo again, on the very picture the record draws, and says
+  // where it read the plate (`box`, in that picture's pixels: ocr-worker.js gives boxes in the pixels of the bitmap it
+  // is handed). That box is covered like a detected plate (lib/redact.js planCovers, found.readBoxes).
   // A photo in which the app read a plate (the report's plate for the first, the look's for the second) goes in only
-  // when an automatic plate cover lies in it, or the rider drew a cover of their own on it. Fail closed, per photo: the
-  // detectors can load, run and find no plate box in a photo whose plate the reader read.
-  // covers: lib/redact.js planCovers() for that photo. -> { in, why: '' | 'plate', byRider }
+  // when a cover, the app's or the rider's, lies over all of the reader's box for that plate. When the reader gives no
+  // box for that plate at record time (it found no plate, gave no place, or read another plate), the app cannot say
+  // where the plate is: then the rule before the reader's box was known applies (a plate cover of the detectors' in it,
+  // or a cover of the rider's own), and the photo's line says so. Fail closed, per photo: the detectors can load, run
+  // and find no plate box in a photo whose plate the reader read.
+  // plateRead: the plate stored for that photo. covers: planCovers() for it, the reader's box included.
+  // read: the reader's answer at record time, { plate, box } (box from readBoxOf), or null. detected: planCovers()
+  // without the reader's box (the detectors' covers and the rider's). -> { in, why: '' | 'plate', byRider, on, note }
+  // on: 'box' (the reader's box was tested), 'any' (the earlier rule), '' (no plate read: nothing to look for)
   const SLOTS = ['first', 'second'];
   const PLATE_NOT_FOUND = 'the app read a plate in it but could not find it to cover';
   const PLATE_BACK = 'Drag across the plate to cover it yourself: a cover of your own puts the photo back in.';
-  function photoGate(plateRead, covers) {
-    const cs = covers || [];
-    if (!normPlate(plateRead)) return { in: true, why: '' };
-    if (cs.some(c => c.by === 'auto' && (c.kind === 'plate' || c.kind === 'mixed'))) return { in: true, why: '' };
-    if (cs.some(c => c.by === 'rider')) return { in: true, why: '', byRider: true };
-    return { in: false, why: 'plate' };
+  const RX = () => (typeof module === 'object' && module.exports ? require('./redact.js') : root.TTRedact);
+  // the reader's box for one picture W x H, kept inside it; null when there is none or it is not a box
+  function readBoxOf(res, W, H) {
+    const b = res && res.box; if (!b) return null;
+    const v = [b.x1, b.y1, b.x2, b.y2].map(Number); if (!v.every(isFinite) || !(W > 0) || !(H > 0)) return null;
+    const x1 = Math.max(0, Math.min(v[0], v[2])), y1 = Math.max(0, Math.min(v[1], v[3])), x2 = Math.min(W, Math.max(v[0], v[2])), y2 = Math.min(H, Math.max(v[1], v[3]));
+    return x2 - x1 >= 2 && y2 - y1 >= 2 ? { x1, y1, x2, y2 } : null;
+  }
+  const GATE_WHY = {
+    unread: 'The plate reader did not find the plate again in this photo, so the app could not check that a cover lies on it.',
+    nobox: 'The plate reader read the plate but did not say where it is in this photo, so the app could not check that a cover lies on it.',
+    other: 'The plate reader read another plate in this photo this time, so the app could not check that a cover lies on the plate it read before.',
+  };
+  function photoGate(plateRead, covers, read, detected) {
+    const cs = covers || [], stored = normPlate(plateRead), got = normPlate(read && read.plate), box = read && read.box;
+    if (!stored && !got) return { in: true, why: '', on: '' };
+    if (box && got && (!stored || got === stored)) {
+      const X = RX();
+      if (X.fullyCovered(box, cs.filter(c => c.by === 'auto'))) return { in: true, why: '', on: 'box' };
+      if (X.fullyCovered(box, cs)) return { in: true, why: '', byRider: true, on: 'box' };
+      return { in: false, why: 'plate', on: 'box' };
+    }
+    const why = GATE_WHY[!got ? 'unread' : !box ? 'nobox' : 'other'], ds = detected || cs;
+    if (ds.some(c => c.by === 'auto' && (c.kind === 'plate' || c.kind === 'mixed'))) return { in: true, why: '', on: 'any', note: `${why} It is in because the app covered a plate in it: check that it is this car's.` };
+    if (ds.some(c => c.by === 'rider')) return { in: true, why: '', byRider: true, on: 'any', note: `${why} It is in because you covered something in it: check that the plate is under a cover.` };
+    return { in: false, why: 'plate', on: 'any', note: why };
   }
   // ---------- how well the covers were measured (tools/bench/HIDING-RESULTS.md, seen on the data, on a laptop) ----------
   // One place, so a later measurement changes one line. Faces: street photos, counted by eye by one person, and what the
@@ -720,7 +749,7 @@
   }
 
   const api = { FORMAT, VERSION, CITY, MATCH, SPOT, AFTER, OFFER, CLOCK, EXIF_AGREE_S, RIDER_DIFF_MIN, CONTRADICTED, DONE, UNCLEAR_WHY, SEEN,
-    labelKind, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, photoGate, leftOutText, HIDING, hidingWarning, TICK, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
+    labelKind, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, photoGate, readBoxOf, GATE_WHY, leftOutText, HIDING, hidingWarning, TICK, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
     checksOf, candidates, applyCheck, choose, unchoose, matchOf, neverPublished, closingOf, riderClosed, nextCheckAt, dueForCheck, queryUrl,
     decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
     precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence,
