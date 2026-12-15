@@ -22,6 +22,9 @@ to 2026-11-30. "The eight" are the kinds of complaint the app files. Shares are 
 4. **Results are entered in batches.** One precinct, within 60 seconds: at 10 or more places 12 times, at 5 or more
    464 times, at 3 or more 11,930 times (41,850 complaints, 6.8% of 614,882 "responded" closings). Only 263 of
    those (2.2%) hold a result entered under 5 minutes after logging; typed in after real visits looks the same.
+   Chance alone gives some of these (looked at afterwards, not in the spec): with each closing time moved at random
+   by up to 5 minutes inside its precinct, the same rule finds about 4,670 at 3 or more places, 135 at 5 or more
+   and 2 at 10 or more; moved by up to 30 minutes, about 1,530, 23 and 0.
 5. **The times are not rounded by hand**: :00 seconds in 1.65% of closings (10,411 of 629,722; 1 in 60 is 1.67%).
 6. **The words.** Summons 23.8% (133,130 of 558,410; bike lane 7.6%, 1,516 of 19,883); "observed no criminal
    violation upon their arrival" 28.0%; "corrected without the need to issue a summons" 18.6%; "police action was
@@ -684,6 +687,27 @@ Precincts with at least one such closing: T = 1: 53, T = 2: 71, T = 5: 76 (of 77
 |---|--:|--:|
 | 2+ places | 4,789 | 10,524 |
 | 3+ places | 409 | 1,353 |
+
+### S14 against chance: looked at afterwards, not in the spec (2026-12-15)
+
+Added after the tables were seen, in answer to an outside review that asked how many of these batches a busy precinct
+would give by coincidence. Each visit-text closing time was moved by a whole number of seconds drawn at random,
+evenly, from minus W to plus W, each closing on its own, inside its own precinct; then the same greedy 60-second rule
+was run. That keeps how many closings each precinct enters and, to within W, when in the day; it breaks any entering
+together. Five fixed seeds for each W; the cell is the mean, with the lowest and highest of the five in brackets.
+Computed by `afterwards.py batch-null`; the "as entered" column equals S14 above (the script stops otherwise).
+*Shows:* how far the batches exceed what the precincts' volume and daily rhythm give by chance. *Cannot show:* which
+batches are coincidence; with W = 5 minutes, results entered a few minutes apart can still fall together, so that
+column is the higher baseline and W = 30 minutes the lower.
+
+| batches at k or more places, one precinct, 60 s | as entered (S14) | times shifted up to +-5 min | times shifted up to +-10 min | times shifted up to +-30 min |
+|---|--:|--:|--:|--:|
+| k = 3: batches | 11,930 | 4,674 (4,575 to 4,788) | 3,019 (2,988 to 3,065) | 1,528 (1,469 to 1,584) |
+| k = 3: complaints in them | 41,850 | 15,336 (15,013 to 15,715) | 9,732 (9,655 to 9,860) | 4,793 (4,611 to 4,965) |
+| k = 5: batches | 464 | 135 (125 to 149) | 67 (63 to 72) | 23 (20 to 27) |
+| k = 5: complaints in them | 3,211 | 810 (762 to 880) | 418 (396 to 454) | 130 (113 to 147) |
+| k = 10: batches | 12 | 2 (1 to 4) | 1 (0 to 2) | 0 (0 to 0) |
+| k = 10: complaints in them | 211 | 31 (11 to 54) | 18 (0 to 28) | 0 (0 to 0) |
 
 ## S15 (4c). Closings before logging, and times stamped on the exact minute
 

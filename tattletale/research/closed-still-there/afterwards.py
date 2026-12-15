@@ -1,7 +1,7 @@
 """Tables looked at afterwards: NOT in STUDY-SPEC.md. Added on 2026-12-15, after the study's tables had been seen,
 in answer to an outside review of the results (STUDY-RESULTS.md, "Outside check (2026-12-15)").
 
-usage: python afterwards.py WORKDIR STATIONS_JSON [s17-split]
+usage: python afterwards.py WORKDIR STATIONS_JSON [s17-split] [batch-null]
 Reads WORKDIR/raw/*rows-after-*.csv, the same files analyze.py reads, one row at a time into compact arrays (about
 100 MB). Prints markdown tables of counts only: no address, no row is written out. Shares no code with analyze.py.
 
@@ -9,9 +9,13 @@ s17-split: S17 (another Illegal Parking complaint logged at the same place withi
   N or C closing of the eight), split by the study's own station-house rule: the published point within 100 m
   (haversine, earth radius 6,371,009 m) of one of the seven listed points, as S10 counts it; "street" = has a place
   and is not at one of them. Same place = the published point rounded to 5 decimals, as in the spec.
+batch-null: S14's greedy 60-second batches (k = 3, 5, 10 places) as entered, against the same rule after each
+  closing time is moved at random by up to 5, 10 or 30 minutes inside its own precinct (five fixed seeds each): how
+  many such batches a precinct that busy gives by coincidence.
 Before printing, every part checks that its totals equal the figures the study printed (STUDY-RESULTS.json beside
 this file); a difference stops it.
 """
+import bisect
 import csv
 import glob
 import json
@@ -154,6 +158,74 @@ def s17_split(a, station, printed):
     return res
 
 
+def greedy(by_prec):
+    """S14's batch rule on {precinct: (sorted times, places)}: a batch starts at the earliest closing not yet in one and
+    takes every closing up to 60 s after it. -> {k: [batches, complaints]} for batches holding k or more places."""
+    out = {3: [0, 0], 5: [0, 0], 10: [0, 0]}
+    for t, pl in by_prec.values():
+        tl = t.tolist()
+        i, n = 0, len(tl)
+        while i < n:
+            j = bisect.bisect_right(tl, tl[i] + 60, i)
+            if j - i >= 3:
+                k = len({x for x in pl[i:j].tolist() if x >= 0})
+                for kk in out:
+                    if k >= kk:
+                        out[kk][0] += 1
+                        out[kk][1] += j - i
+            i = j
+    return out
+
+
+def batch_null(a, printed, widths=(300, 600, 1800), seeds=(1, 2, 3, 4, 5)):
+    """S14's greedy batches (k = 3, 5, 10) against the same rule on times moved at random: each visit-text closing's
+    time is shifted by a whole number of seconds drawn evenly from -W to +W, independently, inside its own precinct.
+    That keeps each precinct's number of closings and its rhythm over the day (to within W), and breaks entering
+    together. The count on the shifted times is what a precinct that busy gives by coincidence."""
+    pop = (a['v'] == 1) & ~np.isnan(a['cl']) & (a['p'] >= 0)
+    if int(pop.sum()) != printed['population']:
+        sys.exit(f"S14 population {int(pop.sum())} differs from the printed {printed['population']}")
+    idx = np.nonzero(pop)[0]
+    t0, prec, place = a['cl'][idx].astype(np.int64), a['p'][idx], a['place'][idx]
+    order = np.argsort(prec, kind='stable')
+    bounds = np.r_[0, np.nonzero(np.diff(prec[order]))[0] + 1, len(order)]
+    groups = [order[b:e] for b, e in zip(bounds[:-1].tolist(), bounds[1:].tolist())]
+
+    def split(times):
+        res = {}
+        for g in groups:
+            o = np.argsort(times[g], kind='stable')
+            res[int(prec[g[0]])] = (times[g][o], place[g][o])
+        return res
+
+    obs = greedy(split(t0))
+    for k in (3, 5, 10):
+        want = printed['greedy'][str(k)]
+        if obs[k] != [want['batches'], want['complaints']]:
+            sys.exit(f"S14 k = {k}: {obs[k]} differs from the printed {want['batches']}, {want['complaints']}")
+    sims = {}
+    for w in widths:
+        sims[w] = []
+        for s in seeds:
+            rng = np.random.default_rng(s)
+            sims[w].append(greedy(split(t0 + rng.integers(-w, w + 1, size=len(t0)))))
+
+    def cell(w, k, f):
+        v = [r[k][f] for r in sims[w]]
+        return f'{round(sum(v) / len(v)):,} ({min(v):,} to {max(v):,})'
+
+    head = ' | '.join(f'times shifted up to +-{w // 60} min' for w in widths)
+    print(f'| batches at k or more places, one precinct, 60 s | as entered (S14) | {head} |')
+    print('|---|--:|' + '--:|' * len(widths))
+    for k in (3, 5, 10):
+        print(f'| k = {k}: batches | {obs[k][0]:,} | ' + ' | '.join(cell(w, k, 0) for w in widths) + ' |')
+        print(f'| k = {k}: complaints in them | {obs[k][1]:,} | ' + ' | '.join(cell(w, k, 1) for w in widths) + ' |')
+    print()
+    print(f'<!-- check: the "as entered" column equals the printed S14 (60 s, k = 3, 5, 10). Shifted columns: mean over '
+          f'seeds {", ".join(map(str, seeds))} (numpy default_rng), lowest to highest in brackets -->')
+    return obs, sims
+
+
 def peak_mb():
     """Most memory held at once, in MB (Windows peak working set); None elsewhere."""
     try:
@@ -179,13 +251,16 @@ def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     wd, st_path = sys.argv[1], sys.argv[2]
-    parts = sys.argv[3:] or ['s17-split']
+    parts = sys.argv[3:] or ['s17-split', 'batch-null']
     printed = json.load(open(os.path.join(HERE, 'STUDY-RESULTS.json'), encoding='utf-8'))
     stations = json.load(open(st_path, encoding='utf-8'))['stations']
     a = load(os.path.join(wd, 'raw'))
     if 's17-split' in parts:
         print('\n### S17 split by place (looked at afterwards, not in the spec)\n')
         s17_split(a, at_station(a, stations), printed['S17'])
+    if 'batch-null' in parts:
+        print('\n### S14 against chance (looked at afterwards, not in the spec)\n')
+        batch_null(a, printed['S14'])
     print(f'\n<!-- peak memory: {peak_mb()} MB -->')
 
 
