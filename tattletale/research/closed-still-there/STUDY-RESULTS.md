@@ -34,9 +34,12 @@ to 2026-11-30. "The eight" are the kinds of complaint the app files. Shares are 
    the hour (sidewalk 91.3%). Not shown: same car.
 8. **When a later look can come after the closing**: 5.0% of those closings (20,965 of 415,651) were entered
    within 10 minutes of logging, 35.3% within an hour, 69.1% within 3 hours; half took 96 minutes or more.
-9. **Earlier work.** The 2024 inspector general's three rows read as running totals: 17.1% closed in 20 minutes
-   or less (132,344 of 775,269, 2020-01 to 2022-08), not "nearly a quarter". Under 5 minutes, all illegal
-   parking: 3.4% in 2020 (6,657 of 194,277), 2.0% in 2026 (11,936 of 585,561).
+9. **Earlier work.** The 2024 inspector general's report (DOI), Table 12: 15.3% of illegal-parking complaints
+   closed in "20 minutes or less" (118,795), in a window that began on 2019-06-16. Its text's "nearly a quarter"
+   equals the sum of the table's three rows (2.1 + 5.6 + 15.3 = 23.0%). This table starts on 2020-01-01, after
+   DOI's window began; on the part of DOI's window it holds (2020-01-01 to 2022-08-30) it gives 17.1% closed in 20
+   minutes or less (132,344 of 775,269), a running total like DOI's row. Under 5 minutes, all illegal parking:
+   3.4% in 2020 (6,657 of 194,277), 2.0% in 2026 (11,936 of 585,561).
 A closing time is when a result was entered. Nothing here says an officer did or did not come.
 
 ## The three headline figures, counted a second way
@@ -52,14 +55,18 @@ and in the rows); every descriptor's counts against one grouped request; the clo
 coded here; the 2026 rows against the server's bands. No difference in any of them.
 
 ## Against earlier work (S21, S22)
-- **DOI 2024, Tables 12 and 13.** On 2020-01-01 to 2022-08-30 this table gives 2.9% closed in 5 minutes or less
-  (22,147 of 775,269), 6.7% in 10 (51,886) and 17.1% in 20 (132,344). The report's rows (2.1, 5.6, 15.3) are
-  nearer these running totals (3.6 points apart in all) than the separate bands 2.9, 3.8, 10.4 (7.4 points). Read
-  as running totals, the three rows cannot be added, and "nearly a quarter in 20 minutes or less" is not what
-  this table gives. For placards (Table 13) the two readings are equally far, 6.1 points each. All of this takes
-  "N minutes or less" as up to N:00; taken as whole minutes the totals are 3.6%, 7.6% and 18.2%, and the running
-  totals are again the nearer. The report's window began 2019-06-16, which this table does not hold, so the check
-  is not like for like.
+- **DOI 2024, Tables 12 and 13.** DOI's Table 12 (illegal parking generally; complaints from 2019-06-16 to
+  2022-08-30, its footnote 91) gives 2.1% closed in "5 minutes or less" (16,412), 5.6% in "10 minutes or less"
+  (43,410) and 15.3% in "20 minutes or less" (118,795). Its text's "nearly a quarter" closed in 20 minutes or less
+  equals the sum of the three rows (2.1 + 5.6 + 15.3 = 23.0%); for placards, Table 13's rows (2.5, 5.8, 14) add to
+  22.3%, which its text calls "approximately 23 percent". This table holds complaints from 2020-01-01 only, so it
+  covers the part of DOI's window from 2020-01-01 to 2022-08-30, not its first six and a half months. On that part
+  it gives 2.9% closed in 5 minutes or less (22,147 of 775,269), 6.7% in 10 (51,886) and 17.1% in 20 (132,344),
+  each a running total, as the headings of DOI's rows read. DOI's rows are nearer these running totals (3.6 points
+  apart in all) than the separate bands 2.9, 3.8, 10.4 (7.4 points), the test the spec set (S21). For placards
+  (Table 13) the two readings are equally far, 6.1 points each. All of this takes "N minutes or less" as up to N:00;
+  taken as whole minutes the totals are 3.6%, 7.6% and 18.2%, and the running totals are again the nearer. The
+  windows differ, so the check is not like for like.
 - **Streetsblog 2021** reported blocked-bike-lane closings in under 5 minutes rising from 1% to 6% between 2016
   and 2021. This table: 4.5% in 2020 (373 of 8,255), 6.2% in 2021 (822 of 13,362), then 1.1% in 2025 and 1.6% in
   2026. The 78th Precinct, which the article put at 16% for its own set of complaint kinds, has 2.5% in this
