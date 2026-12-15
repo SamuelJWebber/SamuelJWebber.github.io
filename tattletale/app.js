@@ -284,7 +284,7 @@ async function scanLoop() {
         noteLive(res, r);
       } catch {}
       updateChips();
-      await sleep(250);
+      await sleep(tapBusy ? 0 : 250); // a tap is waiting for this plate read again after its photo: no pause
     } else await sleep(400);
   }
   cam.scanning = false;
