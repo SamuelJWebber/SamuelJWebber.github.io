@@ -204,21 +204,25 @@ test('a closing is shown in the city\'s words, quoted word for word; the app\'s 
 
 test('the warning before sharing: no more than was measured, in plain words, from one constant', () => {
   const w = F.hidingWarning();
-  // the covers as they are now (third measurement, held out): 2 of 69, both in shadow behind glass; the rider is told
-  // where to look hardest
-  assert.deepEqual(w, ['The app misses some faces, and it can miss a plate.',
-    'On 30 street photos it had never seen, counted by someone who did not build it, it left 2 of 69 faces at least partly visible (both in shadow behind glass, like a driver behind a windshield). Look hardest at windshields and windows.',
+  // the case that matters first: across all three measurements 4 of 8 faces behind glass stayed visible, 0 of 251
+  // others; then the held-out figure (third measurement): 2 of 69, both in shadow behind glass
+  assert.deepEqual(w, ['The app often does not cover a face behind a windshield or a window, and it can miss a plate.',
+    "In its test photos 4 of 8 such faces stayed visible, while every other face, 251 of them (most in photos it was tuned on), was covered. Before you share, look at the car's windshield and windows and cover any face you see. On 30 street photos it had never seen, counted by someone who did not build it, it left 2 of 69 faces at least partly visible (both in shadow behind glass).",
     'It covered all 67 plates in daylight test photos where the plate was the main subject, the photos its plate detector was chosen on. Dark or rainy photos, and phone photos, were never measured.']);
+  assert.deepEqual(F.HIDING.glass, { left: 4, of: 8, otherLeft: 0, otherOf: 251, tuned: true });
+  assert.equal(F.HIDING.glass.of + F.HIDING.glass.otherOf, 259, 'all faces of the three measurements');
   // the plate line says what HIDING-RESULTS.md says weakens it; the old figures (5 of about 83, old settings; 1 of 93,
   // before the size limits) are gone, and so is the blacked-out sentence: no picture was more than a quarter covered
   assert.doesNotMatch(w.join(' '), /83|93|about \d+ faces|plates in test photos taken in daylight|black out|shop window/);
   // a later measurement changes the numbers only, and reads right for several faces and for photos the app had seen
-  const later = F.hidingWarning({ ...F.HIDING, faces: { ...F.HIDING.faces, left: 4, of: 150, photos: 60, unseen: false, outsider: false, missed: 'faces in profile and a driver behind a windshield', lookAt: '', blackMedianPct: 0 }, plates: { ...F.HIDING.plates, hidden: 140, of: 142, chosenOn: false } });
+  const later = F.hidingWarning({ ...F.HIDING, glass: null, faces: { ...F.HIDING.faces, left: 4, of: 150, photos: 60, unseen: false, outsider: false, missed: 'faces in profile and a driver behind a windshield', lookAt: '', blackMedianPct: 0 }, plates: { ...F.HIDING.plates, hidden: 140, of: 142, chosenOn: false } });
+  assert.equal(later[0], 'The app misses some faces, and it can miss a plate.');
   assert.equal(later[1], 'On 60 street photos, it left 4 of 150 faces at least partly visible (faces in profile and a driver behind a windshield).');
   assert.equal(later[2], 'It covered 140 of 142 plates in daylight test photos where the plate was the main subject. Dark or rainy photos, and phone photos, were never measured.');
+  assert.match(F.hidingWarning({ ...F.HIDING, glass: { left: 3, of: 10, otherLeft: 2, otherOf: 300 } })[1], /^In its test photos 3 of 10 such faces stayed visible, while 2 of 300 other faces did\. Before you share/);
   // covers that black out a lot are still said, after where to look
   const heavy = F.hidingWarning({ ...F.HIDING, faces: { ...F.HIDING.faces, lookAt: 'faces in profile', blackMedianPct: 12 } });
-  assert.match(heavy[1], /visible \(both in shadow behind glass, like a driver behind a windshield\)\. Look hardest at faces in profile\. Its covers also black out a lot: over 12% of the picture in half of them\.$/);
+  assert.match(heavy[1], /visible \(both in shadow behind glass\)\. Look hardest at faces in profile\. Its covers also black out a lot: over 12% of the picture in half of them\.$/);
   assert.equal(F.TICK, 'I looked at both pictures: no plate and no face shows');
 });
 

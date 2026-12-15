@@ -590,25 +590,33 @@
   // limits: 1 of 93 on another 30 photos.
   // No picture was more than a quarter covered (the most 19%, the median 3%), so nothing is said about blacked-out area
   // (blackMedianPct 0); the second measurement's "over 12% in half of them" was before the size limits.
+  // Faces behind glass, across all three face measurements with the covers as they are now: the tuning set 1 of 1, the
+  // second set 1 of 5, the third (held-out) set 2 of 2, so 4 of 8 faces behind a windshield or a window stayed visible,
+  // against 0 of the 251 other faces (259 in all). The first two sets were used to tune the covers (tuned: true). A
+  // driver behind the windshield of the reported car is this app's own scene, so the warning leads with it.
   // Plates: all 67 plates in daylight test photos where the plate was the main subject; the plate detector was chosen
   // on those photos. Dark or rainy photos, and phone photos, were never measured.
   const HIDING = {
-    faces: { left: 2, of: 69, photos: 30, unseen: true, outsider: true, missed: 'both in shadow behind glass, like a driver behind a windshield', lookAt: 'windshields and windows', blackMedianPct: 0 },
+    faces: { left: 2, of: 69, photos: 30, unseen: true, outsider: true, missed: 'both in shadow behind glass', lookAt: '', blackMedianPct: 0 },
+    glass: { left: 4, of: 8, otherLeft: 0, otherOf: 251, tuned: true },
     plates: { hidden: 67, of: 67, daylight: true, mainSubject: true, chosenOn: true },
     never: 'Dark or rainy photos, and phone photos, were never measured.',
   };
   // the notice above the two pictures: plain words, the measured figures, what was missed, where to look, what was never
   // measured. "1 of 93 faces" and "3 of 93 faces" both read right; `missed` says what was missed, in the measurement's
-  // words; `lookAt` is where the rider should look hardest, because that is where the misses were.
+  // words; `lookAt` is where the rider should look hardest, because that is where the misses were. With `glass`, the
+  // warning leads with faces behind glass and tells the rider to look at the car's windshield and windows.
   function hidingWarning(h = HIDING) {
-    const f = h.faces, p = h.plates;
+    const f = h.faces, p = h.plates, g = h.glass;
     const where = `On ${f.photos} street photos${f.unseen ? ' it had never seen' : ''}${f.outsider ? ', counted by someone who did not build it' : ''}`;
     const look = f.lookAt ? ` Look hardest at ${f.lookAt}.` : '';
     const black = f.blackMedianPct ? ` Its covers also black out a lot: over ${f.blackMedianPct}% of the picture in half of them.` : '';
     const plates = p.hidden === p.of ? `all ${p.of} plates` : `${p.hidden} of ${p.of} plates`;
     const photos = `${p.daylight ? 'daylight ' : ''}test photos${p.mainSubject ? ' where the plate was the main subject' : ''}`;
-    return [`The app misses some faces, and it can miss a plate.`,
-      `${where}, it left ${f.left} of ${f.of} faces at least partly visible${f.missed ? ` (${f.missed})` : ''}.${look}${black}`,
+    const held = `${where}, it left ${f.left} of ${f.of} faces at least partly visible${f.missed ? ` (${f.missed})` : ''}.${look}${black}`;
+    const glass = g ? `In its test photos ${g.left} of ${g.of} such faces stayed visible, while ${g.otherLeft ? `${g.otherLeft} of ${g.otherOf} other faces did` : `every other face, ${g.otherOf} of them${g.tuned ? ' (most in photos it was tuned on)' : ''}, was covered`}. Before you share, look at the car's windshield and windows and cover any face you see. ` : '';
+    return [g ? 'The app often does not cover a face behind a windshield or a window, and it can miss a plate.' : 'The app misses some faces, and it can miss a plate.',
+      glass + held,
       `It covered ${plates} in ${photos}${p.chosenOn ? ', the photos its plate detector was chosen on' : ''}. ${h.never}`];
   }
   const TICK = 'I looked at both pictures: no plate and no face shows';
