@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { IDBFactory, IDBKeyRange } from 'fake-indexeddb';
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb';
 import { report } from './fixtures.mjs';
 
 const require = createRequire(import.meta.url);
@@ -133,4 +133,22 @@ test('store: without IndexedDB it falls back to the old localStorage key', async
   assert.equal(s.backend, 'localstorage'); assert.equal(s.all()[0].status, 'opened');
   await s.save(report({ id: 'l2' }));
   assert.equal(JSON.parse(ls.getItem(S.OLD_KEY)).length, 2);
+});
+
+test('full phone: a report the phone refuses stays listed, the rider is told, and it is written once a delete makes room', async () => {
+  let full = false, told = 0; const put = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function (...a) { if (full) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); return put.apply(this, a); };
+  try {
+    const idb = new IDBFactory(), s = make({ indexedDB: idb, onFull: () => told++ }); await s.init();
+    await s.save(report({ id: 'old1' }));
+    full = true;
+    assert.equal(await s.save(report({ id: 'new1', notes: 'first' })), false);
+    assert.equal(await s.save({ ...s.get('new1'), notes: 'edited' }), false);
+    assert.equal(told, 2); assert.equal(s.unsaved, 1); assert.equal(s.get('new1').notes, 'edited');
+    full = false; assert.equal(await s.remove('old1'), true);
+    assert.equal(s.unsaved, 0);
+    const again = make({ indexedDB: idb }); await again.init();
+    assert.equal(again.get('new1')?.notes, 'edited', 'the refused report was lost at the next start');
+    assert.equal(again.get('old1'), null);
+  } finally { IDBObjectStore.prototype.put = put; }
 });

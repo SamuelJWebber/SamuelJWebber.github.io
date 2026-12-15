@@ -27,7 +27,7 @@
     const idb = deps.indexedDB, ls = deps.localStorage, st = deps.storage, migrate = deps.migrate || (r => r), onFull = deps.onFull || (() => {});
     let db = null, cache = [], legacy = false, askedPersist = false;
     const s = {
-      backend: '', migrated: 0,
+      backend: '', migrated: 0, unsaved: 0, // unsaved: reports in this tab's list that the phone refused to store
       async init() {
         try { if (!idb) throw new Error('no IndexedDB'); db = await openDB(idb); s.backend = 'indexeddb'; }
         catch { legacy = true; s.backend = 'localstorage'; cache = readOld().map(migrate).sort(newestFirst); return cache; }
@@ -62,8 +62,7 @@
         if (i >= 0) cache[i] = copy; else cache.unshift(copy);
         s.persist();
         if (legacy) return writeOld();
-        try { const tx = db.transaction(REPORTS, 'readwrite'); tx.objectStore(REPORTS).put(copy); await done(tx); return true; }
-        catch (e) { if (isQuota(e)) onFull(); return false; }
+        return write(copy);
       },
       // a report from a saved copy (lib/backup.js): stored as it is, so its own updatedAt still says which copy is newer
       async put(r) {
@@ -71,8 +70,7 @@
         if (i >= 0) cache[i] = copy; else { cache.push(copy); cache.sort(newestFirst); }
         s.persist();
         if (legacy) return writeOld();
-        try { const tx = db.transaction(REPORTS, 'readwrite'); tx.objectStore(REPORTS).put(copy); await done(tx); return true; }
-        catch (e) { if (isQuota(e)) onFull(); return false; }
+        return write(copy);
       },
       async remove(id) {
         cache = cache.filter(x => x.id !== id);
@@ -81,8 +79,10 @@
           const tx = db.transaction([REPORTS, PHOTOS], 'readwrite');
           tx.objectStore(REPORTS).delete(id);
           const ps = tx.objectStore(PHOTOS); ps.delete(id); ps.delete(rangeOf(id));
-          await done(tx); return true;
+          await done(tx);
         } catch { return false; }
+        pending.delete(id); await flush(); // the room a delete makes goes first to reports the phone refused before
+        return true;
       },
       // full-size photo evidence
       async putPhoto(key, blob) {
@@ -137,6 +137,24 @@
         return out;
       },
     };
+    // Reports the phone refused (storage full) stay in this tab's list and are written again after the next write that
+    // works (a delete that makes room, a smaller save), so the warning is not followed by a silent loss at the next start.
+    const pending = new Set(); let flushing = false;
+    async function write(copy) {
+      try { const tx = db.transaction(REPORTS, 'readwrite'); tx.objectStore(REPORTS).put(copy); await done(tx); }
+      catch (e) { if (isQuota(e)) { pending.add(copy.id); s.unsaved = pending.size; onFull(); } return false; }
+      pending.delete(copy.id); await flush(); return true;
+    }
+    async function flush() {
+      if (flushing || !pending.size) { s.unsaved = pending.size; return; }
+      flushing = true;
+      try {
+        for (const id of [...pending]) {
+          const r = cache.find(x => x.id === id); if (!r) { pending.delete(id); continue; }
+          try { const tx = db.transaction(REPORTS, 'readwrite'); tx.objectStore(REPORTS).put({ ...r }); await done(tx); pending.delete(id); } catch { break; }
+        }
+      } finally { flushing = false; s.unsaved = pending.size; }
+    }
     const KR = deps.IDBKeyRange || root.IDBKeyRange;
     // a report's second-look photos, "<id>#k<n>" (not "<id>#<anything>": that could be another report's own id)
     const rangeOf = id => KR.bound(id + '#k', id + '#k￿');
