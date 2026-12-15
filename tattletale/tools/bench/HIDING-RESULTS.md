@@ -19,8 +19,26 @@ phone. Least flattering figure first.
 By `HIDING-SPEC.md`, "Faces and plates, third measurement"; the rules were committed (d362da3, 13:19 New York time)
 before any figure here existed. Scored in Node from boxes already recorded, with `tools/bench/hiding-limits.mjs`.
 
-### Held out (30 other photos, labelled by a rater who built none of this)
-*(empty: to be filled once, with whatever the single scoring run gives)*
+### Held out (30 other photos, labelled by a rater who built none of this; seen on the data, one rater)
+- **Faces left visible with the chosen values: 2 of 69 (2.9%; 95% interval 0.8 to 10.0%).** Both are faces behind
+  glass in the dark: a driver behind a windscreen, 46 px high, and one in profile behind glass, 20 px high; nothing
+  of either was covered. By mark: behind glass 2 of 2, dark 2 of 9, profile 1 of 23, partly hidden 0 of 11, no mark
+  0 of 32 (a face can carry several marks). With the two earlier measurements' misses (a driver behind a windscreen,
+  a dim face behind a shop window), **every face left visible so far is dark and behind glass.**
+- **Covered area: no picture more than 25% covered** (the most covered: 19.4%); median 3.0%, mean 4.8%. On the
+  30 photos of the second measurement, before the limits, 9 were more than half covered.
+- **Not done:** the rater's look through the 30 covered pictures for faces the labels missed. The run was cut off
+  by the usage limit minutes after the score; the covered pictures are saved outside the repository. So this is the
+  script's count only, and by the spec the headline is the larger of the two counts: it can only rise.
+- Labelled 2026-12-15 by a worker that built none of the covers: 494 proposals shown, 67 accepted (8 boxes redrawn),
+  2 faces added by hand, 3 printed faces set apart and not counted; 69 faces on 14 photos (16 hold none); every one
+  of the 132 enlarged tiles searched. The label file's SHA-256 (2e1bea9d...) was recorded at 14:01:58 New York
+  time; the covers first ran on these photos at 14:02:38. Scored once, with `hiding-score.mjs` and the committed
+  `TUNE` (commit f803b5a), median 4.1 s per photo as the script estimates it.
+- **What it cannot show:** one rater and 69 faces, so 3% cannot be told from 1% or 10%; Commons photos picked by
+  search, none from a phone held by a rider; night, rain, glare; and nothing about the large-box rule, since no
+  photo here holds a face that large. Faces behind glass are what the detector does not find: a driver sitting in
+  the reported car is exactly that case, so the rider's look before sharing matters most there.
 
 ### Development photos (the 26 tuning photos and the 30 photos of the second measurement; seen on the data, **tuned on**)
 The 30 photos of the second measurement are no longer held out: their boxes were looked at to find the cause.
