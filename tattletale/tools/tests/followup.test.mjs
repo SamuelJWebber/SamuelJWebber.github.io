@@ -86,6 +86,27 @@ test('matching by time and place: one close candidate is a strong possible match
   assert.equal(F.choose(two, 'nope'), false);
 });
 
+test('candidates are filtered on the phone: only rows in the search window (15 min before to 6 h after) and radius', () => {
+  // NYC Open Data answers the app's own query, but nothing it returns is trusted: a row from days before, one logged
+  // too long after, or one 400 m away is never offered, so "within 150 m in that time" holds by construction
+  const old = row({ unique_key: '61230901', created_date: '2026-11-15T10:03:12.000' }); // 5 days before the send
+  const early = row({ unique_key: '61230902', created_date: '2026-11-20T09:44:00.000' }); // 16 minutes before
+  const late = row({ unique_key: '61230903', created_date: '2026-11-20T16:01:00.000' }); // 6 hours 1 minute after
+  const far = row({ unique_key: '61230904', latitude: '40.72620', longitude: '-73.99820' }); // 400 m north
+  const noTime = row({ unique_key: '61230905', created_date: 'garbage' });
+  const edge = row({ unique_key: '61230906', created_date: '2026-11-20T09:45:30.000' }); // 14.6 minutes before
+  const noPoint = row({ unique_key: '61230907', latitude: undefined, longitude: undefined });
+  const c = F.candidates([old, early, late, far, noTime, edge, row(), noPoint], report());
+  assert.deepEqual(c.map(x => x.key).sort(), ['61230906', '61230907', '61234567']);
+  assert.equal(c.find(x => x.key === '61230907').noPoint, true, 'a row with no point stays, marked as such'); assert.equal(c.find(x => x.key === '61230907').m, null);
+  assert.equal(c.find(x => x.key === '61234567').noPoint, undefined);
+  // only rows outside the window come back: the same as none, so the look counts as finding nothing
+  const r = report(); checked(r, [old, far], 26);
+  assert.equal(r.city, undefined); assert.equal(r.follow.checks[0].n, 0); assert.equal(ev(r, 27).id, 'not-yet');
+  assert.equal(F.CITY.beforeMin, 15); assert.equal(F.CITY.afterH, 6);
+  assert.match(decodeURIComponent(F.queryUrl(report())), /created_date between '2026-11-20T09:45:05' and '2026-11-20T16:00:05'/, 'the same window as the query');
+});
+
 test('logged, still open: how long after logging a look saw the car, or would', () => {
   const r = report(); checked(r, [openRow()], 21);
   let e = ev(r, 22); assert.equal(e.id, 'open');
@@ -140,10 +161,13 @@ test('closed as gone, a photo only from before the closing: it shows the car N m
 test('ready: closed with no ticket and a photo after it at the same spot; the headline says what is known and no more', () => {
   const r = readyReport();
   const e = ev(r, 27); assert.equal(e.id, 'ready'); assert.equal(e.record, true); assert.deepEqual(e.actions, ['record']);
+  // found by time and place, not picked: the title says "possible match" and is not red
+  assert.equal(e.title, 'Possible match: closed, and still there'); assert.equal(e.tone, 'warn');
   assert.equal(e.headline, 'Possible match: NYPD closed the complaint as "observed no criminal violation upon their arrival". The closing does not say the car had gone; a photo 23 minutes later shows the car still parked at the spot.');
   assert.match(text(e), /Your photo Fri Nov 20, 11:04 AM, 23 minutes after the closing, at the same spot \(6 m from the report\), the same plate read\./);
   // the rider's own pick drops "Possible match"
-  F.choose(r, '61234567'); assert.equal(ev(r, 27).headline, 'NYPD closed this complaint as "observed no criminal violation upon their arrival". The closing does not say the car had gone; a photo 23 minutes later shows the car still parked at the spot.');
+  F.choose(r, '61234567'); assert.equal(ev(r, 27).title, 'Closed, and still there'); assert.equal(ev(r, 27).tone, 'bad');
+  assert.equal(ev(r, 27).headline, 'NYPD closed this complaint as "observed no criminal violation upon their arrival". The closing does not say the car had gone; a photo 23 minutes later shows the car still parked at the spot.');
   // the city's other wordings: "at odds with" only where the words say the condition was corrected
   const h = words => ev(readyReport({}, { resolution_description: words }), 27).headline;
   assert.equal(h(WORDS.noEvidence), 'Possible match: NYPD closed the complaint as "observed no evidence of a criminal violation at that time". The closing does not say the car had gone; a photo 23 minutes later shows the car still parked at the spot.');
@@ -178,12 +202,17 @@ test('a closing is shown in the city\'s words, quoted word for word; the app\'s 
   assert.match(text(ev(none, 27)), /after 311 logged it, with no closing words\./);
 });
 
-test('the warning before sharing: the measured misses in plain words, from one constant', () => {
+test('the warning before sharing: no more than was measured, in plain words, from one constant', () => {
   const w = F.hidingWarning();
-  assert.deepEqual(w, ['The app misses some faces, and it can miss a plate.', 'On 26 street photos it left 5 of about 83 faces partly visible: faces in profile, faces half behind another person, and a driver behind a windshield.', 'It covered all 67 plates in test photos taken in daylight. Dark or rainy photos were never tested.']);
-  // a later measurement changes one line
-  const later = F.hidingWarning({ ...F.HIDING, facesLeft: 9, faces: 150, photos: 60, platesHidden: 140, plates: 142 });
-  assert.match(later[1], /^On 60 street photos it left 9 of about 150 faces partly visible/); assert.match(later[2], /^It covered 140 of 142 plates/);
+  assert.deepEqual(w, ['The app misses some faces, and it can miss a plate.',
+    'On 30 street photos it had never seen, counted by someone who did not build it, it left 1 of 93 faces at least partly visible (a dim face behind a shop window). Its covers also black out a lot: over 12% of the picture in half of them.',
+    'It covered all 67 plates in daylight test photos where the plate was the main subject, the photos its plate detector was chosen on. Dark or rainy photos, and phone photos, were never measured.']);
+  // the plate line says what HIDING-RESULTS.md says weakens it; the old figure (5 of about 83, old settings) is gone
+  assert.doesNotMatch(w.join(' '), /83|about \d+ faces|plates in test photos taken in daylight/);
+  // a later measurement changes the numbers only, and reads right for several faces and for photos the app had seen
+  const later = F.hidingWarning({ ...F.HIDING, faces: { ...F.HIDING.faces, left: 4, of: 150, photos: 60, unseen: false, outsider: false, missed: 'faces in profile and a driver behind a windshield', blackMedianPct: 0 }, plates: { ...F.HIDING.plates, hidden: 140, of: 142, chosenOn: false } });
+  assert.equal(later[1], 'On 60 street photos, it left 4 of 150 faces at least partly visible (faces in profile and a driver behind a windshield).');
+  assert.equal(later[2], 'It covered 140 of 142 plates in daylight test photos where the plate was the main subject. Dark or rainy photos, and phone photos, were never measured.');
   assert.equal(F.TICK, 'I looked at both pictures: no plate and no face shows');
 });
 
@@ -235,44 +264,66 @@ test('the gate tests the cover where the reader read the plate, not a plate cove
   assert.ok(detected.some(c => c.by === 'auto' && c.kind === 'plate'));
   // now: the reader's box is covered by the app, and the gate tests that box
   assert.ok(X.fullyCovered(readBox, covers.filter(c => c.by === 'auto')), "the reader's box is under the app's cover");
-  assert.deepEqual(F.photoGate('TST1234', covers, read, detected), { in: true, why: '', on: 'box' });
+  assert.deepEqual(F.photoGate('TST1234', covers, read), { in: true, why: '', on: 'box' });
   // fail closed: covers that leave the reader's box bare keep the photo out, whatever else is covered
-  assert.deepEqual(F.photoGate('TST1234', detected, read, detected), { in: false, why: 'plate', on: 'box' });
+  assert.deepEqual(F.photoGate('TST1234', detected, read), { in: false, why: 'plate', on: 'box' });
   const half = X.planCovers(found, W, H, { rider: [X.toNorm({ x1: 540, y1: 600, x2: 800, y2: 860 }, W, H)] });
-  assert.deepEqual(F.photoGate('TST1234', half, read, half), { in: false, why: 'plate', on: 'box' }, 'half the plate under a cover is not covered');
+  assert.deepEqual(F.photoGate('TST1234', half, read), { in: false, why: 'plate', on: 'box' }, 'half the plate under a cover is not covered');
   // a cover of the rider's own over all of it puts it back; one elsewhere does not
   const mine = X.planCovers(found, W, H, { rider: [X.toNorm({ x1: 540, y1: 600, x2: 1060, y2: 860 }, W, H)] });
-  assert.deepEqual(F.photoGate('TST1234', mine, read, mine), { in: true, why: '', byRider: true, on: 'box' });
+  assert.deepEqual(F.photoGate('TST1234', mine, read), { in: true, why: '', byRider: true, on: 'box' });
   const aside = X.planCovers(found, W, H, { rider: [X.toNorm({ x1: 0, y1: 0, x2: 200, y2: 200 }, W, H)] });
-  assert.deepEqual(F.photoGate('TST1234', aside, read, aside), { in: false, why: 'plate', on: 'box' });
+  assert.deepEqual(F.photoGate('TST1234', aside, read), { in: false, why: 'plate', on: 'box' });
   // case and spacing do not make another plate; a plate read only now (none stored) is tested the same way
-  assert.equal(F.photoGate('tst 1234', covers, read, detected).on, 'box');
-  assert.deepEqual(F.photoGate('', covers, read, detected), { in: true, why: '', on: 'box' });
+  assert.equal(F.photoGate('tst 1234', covers, read).on, 'box');
+  assert.deepEqual(F.photoGate('', covers, read), { in: true, why: '', on: 'box' });
 });
 
-test('a photo whose plate the reader did not place at record time: the rule before, said in the photo\'s line, per photo', () => {
+test('a photo whose plate cover the app cannot check is out, with the reason; two ways back, both by the rider now', () => {
+  const X = require('../../lib/redact.js'), W = 1000, H = 800;
   const plate = { x1: 10, y1: 10, x2: 50, y2: 30, kind: 'plate', by: 'auto' }, face = { x1: 60, y1: 10, x2: 80, y2: 40, kind: 'face', by: 'auto' };
   const mine = { x1: 0, y1: 0, x2: 20, y2: 20, kind: 'rider', by: 'rider' }, mixed = { ...plate, kind: 'mixed' };
-  const IN = "It is in because the app covered a plate in it: check that it is this car's.", MINE = 'It is in because you covered something in it: check that the plate is under a cover.';
-  // the reader found no plate this time
-  assert.deepEqual(F.photoGate('TST1234', [plate, face], null, [plate, face]), { in: true, why: '', on: 'any', note: `${F.GATE_WHY.unread} ${IN}` });
+  const out = on => ({ in: false, why: 'unchecked', on, note: F.GATE_WHY[on] });
+  // (a) no plate read when it was taken, none now, and the detectors found nothing: out, with the reason (was: in, silently)
+  assert.deepEqual(F.photoGate('', [], { plate: '', box: null }), out('none'));
+  assert.deepEqual(F.photoGate('  ', [face], null), out('none'));
+  assert.equal(F.GATE_WHY.none, 'The app read no plate in this photo, when it was taken or now, so it could not check that a cover lies on the plate.');
+  // (b) read before, not found now: a plate cover of the detectors' (another car's, say) or a cover kept from before
+  // is not enough (was: in)
+  for (const cs of [[plate, face], [mixed], [face, mine], [face], []]) assert.deepEqual(F.photoGate('TST1234', cs, null), out('unread'), JSON.stringify(cs));
+  assert.deepEqual(F.photoGate('TST1234', [plate], { plate: '', box: null }), out('unread'));
   assert.equal(F.GATE_WHY.unread, 'The plate reader did not find the plate again in this photo, so the app could not check that a cover lies on it.');
-  assert.equal(F.photoGate('TST1234', [mixed], { plate: '', box: null }, [mixed]).in, true, 'a plate merged with a face is still a plate cover');
-  assert.deepEqual(F.photoGate('TST1234', [face], null, [face]), { in: false, why: 'plate', on: 'any', note: F.GATE_WHY.unread }, 'a face cover is not a plate cover');
-  assert.deepEqual(F.photoGate('TST1234', [], null, []), { in: false, why: 'plate', on: 'any', note: F.GATE_WHY.unread });
-  assert.deepEqual(F.photoGate('TST1234', [face, mine], null, [face, mine]), { in: true, why: '', byRider: true, on: 'any', note: `${F.GATE_WHY.unread} ${MINE}` }, "a cover of the rider's own puts it back");
-  // the reader read the plate but gave no place for it
-  assert.deepEqual(F.photoGate('TST1234', [plate], { plate: 'TST1234', box: null }, [plate]), { in: true, why: '', on: 'any', note: `${F.GATE_WHY.nobox} ${IN}` });
-  assert.deepEqual(F.photoGate('', [face], { plate: 'TST1234', box: null }, [face]), { in: false, why: 'plate', on: 'any', note: F.GATE_WHY.nobox }, 'a plate read only now, with no place');
-  // it read another plate: that plate's box is covered (it is in covers), but only the detectors' covers count
+  // the reader read the plate but gave no place for it; or read another plate now (that plate's box is covered, but
+  // never counts for this car)
+  assert.deepEqual(F.photoGate('TST1234', [plate], { plate: 'TST1234', box: null }), out('nobox'));
+  assert.deepEqual(F.photoGate('', [face], { plate: 'TST1234', box: null }), out('nobox'), 'a plate read only now, with no place');
   const readOther = { x1: 100, y1: 100, x2: 160, y2: 130, kind: 'plate', by: 'auto' };
-  assert.deepEqual(F.photoGate('TST1234', [readOther, face], { plate: 'TST9999', box: { x1: 110, y1: 105, x2: 150, y2: 125 } }, [face]), { in: false, why: 'plate', on: 'any', note: F.GATE_WHY.other });
-  assert.equal(F.photoGate('TST1234', [readOther, plate], { plate: 'TST9999', box: { x1: 110, y1: 105, x2: 150, y2: 125 } }, [plate]).note, `${F.GATE_WHY.other} ${IN}`);
-  // no plate read then or now: nothing to look for
-  assert.deepEqual(F.photoGate('', [], null, []), { in: true, why: '', on: '' });
-  assert.deepEqual(F.photoGate('  ', [face], { plate: '', box: null }, [face]), { in: true, why: '', on: '' });
-  // without the detectors' list the covers given are used (nothing read: no reader's box among them)
-  assert.equal(F.photoGate('TST1234', [plate], null).in, true);
+  assert.deepEqual(F.photoGate('TST1234', [readOther, plate, face], { plate: 'TST9999', box: { x1: 110, y1: 105, x2: 150, y2: 125 } }), out('other'));
+  // the gate.cjs cases of the review: a rider's cover on a face kept from before, another car's plate covered: out
+  const onFace = X.planCovers({ plates: [], faces: [] }, W, H, { rider: [[0.9, 0.05, 0.98, 0.15]] });
+  assert.equal(F.photoGate('TST1234', onFace, { plate: '', box: null }).in, false);
+  const otherCar = X.planCovers({ plates: [{ x1: 10, y1: 10, x2: 60, y2: 30, score: 0.9, kind: 'plate' }], faces: [] }, W, H, {});
+  assert.equal(F.photoGate('TST1234', otherCar, { plate: '', box: null }).in, false);
+  // way back 1: a cover drawn on that photo now; way back 2: "No plate shows in this photo". Each says how it went in.
+  assert.deepEqual(F.photoGate('TST1234', [face, mine], null, { drawn: true }), { in: true, why: '', on: 'unread', byRider: true, note: `${F.GATE_WHY.unread} It is in because you drew a cover on it now: check that the plate is under it.` });
+  assert.deepEqual(F.photoGate('', [], null, { noPlate: true }), { in: true, why: '', on: 'none', noPlate: true, note: `${F.GATE_WHY.none} It is in because you said no plate shows in it.` });
+  assert.equal(F.photoGate('TST1234', [readOther], { plate: 'TST9999', box: { x1: 110, y1: 105, x2: 150, y2: 125 } }, { noPlate: true }).in, true);
+  // neither way back applies where the reader placed the plate: only a cover over all of its box
+  const box = { x1: 300, y1: 300, x2: 400, y2: 340 };
+  assert.deepEqual(F.photoGate('TST1234', [face], { plate: 'TST1234', box }, { drawn: true, noPlate: true }), { in: false, why: 'plate', on: 'box' });
+  // how it went in, for the record's lines
+  assert.equal(F.handOf({ in: true, on: 'unread', byRider: true }), 'cover'); assert.equal(F.handOf({ in: true, on: 'none', noPlate: true }), 'noplate');
+  assert.equal(F.handOf({ in: true, on: 'box', byRider: true }), '', 'a cover checked over the reader\'s box is no hand line'); assert.equal(F.handOf({ in: false, why: 'unchecked', on: 'none' }), '');
+  assert.equal(F.leftOutText('unchecked'), 'Left out: the app could not check that the plate in this photo is covered.');
+  assert.equal(F.UNCHECKED_BACK, 'To put it back in, drag across the plate to cover it yourself, or, if no plate shows in it, tap "No plate shows in this photo".');
+  // the record's own lines say it, in the picture and in the text
+  const reads = { first: { plate: 'TST1234', sure: true }, second: { plate: 'TST1234', sure: true } }, r = readyReport(), e = ev(r, 27);
+  const byHand = F.recordFacts(r, e, { reads, covers: { first: true, second: true }, hand: { first: 'cover', second: 'noplate' } });
+  assert.equal(byHand.coverNote, 'The app could not check the plate cover in the first photo: the person who made it covered the plate by hand. The app could not check the plate cover in the second photo: the person who made it says no plate shows in the second photo.');
+  const T = require('../../lib/record.js'); assert.ok(T.textLines(byHand).split('\n').includes(byHand.coverNote));
+  const unchecked = F.recordFacts(r, e, { reads, covers: { first: true, second: false }, why: { first: '', second: 'unchecked' } });
+  assert.equal(unchecked.coverNote, 'The second photo is left out: the app could not check that its plate is covered.');
+  assert.ok(unchecked.reasons.some(x => x.code === 'photo-left-out' && x.level === 'minor'));
 });
 
 test('the reader\'s box, kept inside the picture it was read on; anything else is no box', () => {
@@ -413,6 +464,24 @@ test('the rider says 311 told them it is closed: marked as theirs, a draft, repl
   assert.equal(F.riderClosed(report(), 'not a time'), false);
 });
 
+test('"311 told me it\'s closed" invents nothing: no time or nothing said is refused; words it cannot sort are "Other"', () => {
+  const r = report();
+  assert.equal(F.riderClosedWhy('', '', ''), 'time'); assert.equal(F.riderClosed(r, '', '', 'Police saw no criminal violation'), false);
+  assert.equal(F.riderClosedWhy('2026-11-20T10:35', '', ''), 'kind', 'only a time');
+  assert.equal(F.riderClosed(r, '2026-11-20T10:35', '', ''), false); assert.equal(F.riderClosed(r, '2026-11-20T10:35', '   ', null), false);
+  assert.equal((r.follow || {}).riderClosed, undefined, 'nothing saved');
+  assert.equal(F.RIDER_CLOSED_WHY.kind, "Choose what 311's message said, or paste its words.");
+  // words the app cannot sort, nothing chosen: "Other", never the first entry of the list; no record from it
+  const odd = report(); assert.equal(F.riderClosed(odd, '2026-11-20T10:35', 'Your service request has been updated.', '', after(1)), true);
+  assert.equal(odd.follow.riderClosed.result, 'Other'); odd.rechecks = [look()];
+  const eo = ev(odd, 1.5); assert.equal(eo.id, 'closed-unclear'); assert.equal(eo.record, false); assert.doesNotMatch(text(eo), /criminal violation/i);
+  // a kind chosen with words it cannot sort: the kind; words it recognises: 311's words win over the list
+  const both = report(); F.riderClosed(both, '2026-11-20T10:35', 'Your service request has been updated.', 'Police said no action needed');
+  assert.equal(both.follow.riderClosed.result, 'Police said no action needed');
+  const words = report(); F.riderClosed(words, '2026-11-20T10:35', WORDS.summons, '');
+  assert.equal(words.follow.riderClosed.result, 'Ticketed');
+});
+
 test('offline: the last city record with the day it was looked at, and what cannot be done', () => {
   const r = readyReport(); const e = ev(r, 30, { online: false });
   assert.equal(e.offline, true); assert.equal(e.id, 'ready');
@@ -431,12 +500,18 @@ test('summary counts both kinds of look after a closing: still there and gone', 
   const far = readyReport({ lat: SPOT.lat + 0.002 }); // 220 m away: not a look at this spot
   const s = F.summaryLine([a, b, c, far, report()], { now: after(27) });
   assert.equal(s.tally.looks.there, 1); assert.equal(s.tally.looks.gone, 1); assert.equal(s.tally.looks.unsure, 1);
-  assert.match(s.text, /^1 report closed by NYPD with no ticket in the closing, and your photo after the closing shows a car still parked at the spot\. 3 re-checks within 3 hours after a closing: 1 still there, 1 gone, 1 could not tell\./);
+  // a row found by time and place and not picked is a possible match, counted apart, and the line is not red
+  assert.match(s.text, /^1 possible match \(a city row found by time and place, not yet picked as yours\): closed by NYPD with no ticket in the closing, and your photo after the closing shows a car still parked at the spot\. 3 re-checks within 3 hours after a closing: 1 still there, 1 gone, 1 could not tell\./);
+  assert.equal(s.tally.ready, 0); assert.equal(s.tally.maybe, 1); assert.equal(s.tone, 'warn');
   assert.deepEqual(s.tally.looksNoTicket, { there: 1, gone: 1, unsure: 1 });
   // reports saved with the older labels count the same
   const old = [a, b, c].map(r => { const x = JSON.parse(JSON.stringify(r)); x.city.result = 'Gone when police came'; return x; });
   assert.deepEqual(F.summaryLine([...old, far], { now: after(27) }).tally.looksNoTicket, { there: 1, gone: 1, unsure: 1 });
-  assert.match(F.summaryLine([a, readyReport()], { now: after(27) }).text, /^2 reports closed by NYPD with no ticket in the closing, and your photo after each closing shows a car still parked at the spot\./);
+  assert.match(F.summaryLine([a, readyReport()], { now: after(27) }).text, /^2 possible matches \(city rows found by time and place, not yet picked as yours\): closed by NYPD with no ticket in the closing, and your photo after each closing shows a car still parked at the spot\./);
+  // picked by the rider: settled, said without doubt, in red
+  const p1 = readyReport(), p2 = readyReport(); F.choose(p1, '61234567'); F.choose(p2, '61234567');
+  const sp = F.summaryLine([p1, p2, a], { now: after(27) });
+  assert.match(sp.text, /^2 reports closed by NYPD with no ticket in the closing, and your photo after each closing shows a car still parked at the spot\. 1 possible match \(a city row/); assert.equal(sp.tone, 'bad');
 });
 
 test('due for a city check: nothing before 20 hours, then about once a day, at most 3 a visit, stopping when settled', () => {
@@ -463,9 +538,19 @@ test('due for a city check: nothing before 20 hours, then about once a day, at m
 test('the grade: strong only with every reason met; each missing one is named', () => {
   const reads = { first: { plate: 'TST1234', sure: true }, second: { plate: 'TST1234', sure: true } };
   const r = readyReport(); let e = ev(r, 27), g = F.grade(r, e, { reads });
-  assert.equal(g.grade, 'strong', JSON.stringify(g.reasons));
-  assert.deepEqual(g.reasons.map(x => x.code), ['match-only-close', 'label', 'spot-ok', 'plate-both-sure', 'time-exif', 'clock-ok', 'gap-close']);
-  const codes = (over, extra = { reads }) => { const s = readyReport(over); return F.grade(s, ev(s, 27), extra); };
+  // a match by time and place only is never settled: at most "fair" before the rider picks the row, and the line
+  // says what would settle it
+  assert.equal(g.grade, 'fair', JSON.stringify(g.reasons));
+  assert.deepEqual(g.reasons.map(x => `${x.level}:${x.code}`), ['minor:match-only-close', 'ok:label', 'ok:spot-ok', 'ok:plate-both-sure', 'ok:time-exif', 'ok:clock-ok', 'ok:gap-close']);
+  assert.equal(g.reasons[0].text, 'The only illegal-parking complaint the city logged within 150 m in that time, 3 minutes after the report and 3 m away. Matched by time and place only: it is settled when you compare it with your 311 number on 311\'s status page and tap "This one is mine".');
+  const nr = report({ ref: '' }); checked(nr, [row()], 26); nr.rechecks = [look()];
+  assert.match(F.grade(nr, ev(nr, 27), { reads }).reasons[0].text, /it is settled when you compare it with what you sent and tap "This one is mine"\.$/);
+  for (const x of [F.recordFacts(r, e, { reads }), F.grade(r, e, { reads })]) assert.notEqual(x.grade, 'strong', 'not "strong" before the pick');
+  // after the pick it may be strong
+  F.choose(r, '61234567'); e = ev(r, 27); g = F.grade(r, e, { reads });
+  assert.equal(g.grade, 'strong', JSON.stringify(g.reasons)); assert.equal(F.recordFacts(r, e, { reads }).grade, 'strong');
+  assert.deepEqual(g.reasons.map(x => x.code), ['match-rider', 'label', 'spot-ok', 'plate-both-sure', 'time-exif', 'clock-ok', 'gap-close']);
+  const codes = (over, extra = { reads }) => { const s = readyReport(over); F.choose(s, '61234567'); return F.grade(s, ev(s, 27), extra); };
   let x = codes({ clock: null }); assert.equal(x.grade, 'fair'); assert.ok(x.reasons.some(o => o.code === 'clock-unchecked' && o.level === 'minor'));
   x = codes({ clock: { offsetMs: 300e3, at: '2026-11-20T16:04:10.000Z' } }); assert.equal(x.grade, 'weak'); assert.match(x.reasons.find(o => o.code === 'clock-wrong').text, /the phone was 300 s fast/);
   x = codes({ timeSource: 'phone', exifAt: '' }); assert.ok(x.reasons.some(o => o.code === 'time-phone'));
@@ -577,7 +662,7 @@ test('a pooled row: no plate, photo, 311 number or exact place; the city key mak
   const row1 = F.poolRow(r, { now: after(27), appVersion: 'tt-v15' });
   assert.equal(row1.event, 'nyc-311/erm2-nwe9/61234567'); assert.equal(row1.city_key, '61234567'); assert.equal(row1.precinct, '5');
   assert.equal(row1.seen, 'there'); assert.equal(row1.seen_after_close_min, 23); assert.equal(row1.distance_band, '0-15 m'); assert.equal(row1.accuracy_band, '0-10 m');
-  assert.equal(row1.same_plate, 'yes'); assert.equal(row1.match, 'time-place'); assert.equal(row1.candidates, 1); assert.equal(row1.grade, 'strong');
+  assert.equal(row1.same_plate, 'yes'); assert.equal(row1.match, 'time-place'); assert.equal(row1.candidates, 1); assert.equal(row1.grade, 'fair', 'a possible match is never strong');
   assert.equal(row1.clock_checked, 'yes'); assert.equal(row1.time_source, 'camera'); assert.equal(row1.sha256_photo2, 'c'.repeat(64)); assert.equal(row1.record_made, true);
   const flat = JSON.stringify(row1);
   for (const bad of ['TST1234', '311-12345678', '12345678', '40.7226', '-73.998', 'data:image', 'BROADWAY', 'Spring']) assert.ok(!flat.includes(bad), bad);

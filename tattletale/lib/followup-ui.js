@@ -140,7 +140,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const f = r.follow || {}, list = ev.id === 'ambiguous' ? (f.cands || []) : [r.city];
     const one = c => {
       const when = c.mins != null ? `${F.fmtMin(Math.abs(c.mins))} ${c.mins < 0 ? 'before' : 'after'} you sent it` : '';
-      const fact = [`${c.descriptor || 'Illegal parking'}, logged ${F.fmtAt(c.created)}${when ? ` (${when})` : ''}`, c.address ? R.titleCase(c.address) : '', c.m != null ? `${c.m} m from your report` : '', c.closed ? `closed ${F.fmtAt(c.closed)} ${F.closedAs(c.result, c.resolution)}` : 'not closed'].filter(Boolean).join('; ');
+      const fact = [`${c.descriptor || 'Illegal parking'}, logged ${F.fmtAt(c.created)}${when ? ` (${when})` : ''}`, c.address ? R.titleCase(c.address) : '', c.m != null ? `${c.m} m from your report` : c.noPoint ? "the city's row has no map point, so its distance cannot be said" : '', c.closed ? `closed ${F.fmtAt(c.closed)} ${F.closedAs(c.result, c.resolution)}` : 'not closed'].filter(Boolean).join('; ');
       return `<div class="fu-cand"><div><b>City row ${esc(c.key)}</b>: ${esc(fact)}.</div><div class="row">${btn('pick', r.id, 'This one is mine', '', ` data-key="${esc(c.key)}"`)}</div></div>`;
     };
     const how = F.hasRef(r)
@@ -149,12 +149,14 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     return `<div class="fu-cands">${list.filter(Boolean).map(one).join('')}<p class="small" data-fu-how>${how}</p></div>`;
   }
   function closedFormHTML(r) {
+    // nothing chosen for the rider: the time starts empty and the list on "Choose..." (Save says what is missing)
     const opts = [...F.NO_TICKET, ...F.DONE, 'Other'];
     return `<div class="fu-form" data-fu-form="${esc(r.id)}">
-      <label class="f" for="fu-cl-at">When 311's message said it was closed (New York time)<input type="datetime-local" id="fu-cl-at" value="${esc(R.toLocalInput(new Date(now())).slice(0, 16))}"></label>
-      <label class="f" for="fu-cl-label">What it said<select id="fu-cl-label">${opts.map(o => `<option>${esc(o)}</option>`).join('')}</select></label>
+      <label class="f" for="fu-cl-at">When 311's message said it was closed (New York time)<input type="datetime-local" id="fu-cl-at" value=""></label>
+      <label class="f" for="fu-cl-label">What it said<select id="fu-cl-label"><option value="" selected>Choose...</option>${opts.map(o => `<option>${esc(o)}</option>`).join('')}</select></label>
       <label class="f" for="fu-cl-text">311's words, if you paste them (optional)<textarea id="fu-cl-text" rows="3"></textarea></label>
       <p class="tip">Kept as your note, and marked so everywhere, until the city publishes its own closing time, which then replaces it.</p>
+      <p class="notice warn small" id="fu-cl-why" role="status" hidden></p>
       <div class="row">${btn('closed311-save', r.id, 'Save the closing', 'primary')}${btn('closed311-cancel', r.id, 'Cancel')}</div></div>`;
   }
   // the chip on a report in the list
@@ -162,7 +164,8 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (!r || r.kind === 'idling' || !R.isTracked(r)) return '';
     const ev = F.evaluate(r, ctx()); if (!ev) return '';
     const chip = (cls, t) => `<span class="chip${cls ? ' ' + cls : ''}" data-fu-chip="${esc(ev.id)}">${esc(t)}</span>`;
-    if (ev.id === 'ready') return chip('bad', ev.draft ? 'Closed, still there (draft)' : 'Closed, and still there');
+    // a city row found by time and place is only a possible match until the rider picks it
+    if (ev.id === 'ready') return ev.draft ? chip('bad', 'Closed, still there (draft)') : ev.match && ev.match.kind === 'time-place' ? chip('warn', 'Possible match: closed, still there') : chip('bad', 'Closed, and still there');
     if (ev.id === 'ambiguous') return chip('warn', 'Pick your city row');
     if (ev.id === 'never-published') return chip('bad', '311 never published it');
     if (ev.id === 'open') return chip('warn', 'NYPD: open');
@@ -175,10 +178,14 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (cl) return chip('warn', `Closed (your note): ${R.labelOf(cl.label)}`);
     return '';
   }
+  // what "Save my records as a file" holds, said as it is: each row carries the city's row key, and the city's public
+  // row for that key shows the address 311 gave the complaint
+  const ROWS_HOLD = "No plate, photo, name or 311 number, and no GPS point. Each row holds the city's row key, and the city's public row for that key shows the address 311 gave the complaint.";
+  const ROWS_WHAT = n => `${n} row${n === 1 ? '' : 's'}. ${ROWS_HOLD}`;
   const poolRows = list => (list || []).map(r => F.poolRow(r, { now: now(), appVersion: D.appVersion })).filter(Boolean);
   function summaryHTML(list) {
     const s = F.summaryLine(list, ctx()), n = poolRows(list).length;
-    return `<div class="notice ${s.empty ? 'warn' : s.tone} fu-sum" id="fu-sum"><p>${esc(s.text)}</p>${n ? `<div class="row"><button class="btn small" type="button" data-fu="rows">Save my records as a file</button><span class="small">${n} row${n === 1 ? '' : 's'}: no plate, photo, name, 311 number or exact place</span></div>` : ''}</div>`;
+    return `<div class="notice ${s.empty ? 'warn' : s.tone} fu-sum" id="fu-sum"><p>${esc(s.text)}</p>${n ? `<div class="row"><button class="btn small" type="button" data-fu="rows">Save my records as a file</button><span class="small" data-fu-rows-what>${esc(ROWS_WHAT(n))}</span></div>` : ''}</div>`;
   }
 
   // ---------- the city's data: due look-ups, one at a time; a failed one rests 10 minutes ----------
@@ -266,7 +273,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     r.rechecks = [...(r.rechecks || []), k];
     await D.store.save(r);
     const ev = F.evaluate(r, ctx());
-    D.toast(seen === 'gone' ? `Noted: gone at ${F.fmtAt(at)}` : seen === 'unsure' ? `Noted: couldn't tell, ${F.fmtAt(at)}` : ev && ev.id === 'ready' ? 'Closed, and still there: the record can be made' : plate && F.normPlate(plate) === F.normPlate(r.plate) ? `Same plate read, ${F.fmtAt(at)}` : plate ? `Read another plate, ${F.fmtAt(at)}` : `Saved, ${F.fmtAt(at)}; the plate could not be read`);
+    D.toast(seen === 'gone' ? `Noted: gone at ${F.fmtAt(at)}` : seen === 'unsure' ? `Noted: couldn't tell, ${F.fmtAt(at)}` : ev && ev.id === 'ready' ? `${ev.title}: the record can be made` : plate && F.normPlate(plate) === F.normPlate(r.plate) ? `Same plate read, ${F.fmtAt(at)}` : plate ? `Read another plate, ${F.fmtAt(at)}` : `Saved, ${F.fmtAt(at)}; the plate could not be read`);
     if (test()) test().look = { id, k: { ...k, thumb: !!k.thumb } };
     D.redraw(); offer(true);
   }
@@ -301,9 +308,10 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (k === 'closed311') { formFor = id; D.redraw(); return; }
     if (k === 'closed311-cancel') { formFor = ''; D.redraw(); return; }
     if (k === 'closed311-save') {
-      const r = D.store.get(id), at = ($('#fu-cl-at') || {}).value || '', text = (($('#fu-cl-text') || {}).value || '').trim(), pick = ($('#fu-cl-label') || {}).value || 'Other';
-      const fromText = text ? R.bucket(text, 'Closed') : '';
-      if (!r || !F.riderClosed(r, at, text, fromText && fromText !== 'Other' ? fromText : pick, now())) { D.toast('Enter when 311 said it was closed.'); return; }
+      const r = D.store.get(id), at = ($('#fu-cl-at') || {}).value || '', text = (($('#fu-cl-text') || {}).value || '').trim(), pick = ($('#fu-cl-label') || {}).value || '';
+      const why = F.riderClosedWhy(at, text, pick);
+      if (why) { D.toast(F.RIDER_CLOSED_WHY[why]); const p = $('#fu-cl-why'); if (p) { p.textContent = F.RIDER_CLOSED_WHY[why]; p.hidden = false; } return; }
+      if (!r || !F.riderClosed(r, at, text, pick, now())) return;
       await D.store.save(r); formFor = ''; D.toast('Saved as your note of 311\'s message'); D.redraw(); return;
     }
     if (k === 'kphoto') { const r = D.store.get(id), x = r && (r.rechecks || [])[+b.dataset.k]; if (x && x.photo) D.savePhoto(x.photo, D.photoName(r, `-recheck${+b.dataset.k + 1}`)); return; }
@@ -311,6 +319,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (k === 'record') { openRecord(id); return; }
     if (k === 'rec-close') { closeRecord(); return; }
     if (k === 'rec-undo') { undoCover(); return; }
+    if (k === 'rec-noplate') { if (job && SLOTS.includes(b.dataset.slot)) { job.noPlate[b.dataset.slot] = !job.noPlate[b.dataset.slot]; drawRecordBody(); } return; }
     if (k === 'zoom-close') { closeZoom(); return; }
     if (k === 'rec-make') { makeRecord(); return; }
     if (k === 'rec-share') { shareRecord(); return; }
@@ -321,10 +330,10 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const rows = poolRows(D.store.all());
     if (!rows.length) { D.toast('Nothing to save yet: no closing with a later look.'); return; }
     const when = new Date(now()), csv = F.poolCSV(rows), jsonl = rows.map(x => JSON.stringify(x)).join('\n') + '\n';
-    const readme = `Rows of "closed, and still there" made by TattleTale NYC on one rider's phone (${F.FORMAT} version ${F.VERSION}).\nOne row per report that has a closing and a later look. No plate, photo, face, name, 311 number or exact place.\ncity_key is the unique key of a row in NYC Open Data's 311 Service Requests: anyone can look it up.\nmatch "time-place" means the app matched that row by time and place only; "rider" means the rider said it is theirs.\nThe sha256 columns are commitments to pictures that stay on the phone.\n`;
+    const readme = `Rows of "closed, and still there" made by TattleTale NYC on one rider's phone (${F.FORMAT} version ${F.VERSION}).\nOne row per report that has a closing and a later look. No plate, photo, face, name or 311 number, and no GPS point.\ncity_key is the unique key of a row in NYC Open Data's 311 Service Requests: anyone can look it up, and that public row shows the address 311 gave the complaint.\nmatch "time-place" means the app matched that row by time and place only; "rider" means the rider said it is theirs.\nThe sha256 columns are commitments to pictures that stay on the phone.\n`;
     const blob = await root.TTBackup.zipStore([{ name: 'records.jsonl', data: jsonl }, { name: 'records.csv', data: csv }, { name: 'README.txt', data: readme }], when);
     const name = `tattletale-records-${R.toLocalInput(when).slice(0, 10)}.zip`;
-    if (test()) test().rows = { rows, csv, jsonl, name };
+    if (test()) test().rows = { rows, csv, jsonl, name, readme };
     D.download(blob, name);
     D.toast(`Saved ${rows.length} row${rows.length === 1 ? '' : 's'} as ${name}`);
   }
@@ -335,16 +344,21 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
   function startWorker() {
     return new Promise((ok, no) => {
       let w; try { w = new Worker(D.redactWorker || 'redact-worker.js'); } catch (err) { no(err); return; }
-      const pend = new Map(); let seq = 0;
-      const api = { end: () => w.terminate(), detect: bitmap => new Promise((res, rej) => { const id = ++seq; pend.set(id, { res, rej }); w.postMessage({ type: 'detect', id, bitmap }, [bitmap]); }) };
-      const timer = setTimeout(() => { w.terminate(); no(new Error('the detectors took over a minute to load')); }, 60000);
+      const pend = new Map(); let seq = 0, dead = null;
+      // A worker that dies, before or after loading, or a detect that errors: every detect still waiting is rejected
+      // (and any later one at once), so the dialog fails closed to the text-only record with the reason instead of
+      // staying on "Covering plates and faces..." for good.
+      const die = err => { if (!dead) dead = err; clearTimeout(timer); w.terminate(); no(dead); for (const p of pend.values()) p.rej(dead); pend.clear(); };
+      const api = { end: () => w.terminate(), detect: bitmap => new Promise((res, rej) => { if (dead) { rej(dead); return; } const id = ++seq; pend.set(id, { res, rej }); w.postMessage({ type: 'detect', id, bitmap }, [bitmap]); }) };
+      const timer = setTimeout(() => die(new Error('the detectors took over a minute to load')), 60000);
       w.onmessage = e => {
         const m = e.data;
         if (m.type === 'ready') { clearTimeout(timer); api.loadMs = m.ms; ok(api); }
-        else if (m.type === 'error' && m.id == null) { clearTimeout(timer); w.terminate(); no(new Error(m.message)); }
-        else { const p = pend.get(m.id); if (p) { pend.delete(m.id); if (m.type === 'result') p.res(m); else p.rej(new Error(m.message)); } }
+        else if (m.type === 'error') die(new Error(m.message || 'the detectors failed'));
+        else { const p = pend.get(m.id); if (p) { pend.delete(m.id); p.res(m); } }
       };
-      w.onerror = e => { clearTimeout(timer); w.terminate(); no(new Error(e.message || 'the detector worker stopped')); };
+      w.onerror = e => { if (e && e.preventDefault) e.preventDefault(); die(new Error((e && e.message) || 'the detector worker stopped')); };
+      w.onmessageerror = () => die(new Error('the detector worker sent a message that could not be read'));
       w.postMessage({ type: 'init' });
     });
   }
@@ -360,15 +374,15 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
   const SLOTS = ['first', 'second'];
   // every cover of a picture: the detectors' plates and faces, the plate reader's own box (readBoxes), the rider's
   const coversOf = slot => { const p = job.pics[slot]; return p && p.canvas && job.found[slot] ? X.planCovers(job.found[slot], p.canvas.width, p.canvas.height, { rider: job.rider[slot] }) : []; };
-  // the same without the reader's box: the rule for a photo whose plate the reader did not place this time
-  const detectedOf = slot => { const p = job.pics[slot], f = job.found[slot]; return p && p.canvas && f ? X.planCovers({ plates: f.plates, faces: f.faces }, p.canvas.width, p.canvas.height, { rider: job.rider[slot] }) : []; };
-  // whether a photo goes into the record, and why not: the detectors failed (every photo out), none is kept, or the
-  // app read a plate in it and no cover lies on where the reader read it (F.photoGate)
+  // whether a photo goes into the record, and why not: the detectors failed (every photo out), none is kept, no cover
+  // lies on where the reader read the plate, or the app could not check the plate cover (F.photoGate). A photo the
+  // app could not check comes back only by the rider's hand in this dialog: a cover drawn on it now (job.stack holds
+  // the covers drawn since the dialog opened; those kept from before do not count), or "No plate shows in this photo".
   function gateOf(s) {
     const p = job.pics[s];
     if (job.fail) return { in: false, why: 'detectors' };
     if (!p || !p.canvas) return { in: false, why: 'nophoto' };
-    return F.photoGate(s === 'first' ? job.plate1 : job.k.plate, coversOf(s), job.readAt[s], detectedOf(s));
+    return F.photoGate(s === 'first' ? job.plate1 : job.k.plate, coversOf(s), job.readAt[s], { drawn: job.stack.includes(s), noPlate: !!job.noPlate[s] });
   }
   const gates = () => Object.fromEntries(SLOTS.map(s => [s, gateOf(s)]));
   const leftOutWhy = (s, g) => (g.why === 'nophoto' ? `Left out. ${job.pics[s].why}` : F.leftOutText(g.why));
@@ -383,7 +397,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const r = D.store.get(id), ev = r && F.evaluate(r, ctx()); if (!ev || !ev.record) { D.toast('No record can be made for this report yet.'); return; }
     if (job && job.worker) job.worker.end();
     const rec = (r.follow && r.follow.record) || {}, rc = rec.covers || {};
-    job = { id, k: ev.look.k, plate1: r.plate || '', rider: { first: [...(rc.first || [])], second: [...(rc.second || [])] }, stack: [], withRef: !!rec.withRef, pics: {}, found: {}, readAt: {}, fail: '', t0: performance.now(), times: {} };
+    job = { id, k: ev.look.k, plate1: r.plate || '', rider: { first: [...(rc.first || [])], second: [...(rc.second || [])] }, stack: [], noPlate: { first: false, second: false }, withRef: !!rec.withRef, pics: {}, found: {}, readAt: {}, fail: '', t0: performance.now(), times: {} };
     const my = job;
     modal(`<div class="fu-head"><h2>Make the record</h2>${btn('rec-close', id, 'Close')}</div><div class="fu-scroll"><p class="small" id="fu-rec-status" role="status">${esc(`Covering plates and faces, on this phone. ${F.SLOW}`)}</p><div id="fu-rec-body"></div></div>`);
     for (const s of SLOTS) my.pics[s] = await loadPhoto(s === 'first' ? r.id : my.k.photo);
@@ -425,7 +439,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
   function factsNow(r) {
     const ev = F.evaluate(r, ctx()); if (!ev || !ev.record) return null;
     const cx = (r.follow || {}).ctx, g = gates();
-    return F.recordFacts(r, ev, { reads: job.reads, firstPhoto: !!job.pics.first.blob, withRef: job.withRef, covers: { first: g.first.in, second: g.second.in }, why: { first: g.first.why, second: g.second.why },
+    return F.recordFacts(r, ev, { reads: job.reads, firstPhoto: !!job.pics.first.blob, withRef: job.withRef, covers: { first: g.first.in, second: g.second.in }, why: { first: g.first.why, second: g.second.why }, hand: { first: F.handOf(g.first), second: F.handOf(g.second) },
       checked: needTick() && job.checked, context: cx && r.city && String(cx.key) === String(r.city.key) ? { precinct: cx.precinct, minute: cx.minute } : null });
   }
   // The dialog, top to bottom in the order a rider needs it: the warning and the two pictures, the covers, the tick,
@@ -442,10 +456,13 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
       const g = gates();
       for (const s of SLOTS) {
         const p = job.pics[s], label = s === 'first' ? 'First photo, when reported' : 'Second photo, after the closing';
-        const out = p.canvas && !g[s].in ? `<div class="notice bad small" data-fu-out="${s}">${esc(F.leftOutText(g[s].why))} ${esc(F.PLATE_BACK)}</div>` : '';
-        // the reader did not place the plate this time: the photo's line says the cover could not be checked on it
+        const out = p.canvas && !g[s].in ? `<div class="notice bad small" data-fu-out="${s}">${esc(F.leftOutText(g[s].why))} ${esc(g[s].why === 'unchecked' ? F.UNCHECKED_BACK : F.PLATE_BACK)}</div>` : '';
+        // the app could not check the plate cover: the photo's line says why, and how it went in if it did
         const note = p.canvas && g[s].note ? `<div class="notice warn small" data-fu-note="${s}">${esc(g[s].note)}</div>` : '';
-        h += `<div class="fu-pic">${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered. Tap to see it full size; drag to cover."></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}<span>${label}</span>${note}${out}</div>`;
+        // the second way back, and the way to take it back
+        const np = p.canvas && ((!g[s].in && g[s].why === 'unchecked') || g[s].noPlate) ? `<div class="row">${btn('rec-noplate', job.id, job.noPlate[s] ? 'Take that back: a plate may show' : esc(F.NO_PLATE), '', ` data-slot="${s}"`)}</div>` : '';
+        // the label first: at 375 px the pictures stack, and a label under its picture reads as the next one's heading
+        h += `<div class="fu-pic" data-fu-pic="${s}"><span class="fu-pic-label">${label}</span>${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered. Tap to see it full size; drag to cover."></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}${note}${out}${np}</div>`;
       }
       h += `</div><div class="row">${btn('rec-undo', job.id, 'Undo my last cover', '', job.stack.length ? '' : ' disabled')}<span class="small muted" id="fu-rec-count">${coverCount()}</span></div>`;
       if (needTick()) h += `<label class="cb fu-tick" for="fu-rec-ok"><input type="checkbox" id="fu-rec-ok"><span>${esc(F.TICK)}</span></label>`;
@@ -457,6 +474,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     body.innerHTML = h;
     status(job.fail ? 'Text only: the reason is below.' : `Covered: ${coverCount()}. Ready ${(job.times.ready / 1000).toFixed(1)} s after you tapped.`);
     $('#fu-rec-ref').onchange = e => { job.withRef = e.target.checked; if (job.out) makeRecord(); };
+    // a tick or untick makes the picture again (it says who checked): Share is off at once until the new one is made
     const ok = $('#fu-rec-ok'); if (ok) ok.onchange = e => { job.checked = e.target.checked; if (job.out) makeRecord(); else shareState(); };
     for (const cv of document.querySelectorAll('canvas[data-fu-slot]')) paintPreview(cv), bindDrag(cv);
     paintZoom();
@@ -523,12 +541,15 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
   // the Share button and the reason it is off, from the tick
   function shareState() {
     const b = $('[data-fu="rec-share"]'), why = $('#fu-rec-sharewhy'); if (!b || !job || !job.out) return;
-    const off = job.out.needTick && !job.out.checked; b.disabled = off; if (why) why.hidden = !off;
+    // stale: being made again (or that failed): what is on screen is not what would be shared
+    const off = !!job.out.stale || (job.out.needTick && !job.out.checked); b.disabled = off; if (why) why.hidden = !(job.out.needTick && !job.out.checked);
   }
   let makeSeq = 0;
   async function makeRecord() {
     if (!job) return; const my = job, r = D.store.get(my.id), facts = r && factsNow(r); if (!facts) return;
     const seq = ++makeSeq, checked = needTick() && my.checked;
+    // the record made before is out of date from this moment: Share off now, and it stays off if this one fails
+    if (my.out) { my.out.stale = true; shareState(); }
     const b = $('[data-fu="rec-make"]'); if (b) b.disabled = true; status('Making the picture…');
     const t0 = performance.now();
     const imgs = {}, missing = {}, g = gates();
@@ -541,7 +562,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const r2 = D.store.get(my.id); if (!r2) return;
     r2.follow = r2.follow && typeof r2.follow === 'object' ? r2.follow : { v: F.VERSION };
     const ev2 = F.evaluate(r2, ctx()), cl2 = ev2 && ev2.closing; // what the record rests on, to tell later when it is out of date
-    r2.follow.record = { madeAt: madeAt.toISOString(), closing: cl2 ? { src: cl2.src, at: cl2.at, key: String((r2.city || {}).key || ''), match: (ev2.match || {}).kind || '' } : null, look: my.k.at, withRef: my.withRef, covers: { first: my.rider.first, second: my.rider.second }, reads: my.reads, firstPhoto: !!my.pics.first.blob, textOnly: !imgs.first && !imgs.second, why: my.fail || '', left: { first: g.first.why, second: g.second.why }, grade: facts.grade, hashes, app: D.appVersion || '' };
+    r2.follow.record = { madeAt: madeAt.toISOString(), closing: cl2 ? { src: cl2.src, at: cl2.at, key: String((r2.city || {}).key || ''), match: (ev2.match || {}).kind || '' } : null, look: my.k.at, withRef: my.withRef, covers: { first: my.rider.first, second: my.rider.second }, reads: my.reads, firstPhoto: !!my.pics.first.blob, textOnly: !imgs.first && !imgs.second, why: my.fail || '', left: { first: g.first.why, second: g.second.why }, hand: { first: F.handOf(g.first), second: F.handOf(g.second) }, grade: facts.grade, hashes, app: D.appVersion || '' };
     await D.store.save(r2);
     if (job !== my || seq !== makeSeq) return;
     my.times.make = Math.round(performance.now() - t0);
@@ -556,7 +577,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (test()) test().record = { blob, name: my.out.name, text: my.out.text, facts, plan: { width: plan.width, height: plan.height, photos: plan.photos }, size: blob.size, times: { ...my.times }, hashes, textOnly: !imgs.first && !imgs.second, exifFree: true, needTick: need, checked };
   }
   async function shareRecord() {
-    if (!job || !job.out || (job.out.needTick && !job.out.checked)) return; // the button is off until the rider ticks
+    if (!job || !job.out || job.out.stale || (job.out.needTick && !job.out.checked)) return; // the button is off until the rider ticks
     const how = await T.shareOrSave(job.out.blob, job.out.name, job.out.text, { navigator: test() ? {} : navigator, File, download: D.download });
     D.toast(how === 'shared' ? 'Shared' : how === 'downloaded' ? `Saved as ${job.out.name}` : 'Not shared');
   }

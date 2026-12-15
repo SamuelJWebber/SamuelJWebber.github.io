@@ -72,7 +72,9 @@ async function cityFixture(route) {
   const zoned = /'station',true,'street'\)/.test(u), z = (zone, row) => (zoned ? { zone, ...row } : row);
   let body;
   if (/unique_key=/.test(u)) body = [srRow('61234567', '2026-12-09T08:12:00', '2026-12-09T08:15:00', D.g)];
-  else if (/\$order=created_date/.test(u)) body = [srRow('61234999', '2026-12-09T09:31:00', null, '')];
+  // the time-and-place search: one open complaint logged 3 minutes after the send it asks about (the window starts 15
+  // minutes before the send), so it falls inside the app's own window whenever the walk runs
+  else if (/\$order=created_date/.test(u)) { const from = (u.match(/created_date between '([\d-]+T[\d:]+)'/) || [])[1]; body = from ? [srRow('61234999', new Date(Date.parse(from + 'Z') + 18 * 60e3).toISOString().slice(0, 19), null, '')] : []; }
   else if (/sum\(case/.test(u)) body = [z('street', { n: '80000', f5: '640', f10: '2400', s1: '40000', s3: '24000' }), ...(zoned ? [z('station', { n: '2000', f5: '700', f10: '900', s1: '300', s3: '100' })] : [])];
   else body = [z('street', { resolution_description: D.s, status: 'Closed', n: '2300' }), z('street', { resolution_description: D.n, status: 'Closed', n: '7700' }), z('street', { resolution_description: D.g, status: 'Closed', n: '5100' }), ...(zoned ? [z('station', { resolution_description: D.n, status: 'Closed', n: '699' }), z('station', { resolution_description: D.s, status: 'Closed', n: '1' })] : [])];
   return route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });

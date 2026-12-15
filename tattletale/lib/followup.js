@@ -18,7 +18,8 @@
   // The city's table is refreshed once a day and runs about a day behind (seen once: a complaint appears 20 to 44
   // hours after it is made). So: no look before 20 hours, then at most one a day, a handful per visit.
   // "Never published": looked on two different days, the last at least 72 hours after sending, and nothing there.
-  const CITY = { firstH: 20, everyH: 20, finalH: 72, neverDays: 2, stopDays: 14, radiusM: 150, perVisit: 3 };
+  // The search: any illegal-parking complaint logged from 15 minutes before to 6 hours after the send, within 150 m.
+  const CITY = { firstH: 20, everyH: 20, finalH: 72, neverDays: 2, stopDays: 14, radiusM: 150, perVisit: 3, beforeMin: 15, afterH: 6 };
   // a match by time and place is strong when it is the only candidate, logged within 30 minutes and 60 m of the send
   const MATCH = { strongMin: 30, strongM: 60, beforeMin: 15 };
   // the same spot: two GPS points no further apart than their two accuracies added, at least 15 m, at most 50 m
@@ -177,14 +178,18 @@
     if (!list.length && r.cityCheckedAt && isFinite(ms(r.cityCheckedAt))) list.push({ at: ms(r.cityCheckedAt), n: r.city ? 1 : 0, legacy: true });
     return list.sort((a, b) => a.at - b.at);
   }
-  // the illegal-parking complaints the search returned, nearest in time and place first (20 m counts like a minute)
+  // the illegal-parking complaints the search returned, nearest in time and place first (20 m counts like a minute).
+  // Whatever the server returned, a row logged outside the search's own window (15 minutes before to 6 hours after the
+  // send) or farther than its radius is never offered, so "within 150 m in that time" is true by construction. A row
+  // with no point stays, marked noPoint (its distance cannot be said).
   function candidates(rows, r) {
     const s = sentMs(r);
     return (rows || []).filter(x => x && x.unique_key).map(x => {
       const c = R.cityRecord(x, 'time-place'), m = metres(r, c);
       c.mins = Math.round((ms(c.created) - s) / 6e3) / 10; c.m = m == null ? null : Math.round(m);
+      if (m == null) c.noPoint = true;
       return c;
-    }).sort((a, b) => (Math.abs(a.mins) + (a.m ?? 300) / 20) - (Math.abs(b.mins) + (b.m ?? 300) / 20));
+    }).filter(c => isFinite(c.mins) && c.mins >= -CITY.beforeMin && c.mins <= CITY.afterH * 60 && !(c.m != null && c.m > CITY.radiusM)).sort((a, b) => (Math.abs(a.mins) + (a.m ?? 300) / 20) - (Math.abs(b.mins) + (b.m ?? 300) / 20));
   }
   // what one look at the city's table found: kept on the report so the state survives a restart
   function applyCheck(r, rows, at) {
@@ -245,12 +250,21 @@
     return null;
   }
   // a rider's note of 311's closing message: the time they entered (New York time) and, if pasted, 311's words.
-  // The label is written as today's label.
+  // The label is written as today's label. Nothing is invented: 311's words when the app recognises them, else the
+  // kind the rider chose, else "Other" for words it cannot sort (no record is made from "Other"). With no time, or
+  // neither a kind nor words, nothing is saved. -> '' when saved, else why not: 'time' | 'kind'
+  function riderClosedWhy(at, text, result) {
+    if (!isFinite(ms(String(at || '').slice(0, 19)))) return 'time';
+    return String(text || '').trim() || String(result || '').trim() ? '' : 'kind';
+  }
   function riderClosed(r, at, text, result, enteredAt) {
-    const local = String(at || '').slice(0, 19); if (!isFinite(ms(local))) return false;
-    ensure(r).riderClosed = { at: local, text: String(text || '').slice(0, 1000), result: R.labelOf(result || (text ? R.bucket(text, 'Closed') : R.NO_CRIME)), enteredAt: iso(enteredAt || Date.now()) };
+    if (riderClosedWhy(at, text, result)) return false;
+    const local = String(at).slice(0, 19), words = String(text || '').trim().slice(0, 1000), fromText = words ? R.bucket(words, 'Closed') : '';
+    const label = fromText && fromText !== 'Other' ? fromText : String(result || '').trim() || 'Other';
+    ensure(r).riderClosed = { at: local, text: words, result: R.labelOf(label), enteredAt: iso(enteredAt || Date.now()) };
     return true;
   }
+  const RIDER_CLOSED_WHY = { time: "Enter when 311's message said it was closed.", kind: "Choose what 311's message said, or paste its words." };
 
   // ---------- when to look at the city's table ----------
   function nextCheckAt(r, now) {
@@ -362,7 +376,10 @@
     const photoNow = worth ? `A photo from the same spot now, ${fmtMin(sinceClose)} after the closing, would still count.` : `It is now ${fmtMin(sinceClose)} after the closing. A photo now would show the spot today, not at the closing: over ${AFTER.maxMin / 60} hours the car could have left and come back, so the app makes no record from it.`;
     ev.worth = worth;
     if (d.pick) {
-      ev.id = 'ready'; ev.tone = 'bad'; ev.title = 'Closed, and still there'; ev.record = true; ev.look = d.pick;
+      // a city row found by time and place is only a possible match until the rider picks it: the title says so
+      const maybe = !ev.draft && match.kind === 'time-place';
+      ev.id = 'ready'; ev.tone = maybe ? 'warn' : 'bad'; ev.record = true; ev.look = d.pick;
+      ev.title = ev.draft ? 'Closed, and still there (draft)' : maybe ? 'Possible match: closed, and still there' : 'Closed, and still there';
       say('ok', lookLine(r, d.pick, closing)); // a tick: the photo counts (the title says what it means, in red)
       ev.headline = headline(r, ev);
       ev.actions.push('record');
@@ -452,10 +469,13 @@
   function grade(r, ev, rec = {}) {
     const out = [], add = (code, level, text) => out.push({ code, level, text });
     const m = ev.match || { kind: 'none' }, cl = ev.closing, x = ev.look, k = x ? x.k : {};
+    // A row found by time and place is a possible match until the rider picks it: never better than 'minor', so a
+    // record is at most "fair" before the pick, and the line says what would settle it.
+    const settle = `Matched by time and place only: it is settled when you compare it with ${hasRef(r) ? 'your 311 number on 311\'s status page' : 'what you sent'} and tap "This one is mine".`;
     if (m.kind === 'rider') add('match-rider', 'ok', 'You picked this city row as yours.');
-    else if (m.kind === 'time-place' && m.strong) add('match-only-close', 'ok', `The only illegal-parking complaint the city logged within ${CITY.radiusM} m in that time, ${fmtMin(Math.abs(m.mins))} ${m.mins < 0 ? 'before' : 'after'} the report and ${m.m} m away.`);
-    else if (m.kind === 'time-place' && m.n == null) add('match-unknown', 'minor', 'Matched by time and place by an older version of the app, which did not count the other candidates.');
-    else if (m.kind === 'time-place') add('match-only-far', 'minor', `The only candidate, but logged ${m.mins != null ? fmtMin(Math.abs(m.mins)) + (m.mins < 0 ? ' before' : ' after') + ' the report' : 'at an unknown time'}${m.m != null ? ` and ${m.m} m away` : ''}.`);
+    else if (m.kind === 'time-place' && m.strong) add('match-only-close', 'minor', `The only illegal-parking complaint the city logged within ${CITY.radiusM} m in that time, ${fmtMin(Math.abs(m.mins))} ${m.mins < 0 ? 'before' : 'after'} the report and ${m.m} m away. ${settle}`);
+    else if (m.kind === 'time-place' && m.n == null) add('match-unknown', 'minor', `Matched by time and place by an older version of the app, which did not count the other candidates. ${settle}`);
+    else if (m.kind === 'time-place') add('match-only-far', 'minor', `The only candidate, but logged ${m.mins != null ? fmtMin(Math.abs(m.mins)) + (m.mins < 0 ? ' before' : ' after') + ' the report' : 'at an unknown time'}${m.m != null ? ` and ${m.m} m away` : ''}. ${settle}`);
     else add('match-none', 'major', 'No city row is matched yet.');
     if (cl && cl.src === 'rider') add('closing-rider', 'minor', "Closing time entered by the rider from 311's message; the city has not published it yet.");
     // A car there later is at odds with "the condition was corrected" (it does not prove it false: the car may have
@@ -484,6 +504,7 @@
     const isOut = s => !!(rec.covers && rec.covers[s] === false), why = s => (rec.why && rec.why[s]) || 'detectors';
     if (isOut('first') && isOut('second')) add('photos-left-out', 'major', why('first') === 'detectors' && why('second') === 'detectors' ? 'No photo is in this record: plates and faces could not be covered on this phone. The photos stay on the phone.' : 'No photo is in this record (the reason is in each photo\'s place). The photos stay on the phone.');
     else for (const s of SLOTS) if (isOut(s) && why(s) === 'plate') add('photo-left-out', 'minor', `The ${s} photo is left out: ${PLATE_NOT_FOUND}.`);
+    else if (isOut(s) && why(s) === 'unchecked') add('photo-left-out', 'minor', UNCHECKED_OUT(s));
     if (x) {
       const exif = ms(k.exifAt), phone = ms(k.phoneAt);
       if (k.timeSource === 'exif' && isFinite(exif) && isFinite(phone)) {
@@ -512,19 +533,24 @@
   // When the record is made, the plate reader reads each photo again, on the very picture the record draws, and says
   // where it read the plate (`box`, in that picture's pixels: ocr-worker.js gives boxes in the pixels of the bitmap it
   // is handed). That box is covered like a detected plate (lib/redact.js planCovers, found.readBoxes).
-  // A photo in which the app read a plate (the report's plate for the first, the look's for the second) goes in only
-  // when a cover, the app's or the rider's, lies over all of the reader's box for that plate. When the reader gives no
-  // box for that plate at record time (it found no plate, gave no place, or read another plate), the app cannot say
-  // where the plate is: then the rule before the reader's box was known applies (a plate cover of the detectors' in it,
-  // or a cover of the rider's own), and the photo's line says so. Fail closed, per photo: the detectors can load, run
-  // and find no plate box in a photo whose plate the reader read.
+  // A photo goes in by itself only when the plate the app read (the report's plate for the first, the look's for the
+  // second; or, when none was read before, the one read now) is placed now by the reader's box and a cover, the app's
+  // or the rider's, lies over all of that box. Otherwise (no plate read at all, then or now; a plate read before that
+  // the reader cannot place now; or another plate read now) the app cannot check that this car's plate is covered, so
+  // the photo is OUT (fail closed, per photo), with the reason on screen, and there are exactly two ways back, both
+  // taken by the rider in this dialog after seeing that reason: a cover drawn on that photo now (covers kept from an
+  // earlier session do not count), or a tap on "No plate shows in this photo". Either is said on the record's own lines
+  // and kept in follow.record. Plates of other cars that the detectors covered never count for the reported car.
   // plateRead: the plate stored for that photo. covers: planCovers() for it, the reader's box included.
-  // read: the reader's answer at record time, { plate, box } (box from readBoxOf), or null. detected: planCovers()
-  // without the reader's box (the detectors' covers and the rider's). -> { in, why: '' | 'plate', byRider, on, note }
-  // on: 'box' (the reader's box was tested), 'any' (the earlier rule), '' (no plate read: nothing to look for)
+  // read: the reader's answer at record time, { plate, box } (box from readBoxOf), or null.
+  // now: { drawn: the rider drew a cover on this photo in this dialog, noPlate: the rider tapped "No plate shows" }.
+  // -> { in, why: '' | 'plate' | 'unchecked', on, byRider, noPlate, note }
+  // on: 'box' (the reader's box was tested), or why it could not be: 'none' | 'unread' | 'nobox' | 'other'
   const SLOTS = ['first', 'second'];
   const PLATE_NOT_FOUND = 'the app read a plate in it but could not find it to cover';
   const PLATE_BACK = 'Drag across the plate to cover it yourself: a cover of your own puts the photo back in.';
+  const NO_PLATE = 'No plate shows in this photo';
+  const UNCHECKED_BACK = `To put it back in, drag across the plate to cover it yourself, or, if no plate shows in it, tap "${NO_PLATE}".`;
   const RX = () => (typeof module === 'object' && module.exports ? require('./redact.js') : root.TTRedact);
   // the reader's box for one picture W x H, kept inside it; null when there is none or it is not a box
   function readBoxOf(res, W, H) {
@@ -534,35 +560,50 @@
     return x2 - x1 >= 2 && y2 - y1 >= 2 ? { x1, y1, x2, y2 } : null;
   }
   const GATE_WHY = {
+    none: 'The app read no plate in this photo, when it was taken or now, so it could not check that a cover lies on the plate.',
     unread: 'The plate reader did not find the plate again in this photo, so the app could not check that a cover lies on it.',
     nobox: 'The plate reader read the plate but did not say where it is in this photo, so the app could not check that a cover lies on it.',
     other: 'The plate reader read another plate in this photo this time, so the app could not check that a cover lies on the plate it read before.',
   };
-  function photoGate(plateRead, covers, read, detected) {
+  function photoGate(plateRead, covers, read, now = {}) {
     const cs = covers || [], stored = normPlate(plateRead), got = normPlate(read && read.plate), box = read && read.box;
-    if (!stored && !got) return { in: true, why: '', on: '' };
     if (box && got && (!stored || got === stored)) {
       const X = RX();
       if (X.fullyCovered(box, cs.filter(c => c.by === 'auto'))) return { in: true, why: '', on: 'box' };
       if (X.fullyCovered(box, cs)) return { in: true, why: '', byRider: true, on: 'box' };
       return { in: false, why: 'plate', on: 'box' };
     }
-    const why = GATE_WHY[!got ? 'unread' : !box ? 'nobox' : 'other'], ds = detected || cs;
-    if (ds.some(c => c.by === 'auto' && (c.kind === 'plate' || c.kind === 'mixed'))) return { in: true, why: '', on: 'any', note: `${why} It is in because the app covered a plate in it: check that it is this car's.` };
-    if (ds.some(c => c.by === 'rider')) return { in: true, why: '', byRider: true, on: 'any', note: `${why} It is in because you covered something in it: check that the plate is under a cover.` };
-    return { in: false, why: 'plate', on: 'any', note: why };
+    const on = !got ? (stored ? 'unread' : 'none') : stored && got !== stored ? 'other' : 'nobox', why = GATE_WHY[on];
+    if (now && now.noPlate) return { in: true, why: '', on, noPlate: true, note: `${why} It is in because you said no plate shows in it.` };
+    if (now && now.drawn) return { in: true, why: '', on, byRider: true, note: `${why} It is in because you drew a cover on it now: check that the plate is under it.` };
+    return { in: false, why: 'unchecked', on, note: why };
   }
+  // how a photo the app could not check went in, for the record's lines: 'cover' | 'noplate' | ''
+  const handOf = g => (g && g.in && g.on && g.on !== 'box' ? (g.noPlate ? 'noplate' : g.byRider ? 'cover' : '') : '');
   // ---------- how well the covers were measured (tools/bench/HIDING-RESULTS.md, seen on the data, on a laptop) ----------
-  // One place, so a later measurement changes one line. Faces: street photos, counted by eye by one person, and what the
-  // detector missed there. Plates: held-out photos, daylight only. Dark or rainy photos were never measured.
-  const HIDING = { facesLeft: 5, faces: 83, photos: 26, platesHidden: 67, plates: 67,
-    missed: 'faces in profile, faces half behind another person, and a driver behind a windshield' };
-  // the notice above the two pictures: plain words, the measured figures, what was missed, and what was never measured
+  // One place, so a later measurement changes these numbers and nothing else.
+  // Faces: 30 street photos the app had never seen, labelled and counted by someone who did not build the covers: the
+  // covers left 1 of 93 faces at least partly visible (95% interval 0.2 to 5.8%), a dim face behind a shop window (with
+  // the settings before the 2026-12-15 tuning: 4 of 93). The covers black out a good part of a picture: more than 12%
+  // in half of those photos, a few almost entirely.
+  // Plates: all 67 plates in daylight test photos where the plate was the main subject; the plate detector was chosen
+  // on those photos. Dark or rainy photos, and phone photos, were never measured.
+  const HIDING = {
+    faces: { left: 1, of: 93, photos: 30, unseen: true, outsider: true, missed: 'a dim face behind a shop window', blackMedianPct: 12 },
+    plates: { hidden: 67, of: 67, daylight: true, mainSubject: true, chosenOn: true },
+    never: 'Dark or rainy photos, and phone photos, were never measured.',
+  };
+  // the notice above the two pictures: plain words, the measured figures, what was missed, what was never measured.
+  // "1 of 93 faces" and "3 of 93 faces" both read right; `missed` says what was missed, in the measurement's words.
   function hidingWarning(h = HIDING) {
-    const plates = h.platesHidden === h.plates ? `all ${h.plates} plates` : `${h.platesHidden} of ${h.plates} plates`;
+    const f = h.faces, p = h.plates;
+    const where = `On ${f.photos} street photos${f.unseen ? ' it had never seen' : ''}${f.outsider ? ', counted by someone who did not build it' : ''}`;
+    const black = f.blackMedianPct ? ` Its covers also black out a lot: over ${f.blackMedianPct}% of the picture in half of them.` : '';
+    const plates = p.hidden === p.of ? `all ${p.of} plates` : `${p.hidden} of ${p.of} plates`;
+    const photos = `${p.daylight ? 'daylight ' : ''}test photos${p.mainSubject ? ' where the plate was the main subject' : ''}`;
     return [`The app misses some faces, and it can miss a plate.`,
-      `On ${h.photos} street photos it left ${h.facesLeft} of about ${h.faces} faces partly visible: ${h.missed}.`,
-      `It covered ${plates} in test photos taken in daylight. Dark or rainy photos were never tested.`];
+      `${where}, it left ${f.left} of ${f.of} faces at least partly visible${f.missed ? ` (${f.missed})` : ''}.${black}`,
+      `It covered ${plates} in ${photos}${p.chosenOn ? ', the photos its plate detector was chosen on' : ''}. ${h.never}`];
   }
   const TICK = 'I looked at both pictures: no plate and no face shows';
   // The dialog's status line while a record's photos are covered. Covering one 1920 px photo took about 6 s on a laptop
@@ -578,11 +619,17 @@
   }
 
   // the words in a left-out photo's place, on the record and in the dialog
-  const leftOutText = why => (why === 'plate' ? `Left out: ${PLATE_NOT_FOUND.replace(' in it ', ' in this photo ')}.` : 'Left out: plates and faces could not be covered on this phone.');
+  const leftOutText = why => (why === 'plate' ? `Left out: ${PLATE_NOT_FOUND.replace(' in it ', ' in this photo ')}.` : why === 'unchecked' ? 'Left out: the app could not check that the plate in this photo is covered.' : 'Left out: plates and faces could not be covered on this phone.');
+  // the record's line for a photo that is out because its plate cover could not be checked, or that went in by the
+  // rider's own hand (handOf)
+  const UNCHECKED_OUT = s => `The ${s} photo is left out: the app could not check that its plate is covered.`;
+  const handLine = (s, h) => (h === 'cover' ? `The app could not check the plate cover in the ${s} photo: the person who made it covered the plate by hand.`
+    : h === 'noplate' ? `The app could not check the plate cover in the ${s} photo: the person who made it says no plate shows in the ${s} photo.` : '');
 
   // ---------- the record's facts and its three lines (what it shows, what it rests on, what it does not show) ----------
   // extra: { reads, firstPhoto, withRef, covers: { first, second } (true when the picture is in),
-  //          why: { first, second } ('detectors' | 'plate' | 'nophoto': why a photo is out), context: { precinct, minute },
+  //          why: { first, second } ('detectors' | 'plate' | 'unchecked' | 'nophoto': why a photo is out),
+  //          hand: { first, second } (handOf: a photo the app could not check, put in by the rider), context: { precinct, minute },
   //          checked: the rider ticked that they looked at both pictures (the record says so only then) }
   function recordFacts(r, ev, extra = {}) {
     if (!ev || !ev.record) return null;
@@ -623,7 +670,9 @@
     facts.context = [extra.context && extra.context.precinct ? precinctSentence(extra.context.precinct, c) : '', extra.context && extra.context.minute ? sameMinuteSentence(extra.context.minute) : ''].filter(Boolean);
     // why a photo is not in the picture ('nophoto': none was kept, said in its place and in the grade)
     facts.coverNote = [SLOTS.some(s => out(s) && why(s) === 'detectors') ? 'A photo is left out: plates and faces could not be covered on this phone.' : '',
-      ...SLOTS.filter(s => out(s) && why(s) === 'plate').map(s => `The ${s} photo is left out: ${PLATE_NOT_FOUND}.`)].filter(Boolean).join(' ');
+      ...SLOTS.filter(s => out(s) && why(s) === 'plate').map(s => `The ${s} photo is left out: ${PLATE_NOT_FOUND}.`),
+      ...SLOTS.filter(s => out(s) && why(s) === 'unchecked').map(UNCHECKED_OUT),
+      ...SLOTS.filter(s => !out(s)).map(s => handLine(s, extra.hand && extra.hand[s]))].filter(Boolean).join(' ');
     return facts;
   }
 
@@ -705,12 +754,13 @@
 
   // ---------- counting: records, and every later look after a closing (still there, gone, could not tell) ----------
   function tally(reports, ctx = {}) {
-    const t = { reports: 0, sent: 0, ready: 0, waiting: 0, choose: 0, never: 0, open: 0, closed: 0, looks: { there: 0, gone: 0, unsure: 0 }, looksNoTicket: { there: 0, gone: 0, unsure: 0 } };
+    const t = { reports: 0, sent: 0, ready: 0, maybe: 0, waiting: 0, choose: 0, never: 0, open: 0, closed: 0, looks: { there: 0, gone: 0, unsure: 0 }, looksNoTicket: { there: 0, gone: 0, unsure: 0 } };
     for (const r of reports || []) {
       if (!r || r.kind === 'idling') continue; t.reports++;
       const ev = evaluate(r, ctx); if (!ev || ev.id === 'not-sent') continue;
       t.sent++;
-      if (ev.id === 'ready') t.ready++;
+      // a record-ready report whose city row was found by time and place only, not picked: counted apart
+      if (ev.id === 'ready') { if (!ev.draft && ev.match && ev.match.kind === 'time-place') t.maybe++; else t.ready++; }
       else if (ev.id === 'ambiguous') t.choose++;
       else if (ev.id === 'never-published') t.never++;
       else if (ev.id === 'open') t.open++;
@@ -729,6 +779,7 @@
     const t = tally(reports, ctx), out = [];
     if (!t.sent) return { tone: 'warn', empty: true, text: "No report has gone to 311 yet. Once one has, this page follows it: when NYPD closes it, the city's time and words appear here, and a look at the same spot afterwards shows whether the car was still there." };
     if (t.ready) out.push(`${plural(t.ready, 'report', 'reports')} closed by NYPD with no ticket in the closing, and your photo after ${t.ready === 1 ? 'the' : 'each'} closing shows a car still parked at the spot.`);
+    if (t.maybe) out.push(`${plural(t.maybe, 'possible match', 'possible matches')} (${t.maybe === 1 ? 'a city row' : 'city rows'} found by time and place, not yet picked as yours): closed by NYPD with no ticket in the closing, and your photo after ${t.maybe === 1 ? 'the' : 'each'} closing shows a car still parked at the spot.`);
     const n = t.looks.there + t.looks.gone + t.looks.unsure;
     if (n) out.push(`${plural(n, 're-check', 're-checks')} within ${AFTER.maxMin / 60} hours after a closing: ${[t.looks.there && `${t.looks.there} still there`, t.looks.gone && `${t.looks.gone} gone`, t.looks.unsure && `${t.looks.unsure} could not tell`].filter(Boolean).join(', ')}.`);
     if (t.choose) out.push(`${plural(t.choose, 'report needs', 'reports need')} you to pick its city row.`);
@@ -777,8 +828,8 @@
   }
 
   const api = { FORMAT, VERSION, CITY, MATCH, SPOT, AFTER, OFFER, CLOCK, EXIF_AGREE_S, RIDER_DIFF_MIN, NO_TICKET, DONE, UNCLEAR_WHY, SEEN,
-    labelKind, atOdds, PHRASES, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, photoGate, readBoxOf, GATE_WHY, leftOutText, HIDING, hidingWarning, TICK, SLOW, coverStatus, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
-    checksOf, candidates, applyCheck, choose, unchoose, matchOf, neverPublished, closingOf, riderClosed, nextCheckAt, dueForCheck, queryUrl,
+    labelKind, atOdds, PHRASES, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, NO_PLATE, UNCHECKED_BACK, photoGate, handOf, readBoxOf, GATE_WHY, leftOutText, HIDING, hidingWarning, TICK, SLOW, coverStatus, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
+    checksOf, candidates, applyCheck, choose, unchoose, matchOf, neverPublished, closingOf, riderClosed, riderClosedWhy, RIDER_CLOSED_WHY, nextCheckAt, dueForCheck, queryUrl,
     decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
     precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence,
     offerFor, nearbyOffer, offerLine, AFTER_SEND, LOOK_NOW, NO_REF, hasRef, tally, summaryLine, poolRow, poolCSV, POOL_COLS, distBand, accBand };
