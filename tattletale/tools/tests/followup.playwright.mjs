@@ -674,10 +674,13 @@ try {
       await shot(page, 'gone', card('fuG'));
       await ctx.setGeolocation({ ...POINT, accuracy: 8 });
     });
-    await step('"Save my records as a file": rows with no plate, 311 number, name or exact place', async () => {
+    await step('"Save my records as a file": rows with no plate, 311 number, name or GPS point, and it says the city key leads to the address', async () => {
+      assert.match(await page.locator('[data-fu-rows-what]').innerText(), /^\d+ rows\. No plate, photo, name or 311 number, and no GPS point\. Each row holds the city's row key, and the city's public row for that key shows the address 311 gave the complaint\.$/);
+      assert.doesNotMatch(await page.locator('#fu-sum').innerText(), /exact place/);
       await page.evaluate(() => { window.__curbTest.rows = null; });
       const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-fu="rows"]')]);
       const x = await page.evaluate(() => window.__curbTest.rows);
+      assert.ok(!/exact place/.test(x.readme) && /that public row shows the address 311 gave the complaint/.test(x.readme), x.readme);
       assert.match(dl.suggestedFilename(), /^tattletale-records-\d{4}-\d\d-\d\d\.zip$/);
       assert.ok(x.rows.length >= 4, `${x.rows.length} rows`);
       const flat = JSON.stringify(x.rows) + x.csv;

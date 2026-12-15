@@ -178,10 +178,14 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (cl) return chip('warn', `Closed (your note): ${R.labelOf(cl.label)}`);
     return '';
   }
+  // what "Save my records as a file" holds, said as it is: each row carries the city's row key, and the city's public
+  // row for that key shows the address 311 gave the complaint
+  const ROWS_HOLD = "No plate, photo, name or 311 number, and no GPS point. Each row holds the city's row key, and the city's public row for that key shows the address 311 gave the complaint.";
+  const ROWS_WHAT = n => `${n} row${n === 1 ? '' : 's'}. ${ROWS_HOLD}`;
   const poolRows = list => (list || []).map(r => F.poolRow(r, { now: now(), appVersion: D.appVersion })).filter(Boolean);
   function summaryHTML(list) {
     const s = F.summaryLine(list, ctx()), n = poolRows(list).length;
-    return `<div class="notice ${s.empty ? 'warn' : s.tone} fu-sum" id="fu-sum"><p>${esc(s.text)}</p>${n ? `<div class="row"><button class="btn small" type="button" data-fu="rows">Save my records as a file</button><span class="small">${n} row${n === 1 ? '' : 's'}: no plate, photo, name, 311 number or exact place</span></div>` : ''}</div>`;
+    return `<div class="notice ${s.empty ? 'warn' : s.tone} fu-sum" id="fu-sum"><p>${esc(s.text)}</p>${n ? `<div class="row"><button class="btn small" type="button" data-fu="rows">Save my records as a file</button><span class="small" data-fu-rows-what>${esc(ROWS_WHAT(n))}</span></div>` : ''}</div>`;
   }
 
   // ---------- the city's data: due look-ups, one at a time; a failed one rests 10 minutes ----------
@@ -326,10 +330,10 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const rows = poolRows(D.store.all());
     if (!rows.length) { D.toast('Nothing to save yet: no closing with a later look.'); return; }
     const when = new Date(now()), csv = F.poolCSV(rows), jsonl = rows.map(x => JSON.stringify(x)).join('\n') + '\n';
-    const readme = `Rows of "closed, and still there" made by TattleTale NYC on one rider's phone (${F.FORMAT} version ${F.VERSION}).\nOne row per report that has a closing and a later look. No plate, photo, face, name, 311 number or exact place.\ncity_key is the unique key of a row in NYC Open Data's 311 Service Requests: anyone can look it up.\nmatch "time-place" means the app matched that row by time and place only; "rider" means the rider said it is theirs.\nThe sha256 columns are commitments to pictures that stay on the phone.\n`;
+    const readme = `Rows of "closed, and still there" made by TattleTale NYC on one rider's phone (${F.FORMAT} version ${F.VERSION}).\nOne row per report that has a closing and a later look. No plate, photo, face, name or 311 number, and no GPS point.\ncity_key is the unique key of a row in NYC Open Data's 311 Service Requests: anyone can look it up, and that public row shows the address 311 gave the complaint.\nmatch "time-place" means the app matched that row by time and place only; "rider" means the rider said it is theirs.\nThe sha256 columns are commitments to pictures that stay on the phone.\n`;
     const blob = await root.TTBackup.zipStore([{ name: 'records.jsonl', data: jsonl }, { name: 'records.csv', data: csv }, { name: 'README.txt', data: readme }], when);
     const name = `tattletale-records-${R.toLocalInput(when).slice(0, 10)}.zip`;
-    if (test()) test().rows = { rows, csv, jsonl, name };
+    if (test()) test().rows = { rows, csv, jsonl, name, readme };
     D.download(blob, name);
     D.toast(`Saved ${rows.length} row${rows.length === 1 ? '' : 's'} as ${name}`);
   }
