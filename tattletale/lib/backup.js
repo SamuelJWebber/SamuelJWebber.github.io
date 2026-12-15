@@ -59,7 +59,9 @@
         const lv = new DataView(lh.buffer, lh.byteOffset, 30), start = local + 30 + lv.getUint16(26, true) + lv.getUint16(28, true);
         if (start + size > blob.size) throw bad();
         return blob.slice(start, start + size, type);
-      } });
+      },
+      // its bytes still match the CRC-32 the zip was written with (a bit flipped or a file cut short says false)
+      async intact() { return crc32(await bytesOf(await this.blob())) === crc; } });
       at += 46 + nlen + xlen + clen;
     }
     return out;
@@ -111,10 +113,16 @@
   async function importZip(store, blob) {
     const entries = await readZip(blob), byName = new Map(entries.map(e => [e.name, e]));
     const me = byName.get(MANIFEST); if (!me) throw new Error('This .zip is not a TattleTale copy: it has no tattletale-export.json.');
+    const intact = async e => { try { return await e.intact(); } catch (err) { if (/re-zipped/.test(err.message)) throw err; return false; } };
+    if (!(await intact(me))) throw new Error('The copy is damaged: its report list was changed or cut short. Nothing was brought in.');
     let m; try { m = JSON.parse(await (await me.blob()).text()); } catch (e) { if (/re-zipped/.test(e.message)) throw e; throw new Error('The copy is damaged: its report list cannot be read.'); }
     if (!m || m.format !== FORMAT || !Array.isArray(m.reports)) throw new Error('This .zip is not a TattleTale copy.');
     if (m.version > VERSION) throw new Error('This copy was made by a newer TattleTale. Update the app, then try again.');
     const photoMap = m.photos && typeof m.photos === 'object' ? m.photos : {};
+    // every photo is checked before anything is written: a damaged copy changes nothing (evidence is never brought in altered)
+    let bad = 0;
+    for (const file of new Set(Object.values(photoMap).map(String))) { const e = byName.get(file); if (e && !(await intact(e))) bad++; }
+    if (bad) throw new Error(`The copy is damaged: ${bad === 1 ? '1 photo in it was' : `${bad} photos in it were`} changed or cut short. Nothing was brought in.`);
     const out = { added: 0, updated: 0, kept: 0, photos: 0, lostPhotos: 0, skipped: 0, notSaved: 0 };
     for (const raw of m.reports) {
       const r = sanitize(raw); if (!r) { out.skipped++; continue; }
