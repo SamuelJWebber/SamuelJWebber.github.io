@@ -16,9 +16,13 @@ an inspector general, the City Council and a peer-reviewed study have already sh
 The study's tables say how fast complaints are closed (S1 to S5), with which of the city's texts (S6 to S9), where
 (S10 to S12), and how results are entered: within seconds of each other for places far apart (S14), sometimes
 within a minute or two of the logging (S13). **None of them can say whether the car was there.** The nearest the
-public data comes is S17: after a closing with one of the four no-summons texts, someone logged another complaint
-at the same place within 60 minutes in 9.6% of cases (39,843 of 413,017; bike lane 1.9%, 341 of 18,027). A second
-complaint is not a photo and need not be the same car.
+public data comes is S17: how often, after a closing with one of the four no-summons texts, someone logged another
+complaint at the same place within 60 minutes. Away from the seven listed station houses that happened after 3.0%
+of such closings (11,368 of 380,867; bike lane 1.9%, 339 of 18,013; sidewalk 2.6%, 1,264 of 48,113). This split was
+looked at afterwards and is not in the spec (STUDY-RESULTS.md, under S17). The spec's own figure over all places is
+9.6% (39,843 of 413,017), but 28,475 of those 39,843 are at the seven station houses, where 88.6% of such closings
+(of 32,150) were followed by another complaint within the hour; the 9.6% therefore says little about the street.
+A second complaint is not a photo and need not be the same car.
 
 **A rider's record adds exactly that missing fact, for one complaint:** a car, at the place, at a known minute
 after the closing, tied to the city's row by its key. Nothing else in it is new.

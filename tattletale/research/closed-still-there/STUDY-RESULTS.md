@@ -1,36 +1,53 @@
 # Results: what the city's own data shows about NYPD's closings of illegal-parking complaints
 
 Spec: `STUDY-SPEC.md`, committed alone as 1653c33 on 2026-12-10 before any request of the study. Readings 1 and 2
-(committed cbc5d69; their date rests on a file time, see the note in the spec), Reading 3 (0cf1fc0) and Deviations 1
-to 3 were all committed before the table they touch was computed. Source: NYC Open Data `erm2-nwe9`, complaint
-type Illegal Parking. **Snapshot: 2026-12-15, 13:53 to 14:13 New York time** (the spec said 2026-12-10). 27
-requests, listed below. Every table S1 to S23 is computed. Proof level of every figure: **seen on the data** (the
+(committed cbc5d69; their date rests on a file time, see the note in the spec), Deviation 1 (cbc5d69), Reading 3
+(0cf1fc0, whose point 8 the spec also names Deviation 2) and Deviation 3 (1a8cc1d) were all committed before the
+table they touch was computed; Deviation 4 was made after the tables were seen. Source: NYC Open Data
+`erm2-nwe9`, complaint type Illegal Parking. **Snapshot: 2026-12-15, 13:53 to 14:13 New York time** (the spec said
+2026-12-10). 27 requests, listed below. Every table S1 to S23 is computed. Proof level of every figure: **seen on the data** (the
 city's public table as it stood that afternoon). The counts behind every table are in `STUDY-RESULTS.json`.
+A figure or table marked **"looked at afterwards, not in the spec"** was computed after the tables had been seen, by
+`afterwards.py` on the same rows; it is not part of the pre-registered study.
 
 ## In plain words (the least flattering figure of each range first)
 "Least flattering" = least support for the idea that closings are implausible. Window: complaints logged 2025-12-01
 to 2026-11-30. "The eight" are the kinds of complaint the app files. Shares are of closed complaints.
 1. **Closings within minutes are rare.** The eight: under 1 minute 0.25% (1,390 of 558,410), under 2 minutes 0.75%
-   (4,178), under 5 minutes 2.1% (11,684). Hydrant 0.48% under 5 minutes (844 of 175,146), bike lane 1.6% (312 of
-   19,883), sidewalk 8.7% (7,879 of 90,691). 27.7% (154,672) took 3 hours or more; the middle one took 88 minutes.
-2. **Two thirds of those under 5 minutes (7,633 of 11,684) are within 100 m of seven police station houses**:
-   23.5% of closings there (of 32,451); elsewhere 0.77% (4,029 of 522,635), 0.68% without the 77 busiest places.
-3. **"Police responded" entered within 2 minutes of logging, away from station houses: 0.19%** (970 of 514,327;
-   under 1 minute 285, under 5 minutes 3,782), in 71 of 77 precincts. It cannot show that nobody came.
+   (4,178), under 5 minutes 2.1% (11,684). Under 5 minutes by kind: double parked blocking a vehicle 0.34% (62 of
+   18,172), hydrant 0.48% (844 of 175,146), bike lane 1.6% (312 of 19,883), sidewalk 8.7% (7,879 of 90,691).
+   27.7% (154,672) took 3 hours or more; the middle one took 88 minutes.
+2. **Nearly two thirds of those under 5 minutes (65.3%, 7,633 of 11,684) are within 100 m of seven police
+   station houses**: 23.5% of closings there (of 32,451); elsewhere 0.77% (4,029 of 522,635), 0.68% without the
+   77 busiest places.
+3. **"Police responded" entered soon after logging, away from station houses: within 1 minute 0.06%** (285 of
+   514,327, in 53 of 77 precincts), **within 2 minutes 0.19%** (970, in 71), within 5 minutes 0.74% (3,782, in 76).
+   It cannot show that nobody came.
 4. **Results are entered in batches.** One precinct, within 60 seconds: at 10 or more places 12 times, at 5 or more
-   464 times, at 3 or more 11,930 times (41,850 complaints, 6.8% of 614,882 "responded" closings). Only 263 of
-   those (2.2%) hold a result entered under 5 minutes after logging; typed in after real visits looks the same.
+   464 times, at 3 or more 11,930 times (41,850 complaints, 6.8% of 614,882 "responded" closings). Only 113 of
+   those (0.95%) hold a result entered under 2 minutes after logging, 263 (2.2%) under 5 minutes; typed in after
+   real visits looks the same.
+   Chance alone gives some of these (looked at afterwards, not in the spec): with each closing time moved at random
+   by up to 5 minutes inside its precinct, the same rule finds about 4,670 at 3 or more places, 135 at 5 or more
+   and 2 at 10 or more; moved by up to 30 minutes, about 1,530, 23 and 0.
 5. **The times are not rounded by hand**: :00 seconds in 1.65% of closings (10,411 of 629,722; 1 in 60 is 1.67%).
 6. **The words.** Summons 23.8% (133,130 of 558,410; bike lane 7.6%, 1,516 of 19,883); "observed no criminal
    violation upon their arrival" 28.0%; "corrected without the need to issue a summons" 18.6%; "police action was
    not necessary" 14.8%; "no evidence of a criminal violation at that time" 13.1%. Texts in use since 2025-11 (S8).
-7. **Another complaint at the same place within 60 minutes of a closing with one of those four texts**: bike lane
-   1.9% (341 of 18,027), sidewalk 37.3% (29,419 of 78,965), the eight 9.6% (39,843 of 413,017). Not shown: same car.
+7. **Another complaint at the same place within 60 minutes of a closing with one of those four texts.** Away from
+   the seven listed station houses (looked at afterwards, not in the spec): double parked blocking a vehicle 1.1%
+   (156 of 14,353), sidewalk 2.6% (1,264 of 48,113), the eight 3.0% (11,368 of 380,867). As the spec defined it,
+   over all places: bike lane 1.9% (341 of 18,027), the eight 9.6% (39,843 of 413,017); 28,475 of those 39,843 are
+   at the seven station houses, where 88.6% of such closings (of 32,150) were followed by another complaint within
+   the hour (sidewalk 91.3%). Not shown: same car.
 8. **When a later look can come after the closing**: 5.0% of those closings (20,965 of 415,651) were entered
    within 10 minutes of logging, 35.3% within an hour, 69.1% within 3 hours; half took 96 minutes or more.
-9. **Earlier work.** The 2024 inspector general's three rows read as running totals: 17.1% closed in 20 minutes
-   or less (132,344 of 775,269, 2020-01 to 2022-08), not "nearly a quarter". Under 5 minutes, all illegal
-   parking: 3.4% in 2020 (6,657 of 194,277), 2.0% in 2026 (11,936 of 585,561).
+9. **Earlier work.** The 2024 inspector general's report (DOI), Table 12: 15.3% of illegal-parking complaints
+   closed in "20 minutes or less" (118,795), in a window that began on 2019-06-16. Its text's "nearly a quarter"
+   equals the sum of the table's three rows (2.1 + 5.6 + 15.3 = 23.0%). This table starts on 2020-01-01, after
+   DOI's window began; on the part of DOI's window it holds (2020-01-01 to 2022-08-30) it gives 17.1% closed in 20
+   minutes or less (132,344 of 775,269), a running total like DOI's row. Under 5 minutes, all illegal parking:
+   3.4% in 2020 (6,657 of 194,277), 2.0% in 2026 (11,936 of 585,561).
 A closing time is when a result was entered. Nothing here says an officer did or did not come.
 
 ## The three headline figures, counted a second way
@@ -46,41 +63,93 @@ and in the rows); every descriptor's counts against one grouped request; the clo
 coded here; the 2026 rows against the server's bands. No difference in any of them.
 
 ## Against earlier work (S21, S22)
-- **DOI 2024, Tables 12 and 13.** On 2020-01-01 to 2022-08-30 this table gives 2.9% closed in 5 minutes or less
-  (22,147 of 775,269), 6.7% in 10 (51,886) and 17.1% in 20 (132,344). The report's rows (2.1, 5.6, 15.3) are
-  nearer these running totals (3.6 points apart in all) than the separate bands 2.9, 3.8, 10.4 (7.4 points). Read
-  as running totals, the three rows cannot be added, and "nearly a quarter in 20 minutes or less" is not what
-  this table gives. For placards (Table 13) the two readings are equally far, 6.1 points each. All of this takes
-  "N minutes or less" as up to N:00; taken as whole minutes the totals are 3.6%, 7.6% and 18.2%, and the running
-  totals are again the nearer. The report's window began 2019-06-16, which this table does not hold, so the check
-  is not like for like.
+- **DOI 2024, Tables 12 and 13.** DOI's Table 12 (illegal parking generally; complaints from 2019-06-16 to
+  2022-08-30, its footnote 91) gives 2.1% closed in "5 minutes or less" (16,412), 5.6% in "10 minutes or less"
+  (43,410) and 15.3% in "20 minutes or less" (118,795). Its text's "nearly a quarter" closed in 20 minutes or less
+  equals the sum of the three rows (2.1 + 5.6 + 15.3 = 23.0%); for placards, Table 13's rows (2.5, 5.8, 14) add to
+  22.3%, which its text calls "approximately 23 percent". This table holds complaints from 2020-01-01 only, so it
+  covers the part of DOI's window from 2020-01-01 to 2022-08-30, not its first six and a half months. On that part
+  it gives 2.9% closed in 5 minutes or less (22,147 of 775,269), 6.7% in 10 (51,886) and 17.1% in 20 (132,344),
+  each a running total, as the headings of DOI's rows read. DOI's rows are nearer these running totals (3.6 points
+  apart in all) than the separate bands 2.9, 3.8, 10.4 (7.4 points), the test the spec set (S21). For placards
+  (Table 13) the two readings are equally far, 6.1 points each. All of this takes "N minutes or less" as up to N:00;
+  taken as whole minutes the totals are 3.6%, 7.6% and 18.2%, and the running totals are again the nearer. The
+  windows differ, so the check is not like for like.
 - **Streetsblog 2021** reported blocked-bike-lane closings in under 5 minutes rising from 1% to 6% between 2016
   and 2021. This table: 4.5% in 2020 (373 of 8,255), 6.2% in 2021 (822 of 13,362), then 1.1% in 2025 and 1.6% in
   2026. The 78th Precinct, which the article put at 16% for its own set of complaint kinds, has 2.5% in this
   window (300 of 11,949, the eight).
 
-## Readings and Deviations
-- Reading 1, Reading 2 (2026-12-10, dated by a file time, committed 2026-12-15 before any table): choices the spec
-  left open; table S23 added. Reading 3 (2026-12-15, before the code ran on a real row): nine points, in the spec.
-- **Deviation 1** (2026-12-15, before any number was seen): rows and grouped tables fetched on 12-15, not 12-10.
-  Reason: the 12-10 download stopped part-way; one snapshot of one day.
-- **Deviation 2** (2026-12-15, before any number was seen; point 8 of Reading 3): the grouped requests were sent
-  before the rows, and two requests not in the plan were added (`count`, `check`). Reason: the session had a fixed
-  end; the checks. Effect: the tables the server counts (S5, S8, S9 by year, S15 by year, S21, S22) were seen about
-  fifteen minutes before the row tables were computed. What changed in `analyze.py` in between, all in the commit
-  history: the "shows / cannot show" notes, the checks section, less memory. No rule of a table and no figure:
-  every check the self-test held before still passed after.
-- **Deviation 3** (2026-12-15 14:07, before any row was fetched): the rows were fetched one month of logging at a
-  time, not paged across the year. Reason: the year-wide page (request 06) got no byte in 300 seconds. Same rows,
-  same limits; the total equals the server's count.
-- **Deviation 4** (2026-12-15, after the row tables were seen): one row was removed from S17, "All Illegal
-  Parking". It repeated the "All eight" row figure for figure, because S17's closings are the eight's. No figure
-  changed.
+## Readings and Deviations (named and ordered as in `STUDY-SPEC.md`, with the commit that put each there)
+- **Reading 1** and **Reading 2** (2026-12-10, dated by a file time; committed 2026-12-15 in cbc5d69, before any
+  request of that day): choices the spec left open; Reading 2 adds table S23.
+- **Deviation 1** (2026-12-15, before any number was seen; cbc5d69, before the first request): rows and grouped
+  tables fetched on 12-15, not 12-10. Reason: the 12-10 download stopped part-way; one snapshot of one day.
+- **Reading 3** (2026-12-15, about 14:00, before the code ran on any real row; 0cf1fc0 at 13:59:32): nine points.
+  By the files' times on disk, it was committed 3 to 6 minutes after the server's first three files had arrived
+  (the window's count 13:53:42, the check by descriptor 13:54:20, the yearly bands that S5 is computed from
+  13:56:42) and a minute before the texts file for S8 (14:00:39): no table had been computed from them (the first
+  analysis output folder was made at 13:59:46), but that no number in them had been seen cannot be shown.
+- **Deviation 3** (2026-12-15, 14:07, before any row was fetched; 1a8cc1d at 14:07:11): the rows were fetched one
+  month of logging at a time, not paged across the year. Reason: the year-wide page (request 06) got no byte in 300
+  seconds. Same rows, same limits; the total equals the server's count.
+- **Deviation 2** (a name only, for point 8 of Reading 3, which was committed in 0cf1fc0; the section giving the name
+  was added to the spec in 0571e47 at 14:23, after the tables were seen): the grouped requests were sent before the
+  rows, and two requests not in the plan were added (`count`, `check`). Reason: the session had a fixed end; the
+  checks. Effect: the tables the server counts (S5, S8, S9 by year, S15 by year, S21, S22) were seen about fifteen
+  minutes before the row tables were computed. What changed in `analyze.py` in between, all in the commit history:
+  the "shows / cannot show" notes, the checks section, less memory. No rule of a table and no figure: every check
+  the self-test held before still passed after.
+- **Deviation 4** (2026-12-15, about 14:15, after the row tables were seen; in the spec since 0571e47 at 14:23): one
+  row was removed from S17, "All Illegal Parking". It repeated the "All eight" row figure for figure, because S17's
+  closings are the eight's. No figure changed.
+- **After the tables** (2026-12-15, in the spec since 0571e47): the self-test was made stricter; the analysis was
+  not changed (see "Scripts").
 - Memory was measured on pages of the unfinished 12-10 download before the full run (brief's rule for a shared
   laptop); those outputs were deleted unread. Peak memory of the full run: 309 MB.
 - **What the spec got wrong, reported as found, not repaired:** its closing codes were written from the texts in
   use since November 2025. For 2020 to 2025 they put the two commonest older texts under "other" (S8). The codes
   were not rewritten after seeing this; S8's table of exact texts lets a reader regroup them.
+
+## Outside check (2026-12-15)
+**Who.** A reviewer who built none of the study (a separate Claude Opus session), on the results as of commit
+7b25fc0, read-only, with scripts of its own that import neither `analyze.py` nor `second_way.py`, on the same rows.
+It made no request to the city's server.
+
+**Recomputed and matched** (seen on the data): the rows (20 files, 629,843 rows and as many distinct keys, 629,722
+closed, equal to the server's count before and after); S1 for the eight (under 1, 2 and 5 minutes, over 3 hours, the
+median) and its hydrant, bike lane and sidewalk figures; S6's codes; S10 and S11; S13 (all three thresholds and the
+precinct counts); S14 (batches, complaints, strong batches, precincts); S15's closings on :00 seconds; S17 as the
+spec defines it; S18; the closing-code order in `soda.py`; daylight saving (no row near a threshold); every figure
+cited in `EVIDENCE-DESIGN.md` section 5. It also read the commit order of the spec, the Readings, the Deviations
+and the first data, and found no local path, name or e-mail in the folder.
+
+**What it found, and what was changed in answer** (each change in its own commit, all made after the tables had
+been seen; the two added tables are marked "looked at afterwards, not in the spec"):
+1. S17's "another complaint at the same place within 60 minutes" is mostly seven station houses: 28,475 of the
+   39,843. Added: S17 split by place (street 3.0%, at the seven station houses 88.6%). Summary item 7 and
+   `EVIDENCE-DESIGN.md` section 1 now give the street figure first; the sidewalk 37.3% is split (street 2.6%,
+   station houses 91.3%).
+2. Summary item 9 did not give DOI's own figure. It now quotes Table 12's 15.3% in "20 minutes or less", says that
+   the report's "nearly a quarter" equals the sum of its three rows (23.0%), and names both windows.
+3. "Results are entered in batches" had no chance baseline. Added: S14 against chance, and one sentence in item 4.
+4. Deviation 4 was in the results only (it reached the spec in 0571e47, after the commit reviewed), and the results
+   named the Readings and Deviations differently from the spec. They now use the spec's names and order; a dated note
+   in the spec says when Deviations 2 and 4 entered it.
+5. "Least flattering first" was broken in summary items 1, 3, 4 and 7. Each now leads with its lowest figure.
+6. Reading 3 was committed after the server's first files had arrived: said under Reading 3 above and in a dated note
+   in the spec. "Two thirds" is now "nearly two thirds" (65.3%).
+
+Both added tables were computed again by `afterwards.py`, not copied from the review. The S17 split's counts of
+later complaints equal the reviewer's; its denominators differ by 2, because the reviewer measured the 100 m from the
+rounded place and the study from the published point (no printed share changes). The reviewer's chance counts fall
+within the range of the five seeds used here. One reading of the review was corrected: the texts file arrived at
+14:00:39, after Reading 3 was committed, not at 13:56:42 (the time its request started).
+
+**What the check did not reach:** S3, S4, S7, S9, S12, S16, S19, S20 (whose totals it checked only by addition) and
+S23; `PRIOR-ART.md` and the Streetsblog comparison (S22) against their sources; the self-tests, which it did not
+run (they were run after each change above: `selftest.py` 76 checks and `selftest_soda.py`, no failures;
+fixture-proven).
 
 ## Scripts
 `soda.py` (the requests; `selftest_soda.py`, no network), `analyze.py` (the tables; `selftest.py`, seventeen
@@ -88,7 +157,9 @@ hand-made rows whose answers were worked out by hand, 76 checks), `second_way.py
 fixture-proven. Sixteen deliberate breakages of `analyze.py` (a threshold, a window, a radius, a code order, one at
 a time) each make `selftest.py` fail; two of them, the 100 m station radius and the 150 m search radius, did not
 until a row was moved and a row was added on 2026-12-15 after the tables were computed (the analysis itself was
-not changed by that). Raw rows are not in this repository.
+not changed by that). Raw rows are not in this repository. `afterwards.py` (added 2026-12-15, after the tables were
+seen) computes the tables marked "looked at afterwards, not in the spec"; it checks its totals against the printed
+tables before it prints anything.
 To reproduce: `python soda.py WORKDIR count count-before`, `check`, `years`, `texts`, `doi`, `rows-months`,
 `count count-after`; then `python analyze.py WORKDIR ../../geo/station-houses.json`.
 
@@ -670,6 +741,27 @@ Precincts with at least one such closing: T = 1: 53, T = 2: 71, T = 5: 76 (of 77
 | 2+ places | 4,789 | 10,524 |
 | 3+ places | 409 | 1,353 |
 
+### S14 against chance: looked at afterwards, not in the spec (2026-12-15)
+
+Added after the tables were seen, in answer to an outside review that asked how many of these batches a busy precinct
+would give by coincidence. Each visit-text closing time was moved by a whole number of seconds drawn at random,
+evenly, from minus W to plus W, each closing on its own, inside its own precinct; then the same greedy 60-second rule
+was run. That keeps how many closings each precinct enters and, to within W, when in the day; it breaks any entering
+together. Five fixed seeds for each W; the cell is the mean, with the lowest and highest of the five in brackets.
+Computed by `afterwards.py batch-null`; the "as entered" column equals S14 above (the script stops otherwise).
+*Shows:* how far the batches exceed what the precincts' volume and daily rhythm give by chance. *Cannot show:* which
+batches are coincidence; with W = 5 minutes, results entered a few minutes apart can still fall together, so that
+column is the higher baseline and W = 30 minutes the lower.
+
+| batches at k or more places, one precinct, 60 s | as entered (S14) | times shifted up to +-5 min | times shifted up to +-10 min | times shifted up to +-30 min |
+|---|--:|--:|--:|--:|
+| k = 3: batches | 11,930 | 4,674 (4,575 to 4,788) | 3,019 (2,988 to 3,065) | 1,528 (1,469 to 1,584) |
+| k = 3: complaints in them | 41,850 | 15,336 (15,013 to 15,715) | 9,732 (9,655 to 9,860) | 4,793 (4,611 to 4,965) |
+| k = 5: batches | 464 | 135 (125 to 149) | 67 (63 to 72) | 23 (20 to 27) |
+| k = 5: complaints in them | 3,211 | 810 (762 to 880) | 418 (396 to 454) | 130 (113 to 147) |
+| k = 10: batches | 12 | 2 (1 to 4) | 1 (0 to 2) | 0 (0 to 0) |
+| k = 10: complaints in them | 211 | 31 (11 to 54) | 18 (0 to 28) | 0 (0 to 0) |
+
 ## S15 (4c). Closings before logging, and times stamped on the exact minute
 
 *Shows:* whether the closing time is typed or rounded by hand, or set by a machine (near 1 in 60, 1.67%, if a machine stamps it). *Cannot show:* who entered it.
@@ -727,6 +819,27 @@ G1, G2 or N closings with a place (all eight): 310,065, at 107,427 places.
 | Double Parked Blocking Vehicle | 14,361 | 1.1% (156/14,361) | 1.6% (225/14,361) | 5.3% (760/14,361) |
 | Parking Permit Improper Use | 19,765 | 4.6% (905/19,765) | 7.4% (1,463/19,765) | 18.8% (3,706/19,765) |
 | All eight | 413,017 | 9.6% (39,843/413,017) | 11.8% (48,530/413,017) | 23.9% (98,795/413,017) |
+
+### S17, split by place: looked at afterwards, not in the spec (2026-12-15)
+
+Added after the tables were seen, in answer to an outside review: 28,475 of the 39,843 closings followed by another
+complaint within 60 minutes are at the seven listed station houses. The split uses the study's own station-house rule
+(the published point within 100 m of one of the seven listed points, as S10); "street" = has a place and is not at
+one of them. Computed by `afterwards.py s17-split`, which shares no code with `analyze.py`; street plus station
+equals the S17 row above in every row and column (the script stops otherwise). *Shows:* where the S17 figures come
+from. *Cannot show:* why the share is so high at the station houses, or that it was the same car.
+
+| descriptor of the closed complaint | street: G1, G2, N or C closings with a place | street: new complaint there within 60 min | within 3 h | within 24 h | at the seven station houses: such closings | within 60 min | within 3 h | within 24 h |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| Blocked Bike Lane | 18,013 | 1.9% (339/18,013) | 3.1% (558/18,013) | 9.6% (1,726/18,013) | 14 | 14.3% (2/14) | 14.3% (2/14) | 21.4% (3/14) |
+| Double Parked Blocking Traffic | 27,582 | 2.1% (566/27,582) | 3.5% (976/27,582) | 11.7% (3,225/27,582) | 17 | 17.6% (3/17) | 17.6% (3/17) | 23.5% (4/17) |
+| Blocked Hydrant | 113,292 | 3.0% (3,354/113,292) | 5.5% (6,247/113,292) | 21.7% (24,550/113,292) | 107 | 2.8% (3/107) | 3.7% (4/107) | 12.1% (13/107) |
+| Blocked Crosswalk | 29,219 | 2.4% (698/29,219) | 4.0% (1,178/29,219) | 13.7% (4,016/29,219) | 43 | 4.7% (2/43) | 4.7% (2/43) | 11.6% (5/43) |
+| Blocked Sidewalk | 48,113 | 2.6% (1,264/48,113) | 4.4% (2,112/48,113) | 15.1% (7,242/48,113) | 30,852 | 91.3% (28,155/30,852) | 92.4% (28,518/30,852) | 99.6% (30,725/30,852) |
+| Posted Parking Sign Violation | 111,440 | 3.9% (4,384/111,440) | 6.5% (7,227/111,440) | 20.4% (22,770/111,440) | 199 | 6.0% (12/199) | 7.5% (15/199) | 25.1% (50/199) |
+| Double Parked Blocking Vehicle | 14,353 | 1.1% (156/14,353) | 1.6% (225/14,353) | 5.3% (759/14,353) | 8 | 0.00% (0/8) | 0.00% (0/8) | 12.5% (1/8) |
+| Parking Permit Improper Use | 18,855 | 3.2% (607/18,855) | 5.0% (951/18,855) | 15.0% (2,825/18,855) | 910 | 32.7% (298/910) | 56.3% (512/910) | 96.8% (881/910) |
+| All eight | 380,867 | 3.0% (11,368/380,867) | 5.1% (19,474/380,867) | 17.6% (67,113/380,867) | 32,150 | 88.6% (28,475/32,150) | 90.4% (29,056/32,150) | 98.5% (31,682/32,150) |
 
 ## S18 (Q5). G1, G2, N or C closings: how soon after logging
 
