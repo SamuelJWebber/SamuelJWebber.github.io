@@ -93,6 +93,15 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
   const li = ([t, x]) => `<li class="${t}"><span class="i">${icon(t)}</span><span>${esc(x)}</span></li>`;
   const btn = (k, id, label, cls = '', extra = '') => `<button class="btn small${cls ? ' ' + cls : ''}" type="button" data-fu="${k}" data-id="${esc(id)}"${extra}>${label}</button>`;
   const SEEN_WORD = { there: 'still there', gone: 'gone', unsure: "couldn't tell" };
+  // a record made before the closing it rests on changed (the city's replaced the rider's note, or the row or the
+  // rider's choice of it changed): said, so a draft is not taken for the finished record
+  function staleRecord(r, ev, rec) {
+    const c = rec && rec.closing; if (!c || !ev.closing) return '';
+    const key = String((r.city || {}).key || '');
+    if (c.src === 'rider' && ev.closing.src === 'city') return "it was a draft from your note of 311's message, and the city has now published its own closing";
+    if (c.src !== ev.closing.src || c.at !== ev.closing.at || String(c.key || '') !== key || c.match !== (ev.match || {}).kind) return "the city's closing, or the city row it rests on, has changed since";
+    return '';
+  }
   function panelHTML(r) {
     if (!r || r.kind === 'idling' || !R.isTracked(r)) return '';
     const ev = F.evaluate(r, ctx()); if (!ev) return '';
@@ -101,24 +110,29 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     h += `<ul class="checks">${ev.lines.map(li).join('')}</ul>`;
     // what 311 filed, when it differs from what was sent: only for the row the rider said is theirs
     if (ev.match && ev.match.kind === 'rider' && r.city) { const w = R.cityMismatch(r, r.city); if (w.length) h += `<ul class="checks">${w.map(t => li(['warn', t])).join('')}</ul>`; }
+    // a pick can be taken back (a wrong "This one is mine"): the choices come back
+    if (r.city && r.city.match === 'rider') h += `<div class="row">${btn('unpick', id, 'Not mine: show the choices again')}</div>`;
+    // a look at the spot is time-limited: its buttons come straight after the lines that say whether it would count
+    const look = [];
+    if (A.includes('photo')) look.push(btn('photo', id, 'Still there: take a photo', 'primary'));
+    if (A.includes('gone')) look.push(btn('gone', id, "It's gone"), btn('unsure', id, "Can't tell"));
+    if (look.length) h += `<div class="row">${look.join('')}</div>${ev.closing ? '' : `<p class="tip">${esc(F.LOOK_NOW)}</p>`}`;
     if (ev.id === 'ambiguous' || (ev.match && ev.match.kind === 'time-place')) h += candsHTML(r, ev);
     if (ev.record) {
-      const rec = f.record;
-      h += `<div class="row">${btn('record', id, 'Make the record', 'primary')}</div>`;
-      if (rec && rec.madeAt) h += `<p class="small muted">Record made ${esc(F.fmtAt(rec.madeAt))}${rec.grade ? `, strength: ${esc(rec.grade)}` : ''}${rec.textOnly ? ', text only' : ''}. Making it again keeps the covers you added.</p>`;
+      const rec = f.record, stale = rec && rec.madeAt ? staleRecord(r, ev, rec) : '';
+      h += `<div class="row">${btn('record', id, stale ? 'Make the record again' : 'Make the record', 'primary')}</div>`;
+      if (stale) h += `<div class="notice warn small" data-fu-stale>The record made ${esc(F.fmtAt(rec.madeAt))} is out of date: ${esc(stale)}. Make it again before you share it.</div>`;
+      else if (rec && rec.madeAt) h += `<p class="small muted">Record made ${esc(F.fmtAt(rec.madeAt))}${rec.grade ? `, strength: ${esc(rec.grade)}` : ''}${rec.textOnly ? ', text only' : ''}. Making it again keeps the covers you added.</p>`;
     }
     const looks = (r.rechecks || []).map((k, i) => ({ k, i })).filter(x => x.k && x.k.at);
-    if (looks.length) h += `<div class="fu-looks">${looks.map(({ k, i }) => `<figure>${k.thumb ? `<img src="${esc(k.thumb)}" alt="Later look">` : `<span class="ph">${esc(SEEN_WORD[F.seenOf(k)])}</span>`}<figcaption>${esc(F.fmtAt(k.at))} · ${esc(SEEN_WORD[F.seenOf(k)])}${k.photo ? ` ${btn('kphoto', id, 'Save', '', ` data-k="${i}"`)}` : ''}</figcaption></figure>`).join('')}</div>`;
+    if (looks.length) h += `<div class="fu-looks">${looks.map(({ k, i }) => `<figure>${k.thumb ? `<img src="${esc(k.thumb)}" alt="Later look">` : `<span class="ph">${esc(SEEN_WORD[F.seenOf(k)])}</span>`}<figcaption>${esc(F.fmtAt(k.at))} · ${esc(SEEN_WORD[F.seenOf(k)])}${k.photo ? ` ${btn('kphoto', id, 'Save photo', '', ` data-k="${i}"`)}` : ''}</figcaption></figure>`).join('')}</div>`;
     const cx = f.ctx && r.city && String(f.ctx.key) === String(r.city.key) ? f.ctx : null;
     if (cx) { const s = [F.precinctSentence(cx.precinct, r.city), F.sameMinuteSentence(cx.minute)].filter(Boolean); if (s.length) h += `<div class="fu-ctx"><h3>From the city's data</h3>${s.map(x => `<p>${esc(x)}</p>`).join('')}</div>`; }
     const row = [];
-    if (A.includes('photo')) row.push(btn('photo', id, 'Still there: take a photo', 'primary'));
-    if (A.includes('gone')) row.push(btn('gone', id, "It's gone"), btn('unsure', id, "Can't tell"));
     if (A.includes('check')) row.push(online() ? btn('check', id, "Look in the city's data") : btn('check', id, "Look in the city's data (needs a connection)", '', ' disabled'));
     if (A.includes('closed311') && formFor !== id) row.push(btn('closed311', id, "311 told me it's closed"));
     if (row.length) h += `<div class="row">${row.join('')}</div>`;
     if (formFor === id) h += closedFormHTML(r);
-    if (A.includes('photo')) h += `<p class="tip">${esc(F.AFTER_SEND)}</p>`;
     return h + '</div>';
   }
   function candsHTML(r, ev) {
@@ -128,7 +142,10 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
       const fact = [`${c.descriptor || 'Illegal parking'}, logged ${F.fmtAt(c.created)}${when ? ` (${when})` : ''}`, c.address ? R.titleCase(c.address) : '', c.m != null ? `${c.m} m from your report` : '', c.closed ? `closed ${F.fmtAt(c.closed)} ${F.closedAs(c.result, c.resolution)}` : 'not closed'].filter(Boolean).join('; ');
       return `<div class="fu-cand"><div><b>City row ${esc(c.key)}</b>: ${esc(fact)}.</div><div class="row">${btn('pick', r.id, 'This one is mine', '', ` data-key="${esc(c.key)}"`)}</div></div>`;
     };
-    return `<div class="fu-cands">${list.filter(Boolean).map(one).join('')}<p class="small">Compare with your 311 number on <a href="${STATUS_311}" target="_blank" rel="noopener">311's status page</a>: it shows the address and status 311 gave your complaint.</p></div>`;
+    const how = F.hasRef(r)
+      ? `Compare with your 311 number on <a href="${STATUS_311}" target="_blank" rel="noopener">311's status page</a>: it shows the address and status 311 gave your complaint.`
+      : `No 311 number on this report: compare the time, address and type with what you sent. If 311 texts you a number, paste it in the 311 number box above and check it on <a href="${STATUS_311}" target="_blank" rel="noopener">311's status page</a>.`;
+    return `<div class="fu-cands">${list.filter(Boolean).map(one).join('')}<p class="small" data-fu-how>${how}</p></div>`;
   }
   function closedFormHTML(r) {
     const opts = [...F.CONTRADICTED, ...F.DONE, 'Other'];
@@ -137,7 +154,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
       <label class="f" for="fu-cl-label">What it said<select id="fu-cl-label">${opts.map(o => `<option>${esc(o)}</option>`).join('')}</select></label>
       <label class="f" for="fu-cl-text">311's words, if you paste them (optional)<textarea id="fu-cl-text" rows="3"></textarea></label>
       <p class="tip">Kept as your note, and marked so everywhere, until the city publishes its own closing time, which then replaces it.</p>
-      <div class="row">${btn('closed311-save', r.id, 'Save', 'primary')}${btn('closed311-cancel', r.id, 'Cancel')}</div></div>`;
+      <div class="row">${btn('closed311-save', r.id, 'Save the closing', 'primary')}${btn('closed311-cancel', r.id, 'Cancel')}</div></div>`;
   }
   // the chip on a report in the list
   function chipHTML(r) {
@@ -172,8 +189,12 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     F.applyCheck(r2, rows, now()); settleOutcome(r2);
     await D.store.save(r2); return true;
   }
-  // only a city row the rider said is theirs may fill in "What happened"
-  function settleOutcome(r) { const c = r.city; if (c && (c.match === 'rider' || c.match === 'sr') && c.closed && (!r.outcome || r.outcome === 'Waiting') && (D.outcomes || []).includes(c.result)) r.outcome = c.result; }
+  // only a city row the rider said is theirs may fill in "What happened"; what it filled in is noted, so taking the
+  // pick back can undo it (and nothing the rider chose themselves)
+  function settleOutcome(r) {
+    const c = r.city; if (!(c && (c.match === 'rider' || c.match === 'sr') && c.closed && (!r.outcome || r.outcome === 'Waiting') && (D.outcomes || []).includes(c.result))) return;
+    r.outcome = c.result; r.follow = r.follow && typeof r.follow === 'object' ? r.follow : { v: F.VERSION }; r.follow.outcomeSet = c.result;
+  }
   async function autoCheck() {
     if (checking || !online()) return; checking = true; let changed = false;
     try {
@@ -270,6 +291,11 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (k === 'dismiss') { const r = D.store.get(id); if (r) { r.follow = r.follow && typeof r.follow === 'object' ? r.follow : { v: F.VERSION }; r.follow.dismissed = new Date(now()).toISOString(); await D.store.save(r); } offer(true); return; }
     if (k === 'check') { b.disabled = true; b.textContent = 'Looking…'; const ok = await checkOne(id); if (!ok) D.toast("Couldn't reach NYC Open Data."); D.redraw(); return; }
     if (k === 'pick') { const r = D.store.get(id); if (r && F.choose(r, b.dataset.key)) { settleOutcome(r); await D.store.save(r); D.toast('Saved as yours'); } D.redraw(); return; }
+    if (k === 'unpick') {
+      const r = D.store.get(id);
+      if (r && F.unchoose(r)) { if (r.follow.outcomeSet && r.outcome === r.follow.outcomeSet) r.outcome = 'Waiting'; delete r.follow.outcomeSet; await D.store.save(r); D.toast('Taken back: pick again, or none'); }
+      D.redraw(); return;
+    }
     if (k === 'closed311') { formFor = id; D.redraw(); return; }
     if (k === 'closed311-cancel') { formFor = ''; D.redraw(); return; }
     if (k === 'closed311-save') {
@@ -493,7 +519,8 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (job !== my || seq !== makeSeq) return; // closed, or made again since (a tick or untick while this one was made)
     const r2 = D.store.get(my.id); if (!r2) return;
     r2.follow = r2.follow && typeof r2.follow === 'object' ? r2.follow : { v: F.VERSION };
-    r2.follow.record = { madeAt: madeAt.toISOString(), look: my.k.at, withRef: my.withRef, covers: { first: my.rider.first, second: my.rider.second }, reads: my.reads, firstPhoto: !!my.pics.first.blob, textOnly: !imgs.first && !imgs.second, why: my.fail || '', left: { first: g.first.why, second: g.second.why }, grade: facts.grade, hashes, app: D.appVersion || '' };
+    const ev2 = F.evaluate(r2, ctx()), cl2 = ev2 && ev2.closing; // what the record rests on, to tell later when it is out of date
+    r2.follow.record = { madeAt: madeAt.toISOString(), closing: cl2 ? { src: cl2.src, at: cl2.at, key: String((r2.city || {}).key || ''), match: (ev2.match || {}).kind || '' } : null, look: my.k.at, withRef: my.withRef, covers: { first: my.rider.first, second: my.rider.second }, reads: my.reads, firstPhoto: !!my.pics.first.blob, textOnly: !imgs.first && !imgs.second, why: my.fail || '', left: { first: g.first.why, second: g.second.why }, grade: facts.grade, hashes, app: D.appVersion || '' };
     await D.store.save(r2);
     if (job !== my || seq !== makeSeq) return;
     my.times.make = Math.round(performance.now() - t0);

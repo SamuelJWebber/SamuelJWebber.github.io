@@ -122,6 +122,10 @@
   const minsBetween = (a, b) => (ms(b) - ms(a)) / 60e3;
   const sentMs = r => ms(r.sentAt || r.createdAt);
 
+  // a rider who never got a 311 number (the text went, nobody answered) is never told to compare with one
+  const hasRef = r => !!String(r && r.ref || '').trim();
+  const NO_REF = "If 311 texts you a number, paste it in the 311 number box above and check it on 311's status page.";
+
   // ---------- places ----------
   const num = x => (x == null || x === '' || !isFinite(+x) ? null : +x);
   const hasPt = p => !!p && num(p.lat) != null && num(p.lon) != null;
@@ -189,6 +193,13 @@
     const c = (follow(r).cands || []).find(x => String(x.key) === String(key)) || (r.city && String(r.city.key) === String(key) ? r.city : null);
     if (!c) return false;
     ensure(r).pick = String(key); r.city = { ...c, match: 'rider' };
+    return true;
+  }
+  // the rider takes a pick back (a wrong "This one is mine"): the candidates are offered again, as before the pick
+  function unchoose(r) {
+    if (!(r.city && r.city.match === 'rider')) return false;
+    const f = ensure(r), cands = f.cands || []; delete f.pick;
+    if (cands.length === 1) r.city = { ...cands[0], match: 'time-place' }; else delete r.city;
     return true;
   }
   function minsAfterSend(r, c) { const v = minsBetween(sentMs(r), c.created); return isFinite(v) ? Math.round(v * 10) / 10 : null; }
@@ -281,7 +292,7 @@
     }
     if (!hasPt(r)) {
       ev.id = 'no-point'; ev.title = 'No GPS point';
-      say('warn', "This report has no GPS point, so the app cannot find it in the city's data, which it matches by time and place. Compare it on 311's status page with your 311 number.");
+      say('warn', `This report has no GPS point, so the app cannot find it in the city's data, which it matches by time and place. ${hasRef(r) ? "Check your 311 number on 311's status page instead." : NO_REF}`);
       return ev;
     }
     const match = ev.match = matchOf(r), closing = ev.closing = closingOf(r), c = r.city;
@@ -290,7 +301,7 @@
     if (!closing) {
       if (match.kind === 'ambiguous') {
         ev.id = 'ambiguous'; ev.title = 'Which complaint is yours?';
-        say('warn', `The city logged ${match.n} illegal-parking complaints within ${CITY.radiusM} m of here in the hours after you sent this. 311 numbers are not in the city's data, so the app cannot tell which is yours. Look up your 311 number on 311's status page and compare the address and status, then pick yours below.`);
+        say('warn', `The city logged ${match.n} illegal-parking complaints within ${CITY.radiusM} m of here in the hours after you sent this. 311 numbers are not in the city's data, so the app cannot tell which is yours. ${hasRef(r) ? "Look up your 311 number on 311's status page, compare its address and status, then pick yours below." : 'There is no 311 number on this report: compare the time, address and type below with what you sent, and pick one only if you are sure.'} If none is yours, pick none of them.`);
         ev.actions.push('pick'); return withActions(ev, r, null);
       }
       if (match.kind === 'none') {
@@ -298,18 +309,20 @@
           ev.id = 'never-published'; ev.tone = 'bad'; ev.title = '311 never published it';
           const days = [...new Set(cs.map(x => fmtDay(x.at)))];
           say('bad', `The city's data was looked at on ${days.length} different days (${days.join(', ')}), the last ${fmtMin(minsBetween(s, last.at))} after you sent it, and holds no illegal-parking complaint of any kind within ${CITY.radiusM} m of here in the 6 hours after.`);
-          say('warn', "That can mean 311 did not file it as a service request, filed it at another place or time, or it was never sent. Look up your 311 number on 311's status page: if it shows an address and a status, compare them; if it shows nothing, the number may be mistyped.");
+          say('warn', `That can mean 311 did not file it as a service request, filed it at another place or time, or it was never sent. ${hasRef(r) ? "Look up your 311 number on 311's status page: if it shows an address and a status, compare them; if it shows nothing, the number may be mistyped." : `With no 311 number on this report the app cannot tell which. ${NO_REF}`}`);
           return withActions(ev, r, null);
         }
         const nextAt = nextCheckAt(r, now);
         if (!last || now < s + CITY.firstH * 36e5) {
           ev.id = 'wait-city'; ev.title = 'Waiting for the city to publish it';
-          say('warn', `Sent ${ago} ago. The city publishes complaints once a day, about a day behind, so it will not be there before ${fmtAt(s + CITY.firstH * 36e5)}. The app looks then.`);
+          say('warn', now < s + CITY.firstH * 36e5
+            ? `Sent ${ago} ago. The city publishes complaints once a day, about a day behind, so it cannot be there before ${fmtAt(s + CITY.firstH * 36e5)}. Open My reports after that and the app looks it up.`
+            : `Sent ${ago} ago. Not looked up in the city's data yet: open My reports with a connection and the app looks it up.`);
         } else {
           ev.id = 'not-yet'; ev.title = 'Not in the city\'s data yet';
           say('warn', `Not in the city's data when looked at ${fmtAt(last.at)}. It is published once a day, about a day behind${nextAt ? `: the app looks again after ${fmtAt(nextAt)}` : ''}.`);
         }
-        if (!String(r.ref || '').trim()) say('warn', "Paste your 311 number when you have it: on 311's status page it shows the address and status to compare with the city's row.");
+        if (!hasRef(r)) say('warn', "If 311 texts you a number, paste it in the 311 number box above: 311's status page shows its address and status, to compare with the city's row.");
         return withActions(ev, r, null);
       }
       // matched, not closed
@@ -318,7 +331,7 @@
       say('warn', `NYPD had not closed it in the city's data${last ? ` as looked at ${fmtAt(last.at)}` : ''}. The data runs about a day behind.`);
       const seenAfter = looksOf(r).filter(x => x.seen === 'there' && x.at > ms(c.created));
       if (seenAfter.length) { const x = seenAfter[seenAfter.length - 1]; say('ok', `Your look at ${fmtAt(x.at)} saw the car ${fmtMin(minsBetween(c.created, x.at))} after 311 logged it.`); }
-      else if (minsBetween(s, now) <= OFFER.hours * 60) say('warn', `A photo now would show the car ${fmtMin(minsBetween(c.created, now))} after 311 logged it.`);
+      else if (minsBetween(s, now) <= OFFER.hours * 60) say('warn', `A photo from the same spot now would show it ${fmtMin(minsBetween(c.created, now))} after 311 logged it.`);
       return withActions(ev, r, null);
     }
     // a closing is known: the city's, or the one the rider entered
@@ -334,11 +347,11 @@
     if (kind === 'done') { ev.id = 'closed-done'; ev.tone = 'ok'; ev.title = `Closed: ${closing.label}`; say('ok', `NYPD's closing says it acted (${closing.label.toLowerCase()}). Nothing for a later photo to prove.`); return draftCheck(); }
     if (kind === 'unclear') { ev.id = 'closed-unclear'; ev.title = `Closed: ${closing.label}`; say('warn', UNCLEAR_WHY[closing.label] || UNCLEAR_WHY.Other); return draftCheck(); }
     const d = decide(r, closing), sinceClose = minsBetween(closing.at, now), worth = sinceClose <= AFTER.maxMin;
-    const photoNow = worth ? `A photo now, ${fmtMin(sinceClose)} after the closing, would still count.` : `It is now ${fmtMin(sinceClose)} after the closing. A photo now would show the spot today, not at the closing: over ${AFTER.maxMin / 60} hours the car could have left and come back, so the app makes no record from it.`;
+    const photoNow = worth ? `A photo from the same spot now, ${fmtMin(sinceClose)} after the closing, would still count.` : `It is now ${fmtMin(sinceClose)} after the closing. A photo now would show the spot today, not at the closing: over ${AFTER.maxMin / 60} hours the car could have left and come back, so the app makes no record from it.`;
     ev.worth = worth;
     if (d.pick) {
       ev.id = 'ready'; ev.tone = 'bad'; ev.title = 'Closed, and still there'; ev.record = true; ev.look = d.pick;
-      say('bad', lookLine(r, d.pick, closing));
+      say('ok', lookLine(r, d.pick, closing)); // a tick: the photo counts (the title says what it means, in red)
       ev.headline = headline(r, ev);
       ev.actions.push('record');
       return draftCheck();
@@ -348,7 +361,7 @@
       const later = inWin.find(x => x.seen === 'there' && x.at > d.firstGone.at);
       if (later) { ev.id = 'came-back'; ev.title = 'Gone, then there again'; say('warn', `You saw the spot empty ${fmtAt(d.firstGone.at)} and the car there ${fmtAt(later.at)}. It may have left and come back, so the app makes no record.`); return ev; }
       ev.id = 'gone-after'; ev.tone = 'ok'; ev.title = 'Gone after the closing';
-      say('ok', `You looked ${fmtAt(d.firstGone.at)}, ${fmtMin(d.firstGone.afterMin)} after the closing, and the car was gone. That agrees with the city's closing; there is no record to make. It still counts in your re-checks.`);
+      say('ok', `You looked ${fmtAt(d.firstGone.at)}, ${fmtMin(d.firstGone.afterMin)} after the closing, and the car was gone. That does not go against the city's closing, so there is no record to make. It still counts in your re-checks.`);
       return ev;
     }
     const there = inWin.filter(x => x.seen === 'there');
@@ -387,16 +400,17 @@
   function withActions(ev, r, closing) {
     const s = sentMs(r), open = !closing && minsBetween(s, ev.now) <= OFFER.hours * 60;
     if ((closing && ev.worth) || open) { if (!ev.actions.includes('photo')) ev.actions.push('photo'); ev.actions.push('gone'); }
-    if (R.isSent(r) && hasPt(r) && !['never-published'].includes(ev.id)) ev.actions.push('check');
+    // no look-up before the city can have it (20 hours): it would only spend a request and find nothing
+    if (R.isSent(r) && hasPt(r) && !['never-published'].includes(ev.id) && (closing || ev.now >= s + CITY.firstH * 36e5)) ev.actions.push('check');
     if (R.isSent(r) && !closing) ev.actions.push('closed311');
     return ev;
   }
   const precinctName = p => { const n = String(p || '').match(/\d+/); if (!n) return ''; const v = +n[0], t = v % 100 >= 11 && v % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[v % 10] || 'th'); return `the ${v}${t} Precinct`; };
   function matchLine(m) {
     const c = m.cand, at = `${m.mins != null ? `${fmtMin(Math.abs(m.mins))} ${m.mins < 0 ? 'before' : 'after'} you sent it` : 'near the time you sent it'}${m.m != null ? `, ${m.m} m away` : ''}`;
-    if (m.n == null) return `Possible match, not confirmed: city row ${c.key}, the nearest illegal-parking complaint in time (looked up by an older version of the app). Compare it with your 311 number on 311's status page.`;
-    if (m.strong) return `Possible match, not confirmed: city row ${c.key} is the only illegal-parking complaint the city logged within ${CITY.radiusM} m in that time, ${at}. 311 numbers are not in the city's data; compare it on 311's status page.`;
-    return `Possible match, not confirmed: city row ${c.key}, the only illegal-parking complaint within ${CITY.radiusM} m in that time, logged ${at}. Compare it with your 311 number on 311's status page.`;
+    if (m.n == null) return `Possible match, not confirmed: city row ${c.key}, the nearest illegal-parking complaint in time (looked up by an older version of the app).`;
+    if (m.strong) return `Possible match, not confirmed: city row ${c.key} is the only illegal-parking complaint the city logged within ${CITY.radiusM} m in that time, ${at}. 311 numbers are not in the city's data, so it cannot be certain.`;
+    return `Possible match, not confirmed: city row ${c.key}, the only illegal-parking complaint within ${CITY.radiusM} m in that time, logged ${at}.`;
   }
   function lookLine(r, x, closing) {
     const plate = x.plate === 'same' ? 'the same plate read' : x.plate === 'unread' ? 'the plate could not be read in it' : x.plate === 'nofirst' ? 'no plate on the report to compare' : '';
@@ -585,7 +599,7 @@
     const who = precinctName(c && c.precinct) || 'this precinct';
     const med = p.median === '180+' ? '3 hours or more' : p.median === '0-4' ? 'under 5 minutes' : p.median ? `between ${p.median.replace('-', ' and ')} minutes` : '';
     const top = (p.phrases || []).slice(0, 4).map(([ph, n], i) => `${pct(n, p.total)}% ${i ? '' : 'closed '}${ph ? `as "${ph}"` : 'with no closing words'}`).join(', ');
-    return `In the 12 months before, ${who} closed ${p.total.toLocaleString('en-US')} "${c.descriptor}" complaints: ${pct(p.f5, p.total)}% within 5 minutes of 311 logging them${med ? `, and the middle one took ${med}` : ''}${top ? `; ${top}` : ''}. (NYC Open Data)`;
+    return `In the last 12 months, ${who} closed ${p.total.toLocaleString('en-US')} "${c.descriptor}" complaints: ${pct(p.f5, p.total)}% within 5 minutes of 311 logging them${med ? `, and the middle one took ${med}` : ''}${top ? `; ${top}` : ''}. (NYC Open Data)`;
   }
   // the illegal-parking complaints in the same precinct whose closing was entered within 60 seconds of this one's
   function sameMinuteQueryUrl(c) {
@@ -628,7 +642,9 @@
   }
   // the rider is standing on the block: no borough, so the line stays short above the camera
   const offerLine = o => `${placeBlock({ ...o.r, borough: '' })}: you reported a car here ${fmtMin(o.agoMin)} ago. Still there?`;
-  const AFTER_SEND = "If NYPD closes it as gone, a photo from this same spot when you pass again is the proof: the app offers one when you are back here.";
+  const AFTER_SEND = 'If you pass this spot again within a day, the app offers a quick photo. If NYPD then closes the complaint saying nothing was there, a photo taken after the closing can show a car still there.';
+  // under the look buttons while no closing is known: why a look now can count
+  const LOOK_NOW = "NYPD often closes a complaint within hours, but the city's data shows the closing about a day later. A photo, or \"It's gone\", from this spot now counts if it turns out to be after the closing.";
 
   // ---------- counting: records, and every later look after a closing (still there, gone, could not tell) ----------
   function tally(reports, ctx = {}) {
@@ -655,7 +671,7 @@
   function summaryLine(reports, ctx = {}) {
     const t = tally(reports, ctx), out = [];
     if (!t.sent) return { tone: 'warn', empty: true, text: "No report has gone to 311 yet. Once one has, this page follows it: when NYPD closes it, the city's time and words appear here, and a look at the same spot afterwards shows whether the car was still there." };
-    if (t.ready) out.push(`${plural(t.ready, 'report', 'reports')}: NYPD closed it as gone or no action, and your later photo shows the car still there.`);
+    if (t.ready) out.push(`${plural(t.ready, 'report', 'reports')} closed by NYPD with no ticket, and a car still there in your photo after the closing.`);
     const n = t.looks.there + t.looks.gone + t.looks.unsure;
     if (n) out.push(`${plural(n, 're-check', 're-checks')} within ${AFTER.maxMin / 60} hours after a closing: ${[t.looks.there && `${t.looks.there} still there`, t.looks.gone && `${t.looks.gone} gone`, t.looks.unsure && `${t.looks.unsure} could not tell`].filter(Boolean).join(', ')}.`);
     if (t.choose) out.push(`${plural(t.choose, 'report needs', 'reports need')} you to pick its city row.`);
@@ -705,10 +721,10 @@
 
   const api = { FORMAT, VERSION, CITY, MATCH, SPOT, AFTER, OFFER, CLOCK, EXIF_AGREE_S, RIDER_DIFF_MIN, CONTRADICTED, DONE, UNCLEAR_WHY, SEEN,
     labelKind, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, photoGate, leftOutText, HIDING, hidingWarning, TICK, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
-    checksOf, candidates, applyCheck, choose, matchOf, neverPublished, closingOf, riderClosed, nextCheckAt, dueForCheck, queryUrl,
+    checksOf, candidates, applyCheck, choose, unchoose, matchOf, neverPublished, closingOf, riderClosed, nextCheckAt, dueForCheck, queryUrl,
     decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
     precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence,
-    offerFor, nearbyOffer, offerLine, AFTER_SEND, tally, summaryLine, poolRow, poolCSV, POOL_COLS, distBand, accBand };
+    offerFor, nearbyOffer, offerLine, AFTER_SEND, LOOK_NOW, NO_REF, hasRef, tally, summaryLine, poolRow, poolCSV, POOL_COLS, distBand, accBand };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTFollow = api;
 })(typeof self !== 'undefined' ? self : this);
