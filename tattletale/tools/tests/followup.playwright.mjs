@@ -485,7 +485,7 @@ try {
       await page.waitForFunction(() => (store.get('fuM').follow || {}).ctx, null, { timeout: 15000 });
       await openReport(page, 'fuM'); const t2 = await panelText(page, 'fuM');
       assert.match(t2, /closed 1,000 "Blocked Bike Lane" complaints: 41% within 5 minutes of 311 logging them/);
-      assert.match(t2, /entered within 60 seconds of 3 other illegal-parking complaints in the same precinct, at 3 addresses up to [\d.]+ (m|km) from this one\. \(NYC Open Data\)/);
+      assert.match(t2, /entered within 60 seconds of 3 other illegal-parking complaints in the same precinct, at 3 addresses up to [\d.]+ (m|km) from this one\. For comparison, of NYPD's closings with no ticket of the kinds of complaint this app sends, logged December 2025 to November 2026, about 15 in 100 had two or more others entered within 60 seconds in their precinct\. \(NYC Open Data\)/);
       await shot(page, 'city-replaces-draft', card('fuM'));
     });
     await step('the record made: its strength with every reason, the three lines, and a rider\'s cover added and undone', async () => {

@@ -630,9 +630,18 @@ test('context from the city\'s data: the precinct\'s closings and the closings e
     { unique_key: '3', intersection_street_1: 'BOWERY', intersection_street_2: 'GRAND STREET', latitude: '40.71830', longitude: '-73.99360' },
   ], c);
   assert.deepEqual(s, { others: 3, addresses: 2, maxM: 617 });
-  assert.equal(F.sameMinuteSentence(s), "NYPD's closing of this complaint was entered within 60 seconds of 3 other illegal-parking complaints in the same precinct, at 2 addresses up to 617 m from this one. (NYC Open Data)");
-  assert.equal(F.sameMinuteSentence({ others: 6, addresses: 6, maxM: 2140 }), "NYPD's closing of this complaint was entered within 60 seconds of 6 other illegal-parking complaints in the same precinct, at 6 addresses up to 2.1 km from this one. (NYC Open Data)");
-  assert.match(F.sameMinuteSentence({ others: 0, addresses: 0, maxM: null }), /^No other illegal-parking complaint/);
+  // every sentence carries how common it is (study table S19), so a shared minute does not read as unusual
+  const BASE = "For comparison, of NYPD's closings with no ticket of the kinds of complaint this app sends, logged December 2025 to November 2026,";
+  assert.equal(F.sameMinuteSentence(s), `NYPD's closing of this complaint was entered within 60 seconds of 3 other illegal-parking complaints in the same precinct, at 2 addresses up to 617 m from this one. ${BASE} about 15 in 100 had two or more others entered within 60 seconds in their precinct. (NYC Open Data)`);
+  assert.equal(F.sameMinuteSentence({ others: 6, addresses: 6, maxM: 2140 }), `NYPD's closing of this complaint was entered within 60 seconds of 6 other illegal-parking complaints in the same precinct, at 6 addresses up to 2.1 km from this one. ${BASE} about 4 in 100 had four or more others entered within 60 seconds in their precinct. (NYC Open Data)`);
+  assert.equal(F.sameMinuteSentence({ others: 1, addresses: 1, maxM: 80 }), `NYPD's closing of this complaint was entered within 60 seconds of 1 other illegal-parking complaint in the same precinct, at 1 address up to 80 m from this one. ${BASE} about 4 in 10 had at least one other entered within 60 seconds in their precinct. (NYC Open Data)`);
+  assert.match(F.sameMinuteSentence({ others: 2, addresses: 2, maxM: 80 }), /about 15 in 100 had two or more others/);
+  assert.match(F.sameMinuteSentence({ others: 4, addresses: 4, maxM: 80 }), /about 4 in 100 had four or more others/);
+  assert.equal(F.sameMinuteSentence({ others: 0, addresses: 0, maxM: null }), `No other illegal-parking complaint in this precinct had its closing entered within 60 seconds of this one. ${BASE} about 6 in 10 had no other closing entered within 60 seconds in their precinct. (NYC Open Data)`);
+  // the figures are S19's counts, and its four bins add up to its total
+  const S = F.SAME_MINUTE; assert.deepEqual([S.of, S.none, S.one, S.twoThree, S.fourUp], [413606, 256934, 93395, 48349, 14928]);
+  assert.equal(S.none + S.one + S.twoThree + S.fourUp, S.of);
+  assert.doesNotMatch(F.sameMinuteSentence(s) + F.sameMinuteSentence({ others: 0 }), /officer|nobody came|did not come|unusual|suspicious/i);
   assert.equal(F.precinctQueryUrl({ precinct: "O'Brien", descriptor: 'x' }, after(1)).includes(encodeURIComponent("'O''Brien'")), true, 'quotes are escaped');
   assert.equal(F.parsePrecinct([]).total, 0); assert.equal(F.precinctSentence(F.parsePrecinct([]), c), '');
 });
