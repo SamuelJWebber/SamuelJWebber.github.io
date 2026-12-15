@@ -17,8 +17,8 @@ to 2026-11-30. "The eight" are the kinds of complaint the app files. Shares are 
    (4,178), under 5 minutes 2.1% (11,684). Under 5 minutes by kind: double parked blocking a vehicle 0.34% (62 of
    18,172), hydrant 0.48% (844 of 175,146), bike lane 1.6% (312 of 19,883), sidewalk 8.7% (7,879 of 90,691).
    27.7% (154,672) took 3 hours or more; the middle one took 88 minutes.
-2. **Two thirds of those under 5 minutes (7,633 of 11,684) are within 100 m of seven police station houses**:
-   23.5% of closings there (of 32,451); elsewhere 0.77% (4,029 of 522,635), 0.68% without the 77 busiest places.
+2. **Nearly two thirds of those under 5 minutes (65.3%, 7,633 of 11,684) are within 100 m of seven police
+   station houses**: 23.5% of closings there (of 32,451); elsewhere 0.77% (4,029 of 522,635), 0.68% without the 77 busiest places.
 3. **"Police responded" entered soon after logging, away from station houses: within 1 minute 0.06%** (285 of
    514,327, in 53 of 77 precincts), **within 2 minutes 0.19%** (970, in 71), within 5 minutes 0.74% (3,782, in 76).
    It cannot show that nobody came.
@@ -85,6 +85,10 @@ coded here; the 2026 rows against the server's bands. No difference in any of th
 - **Deviation 1** (2026-12-15, before any number was seen; cbc5d69, before the first request): rows and grouped
   tables fetched on 12-15, not 12-10. Reason: the 12-10 download stopped part-way; one snapshot of one day.
 - **Reading 3** (2026-12-15, about 14:00, before the code ran on any real row; 0cf1fc0 at 13:59:32): nine points.
+  By the files' times on disk, it was committed 3 to 6 minutes after the server's first three files had arrived
+  (the window's count 13:53:42, the check by descriptor 13:54:20, the yearly bands that S5 is computed from
+  13:56:42) and a minute before the texts file for S8 (14:00:39): no table had been computed from them (the first
+  analysis output folder was made at 13:59:46), but that no number in them had been seen cannot be shown.
 - **Deviation 3** (2026-12-15, 14:07, before any row was fetched; 1a8cc1d at 14:07:11): the rows were fetched one
   month of logging at a time, not paged across the year. Reason: the year-wide page (request 06) got no byte in 300
   seconds. Same rows, same limits; the total equals the server's count.

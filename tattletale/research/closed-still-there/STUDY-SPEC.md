@@ -288,3 +288,9 @@ one added so that both now fail. This changed the test only.
   afterwards, not in the spec" as section 5 requires: S17 split by place (the seven listed station houses against
   the street) and S14 against chance (the batch rule on closing times moved at random). They are computed by
   `afterwards.py` and change no table above.
+
+## Note of 2026-12-15 on when Reading 3 was committed (after the same review; dated by the commit that adds it)
+By the files' times on disk, Reading 3 (0cf1fc0, 13:59:32) was committed 3 to 6 minutes after the server's first
+three files had arrived (the window's count 13:53:42, the check by descriptor 13:54:20, the yearly bands that S5 is
+computed from 13:56:42) and a minute before the texts file for S8 (14:00:39): no table had been computed from them
+(the first analysis output folder was made at 13:59:46), but that no number in them had been seen cannot be shown.
