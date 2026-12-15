@@ -74,6 +74,24 @@ rows, 75 checks), `second_way.py`. Both self-tests pass: fixture-proven. Raw row
 To reproduce: `python soda.py WORKDIR count count-before`, `check`, `years`, `texts`, `doi`, `rows-months`,
 `count count-after`; then `python analyze.py WORKDIR ../../geo/station-houses.json`.
 
+## How to read the tables
+- **W12**: complaints logged 2025-12-01 to 2026-11-30. **All eight**: the eight descriptors the app files (blocked
+  bike lane, double parked blocking traffic, blocked hydrant, blocked crosswalk, blocked sidewalk, posted parking
+  sign violation, double parked blocking vehicle, parking permit improper use).
+- **Codes** are this study's names for the city's closing texts, by the words each text holds: **T** "issued a
+  summons"; **A** "made an arrest"; **W** "tow truck"; **C** "the condition was corrected without the need to issue
+  a summons or effect an arrest"; **G1** "observed no criminal violation upon their arrival"; **G2** "with the
+  information available observed no evidence of a criminal violation at that time"; **N** "police action was not
+  necessary"; **J** not under NYPD's jurisdiction; **R** "provided additional information below"; **P** "a report
+  was prepared"; **E** "unable to gain entry"; **X** any other text; **0** no text. The spec calls G1, G2, N and C
+  "contradicted labels" and G1, G2, N "gone or no action"; those are the spec's names, not the city's words. None
+  of the four texts says the car had gone, and illegal parking is not a crime.
+- **Visit text**: the closing text holds "responded to the complaint". **Place**: the published coordinates
+  rounded to 5 decimals. **Station house**: within 100 m of one of seven listed station houses; **street**: has a
+  place and is not at one of them.
+- A cell "2.1 (11,684)" is a share in percent and its count; the denominator is the "closed" column of the row
+  unless the heading names another. "Under X" is fewer than 60 X seconds from the logging time to the closing time.
+
 ## Requests made on 2026-12-15 (all to data.cityofnewyork.us, one at a time, at least 4 s apart)
 
 | no. | time (UTC) | what | status | bytes | note |
