@@ -149,12 +149,14 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     return `<div class="fu-cands">${list.filter(Boolean).map(one).join('')}<p class="small" data-fu-how>${how}</p></div>`;
   }
   function closedFormHTML(r) {
+    // nothing chosen for the rider: the time starts empty and the list on "Choose..." (Save says what is missing)
     const opts = [...F.NO_TICKET, ...F.DONE, 'Other'];
     return `<div class="fu-form" data-fu-form="${esc(r.id)}">
-      <label class="f" for="fu-cl-at">When 311's message said it was closed (New York time)<input type="datetime-local" id="fu-cl-at" value="${esc(R.toLocalInput(new Date(now())).slice(0, 16))}"></label>
-      <label class="f" for="fu-cl-label">What it said<select id="fu-cl-label">${opts.map(o => `<option>${esc(o)}</option>`).join('')}</select></label>
+      <label class="f" for="fu-cl-at">When 311's message said it was closed (New York time)<input type="datetime-local" id="fu-cl-at" value=""></label>
+      <label class="f" for="fu-cl-label">What it said<select id="fu-cl-label"><option value="" selected>Choose...</option>${opts.map(o => `<option>${esc(o)}</option>`).join('')}</select></label>
       <label class="f" for="fu-cl-text">311's words, if you paste them (optional)<textarea id="fu-cl-text" rows="3"></textarea></label>
       <p class="tip">Kept as your note, and marked so everywhere, until the city publishes its own closing time, which then replaces it.</p>
+      <p class="notice warn small" id="fu-cl-why" role="status" hidden></p>
       <div class="row">${btn('closed311-save', r.id, 'Save the closing', 'primary')}${btn('closed311-cancel', r.id, 'Cancel')}</div></div>`;
   }
   // the chip on a report in the list
@@ -302,9 +304,10 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (k === 'closed311') { formFor = id; D.redraw(); return; }
     if (k === 'closed311-cancel') { formFor = ''; D.redraw(); return; }
     if (k === 'closed311-save') {
-      const r = D.store.get(id), at = ($('#fu-cl-at') || {}).value || '', text = (($('#fu-cl-text') || {}).value || '').trim(), pick = ($('#fu-cl-label') || {}).value || 'Other';
-      const fromText = text ? R.bucket(text, 'Closed') : '';
-      if (!r || !F.riderClosed(r, at, text, fromText && fromText !== 'Other' ? fromText : pick, now())) { D.toast('Enter when 311 said it was closed.'); return; }
+      const r = D.store.get(id), at = ($('#fu-cl-at') || {}).value || '', text = (($('#fu-cl-text') || {}).value || '').trim(), pick = ($('#fu-cl-label') || {}).value || '';
+      const why = F.riderClosedWhy(at, text, pick);
+      if (why) { D.toast(F.RIDER_CLOSED_WHY[why]); const p = $('#fu-cl-why'); if (p) { p.textContent = F.RIDER_CLOSED_WHY[why]; p.hidden = false; } return; }
+      if (!r || !F.riderClosed(r, at, text, pick, now())) return;
       await D.store.save(r); formFor = ''; D.toast('Saved as your note of 311\'s message'); D.redraw(); return;
     }
     if (k === 'kphoto') { const r = D.store.get(id), x = r && (r.rechecks || [])[+b.dataset.k]; if (x && x.photo) D.savePhoto(x.photo, D.photoName(r, `-recheck${+b.dataset.k + 1}`)); return; }

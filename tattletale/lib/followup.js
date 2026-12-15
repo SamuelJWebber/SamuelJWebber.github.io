@@ -245,12 +245,21 @@
     return null;
   }
   // a rider's note of 311's closing message: the time they entered (New York time) and, if pasted, 311's words.
-  // The label is written as today's label.
+  // The label is written as today's label. Nothing is invented: 311's words when the app recognises them, else the
+  // kind the rider chose, else "Other" for words it cannot sort (no record is made from "Other"). With no time, or
+  // neither a kind nor words, nothing is saved. -> '' when saved, else why not: 'time' | 'kind'
+  function riderClosedWhy(at, text, result) {
+    if (!isFinite(ms(String(at || '').slice(0, 19)))) return 'time';
+    return String(text || '').trim() || String(result || '').trim() ? '' : 'kind';
+  }
   function riderClosed(r, at, text, result, enteredAt) {
-    const local = String(at || '').slice(0, 19); if (!isFinite(ms(local))) return false;
-    ensure(r).riderClosed = { at: local, text: String(text || '').slice(0, 1000), result: R.labelOf(result || (text ? R.bucket(text, 'Closed') : R.NO_CRIME)), enteredAt: iso(enteredAt || Date.now()) };
+    if (riderClosedWhy(at, text, result)) return false;
+    const local = String(at).slice(0, 19), words = String(text || '').trim().slice(0, 1000), fromText = words ? R.bucket(words, 'Closed') : '';
+    const label = fromText && fromText !== 'Other' ? fromText : String(result || '').trim() || 'Other';
+    ensure(r).riderClosed = { at: local, text: words, result: R.labelOf(label), enteredAt: iso(enteredAt || Date.now()) };
     return true;
   }
+  const RIDER_CLOSED_WHY = { time: "Enter when 311's message said it was closed.", kind: "Choose what 311's message said, or paste its words." };
 
   // ---------- when to look at the city's table ----------
   function nextCheckAt(r, now) {
@@ -786,7 +795,7 @@
 
   const api = { FORMAT, VERSION, CITY, MATCH, SPOT, AFTER, OFFER, CLOCK, EXIF_AGREE_S, RIDER_DIFF_MIN, NO_TICKET, DONE, UNCLEAR_WHY, SEEN,
     labelKind, atOdds, PHRASES, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, photoGate, readBoxOf, GATE_WHY, leftOutText, HIDING, hidingWarning, TICK, SLOW, coverStatus, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
-    checksOf, candidates, applyCheck, choose, unchoose, matchOf, neverPublished, closingOf, riderClosed, nextCheckAt, dueForCheck, queryUrl,
+    checksOf, candidates, applyCheck, choose, unchoose, matchOf, neverPublished, closingOf, riderClosed, riderClosedWhy, RIDER_CLOSED_WHY, nextCheckAt, dueForCheck, queryUrl,
     decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
     precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence,
     offerFor, nearbyOffer, offerLine, AFTER_SEND, LOOK_NOW, NO_REF, hasRef, tally, summaryLine, poolRow, poolCSV, POOL_COLS, distBand, accBand };

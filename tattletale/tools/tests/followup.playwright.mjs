@@ -307,6 +307,16 @@ try {
       assert.ok(await page.evaluate(() => { const p = document.querySelector('[data-fu-panel="fuW"]'), l = p.querySelector('ul.checks'), b = p.querySelector('[data-fu="photo"]'); return !!(l.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) && l.nextElementSibling.contains(b); }), 'photo button right after the lines');
       await shot(page, 'wait-20h', card('fuW'));
     });
+    await step('"311 told me it\'s closed" with words the app cannot sort and no kind chosen: saved as "Other", no record', async () => {
+      await openReport(page, 'fuW'); await page.click('[data-fu="closed311"][data-id="fuW"]'); await page.waitForSelector('#fu-cl-at');
+      await page.fill('#fu-cl-at', ny(Date.now() - 20 * M).slice(0, 16)); await page.fill('#fu-cl-text', 'Your service request has been updated. Thank you for contacting 311.');
+      await page.click('[data-fu="closed311-save"][data-id="fuW"]');
+      await page.waitForFunction(() => (store.get('fuW').follow || {}).riderClosed);
+      assert.equal(await page.evaluate(() => store.get('fuW').follow.riderClosed.result), 'Other', 'never the first entry of the list');
+      await openReport(page, 'fuW'); assert.equal(await stateOf(page, 'fuW'), 'closed-unclear');
+      const t = await panelText(page, 'fuW'); assert.match(t, /Closed: Other/); assert.doesNotMatch(t, /criminal violation/i);
+      assert.equal(await page.locator('[data-fu="record"][data-id="fuW"]').count(), 0, 'no record from "Other"');
+    });
     await step('"311 never published it": two days, the last 79 hours on, nothing of any kind within 150 m', async () => {
       await openReport(page, 'fuN'); assert.equal(await stateOf(page, 'fuN'), 'never-published');
       const t = await panelText(page, 'fuN');
@@ -371,7 +381,15 @@ try {
     await step('"311 told me it\'s closed": the rider\'s note, marked as theirs, a draft', async () => {
       await openReport(page, 'fuM'); assert.equal(await stateOf(page, 'fuM'), 'wait-city');
       await page.click('[data-fu="closed311"][data-id="fuM"]'); await page.waitForSelector('#fu-cl-at');
-      await page.fill('#fu-cl-at', ny(RIDER_CLOSED).slice(0, 16)); await page.selectOption('#fu-cl-label', 'Police saw no criminal violation');
+      // nothing is chosen for the rider: no time, "Choose..."; Save with nothing, or with only a time, is refused in words
+      assert.equal(await page.inputValue('#fu-cl-at'), ''); assert.equal(await page.inputValue('#fu-cl-label'), '');
+      assert.equal(await page.locator('#fu-cl-label option').first().innerText(), 'Choose...');
+      await page.click('[data-fu="closed311-save"][data-id="fuM"]');
+      assert.equal(await page.locator('#fu-cl-why').innerText(), FU.RIDER_CLOSED_WHY.time);
+      await page.fill('#fu-cl-at', ny(RIDER_CLOSED).slice(0, 16)); await page.click('[data-fu="closed311-save"][data-id="fuM"]');
+      assert.equal(await page.locator('#fu-cl-why').innerText(), "Choose what 311's message said, or paste its words.");
+      assert.equal(await page.evaluate(() => !!(store.get('fuM').follow || {}).riderClosed), false, 'only a time: nothing saved');
+      await page.selectOption('#fu-cl-label', 'Police saw no criminal violation');
       await shot(page, 'rider-closed-form', card('fuM'));
       await page.click('[data-fu="closed311-save"][data-id="fuM"]');
       await page.waitForFunction(() => (store.get('fuM').follow || {}).riderClosed);

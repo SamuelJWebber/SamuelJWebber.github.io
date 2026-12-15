@@ -416,6 +416,24 @@ test('the rider says 311 told them it is closed: marked as theirs, a draft, repl
   assert.equal(F.riderClosed(report(), 'not a time'), false);
 });
 
+test('"311 told me it\'s closed" invents nothing: no time or nothing said is refused; words it cannot sort are "Other"', () => {
+  const r = report();
+  assert.equal(F.riderClosedWhy('', '', ''), 'time'); assert.equal(F.riderClosed(r, '', '', 'Police saw no criminal violation'), false);
+  assert.equal(F.riderClosedWhy('2026-11-20T10:35', '', ''), 'kind', 'only a time');
+  assert.equal(F.riderClosed(r, '2026-11-20T10:35', '', ''), false); assert.equal(F.riderClosed(r, '2026-11-20T10:35', '   ', null), false);
+  assert.equal((r.follow || {}).riderClosed, undefined, 'nothing saved');
+  assert.equal(F.RIDER_CLOSED_WHY.kind, "Choose what 311's message said, or paste its words.");
+  // words the app cannot sort, nothing chosen: "Other", never the first entry of the list; no record from it
+  const odd = report(); assert.equal(F.riderClosed(odd, '2026-11-20T10:35', 'Your service request has been updated.', '', after(1)), true);
+  assert.equal(odd.follow.riderClosed.result, 'Other'); odd.rechecks = [look()];
+  const eo = ev(odd, 1.5); assert.equal(eo.id, 'closed-unclear'); assert.equal(eo.record, false); assert.doesNotMatch(text(eo), /criminal violation/i);
+  // a kind chosen with words it cannot sort: the kind; words it recognises: 311's words win over the list
+  const both = report(); F.riderClosed(both, '2026-11-20T10:35', 'Your service request has been updated.', 'Police said no action needed');
+  assert.equal(both.follow.riderClosed.result, 'Police said no action needed');
+  const words = report(); F.riderClosed(words, '2026-11-20T10:35', WORDS.summons, '');
+  assert.equal(words.follow.riderClosed.result, 'Ticketed');
+});
+
 test('offline: the last city record with the day it was looked at, and what cannot be done', () => {
   const r = readyReport(); const e = ev(r, 30, { online: false });
   assert.equal(e.offline, true); assert.equal(e.id, 'ready');
