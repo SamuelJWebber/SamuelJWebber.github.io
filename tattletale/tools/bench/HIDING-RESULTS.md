@@ -27,9 +27,17 @@ before any figure here existed. Scored in Node from boxes already recorded, with
   a dim face behind a shop window), **every face left visible so far is dark and behind glass.**
 - **Covered area: no picture more than 25% covered** (the most covered: 19.4%); median 3.0%, mean 4.8%. On the
   30 photos of the second measurement, before the limits, 9 were more than half covered.
-- **Not done:** the rater's look through the 30 covered pictures for faces the labels missed. The run was cut off
-  by the usage limit minutes after the score; the covered pictures are saved outside the repository. So this is the
-  script's count only, and by the spec the headline is the larger of the two counts: it can only rise.
+- **The look through the 30 covered pictures finds the same 2 faces showing, and no other face of 20 px or more.**
+  Still showing eyes, nose or mouth: the taxi driver behind the windscreen (46 px, front, in shade: his face and the
+  hand at it can be made out through the glass when enlarged) and a driver seen through a car's side window (20 px,
+  profile, dark); both labelled, both the script's misses. Under 20 px, not counted by the label rule but showing:
+  two more drivers behind glass (about 11 px behind a windscreen full of reflections; about 12 px in profile behind
+  a van's side window), a girl in profile in a 1930s crowd (about 14 px), and far faces of 8 to 15 px in the crowd
+  and long-street photos; one printed face (a billboard) is uncovered. Headline, the larger of the two counts:
+  **2 of 69**. Every picture was looked at whole and every band holding people enlarged 2 to 10 times, dark windows
+  also brightened, by a worker that built none of the covers and labelled none of the photos, on 2026-12-15, after
+  the script's count was known and with the label boxes outlined on the crops (spec, "Changes after results were
+  seen (third measurement)"). One look, by one worker: a second rater could call a face of 20 px or so differently.
 - Labelled 2026-12-15 by a worker that built none of the covers: 494 proposals shown, 67 accepted (8 boxes redrawn),
   2 faces added by hand, 3 printed faces set apart and not counted; 69 faces on 14 photos (16 hold none); every one
   of the 132 enlarged tiles searched. The label file's SHA-256 (2e1bea9d...) was recorded at 14:01:58 New York

@@ -232,3 +232,11 @@ of the script's count and the rater's look through the covered pictures), pictur
 A rate for phone photos, night, rain or New York streets; whether a real face of impossible size (a person a hand's
 width from the lens) is ever dropped: no development photo holds one, so rule (b) is judged only by what it does
 not lose here. The rider's own look before sharing stays the last check.
+
+### Changes after results were seen (third measurement)
+1. **The look through the covered held-out pictures** (the second measurement's "Held out", last item) was not made
+   by the rater: that run was cut off by the usage limit minutes after the score. It was made later the same day by
+   another worker that built none of the covers and labelled none of the photos, after the script's count (2 of 69)
+   was known, having read the label file and the rater's notes, and with the label boxes outlined on its enlarged
+   crops. It could only add faces to the count, and it added none; a look made blind to the labels could have
+   searched differently. No label, setting or score was changed.
