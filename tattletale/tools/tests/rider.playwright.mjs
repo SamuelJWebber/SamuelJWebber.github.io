@@ -202,7 +202,13 @@ async function look(page, id, { next = null, full = false, note = '' } = {}) {
   mark(id);
   const file = `${id}-${W}.png`, audit = await page.evaluate(AUDIT), where = next ? await spot(page, next) : null;
   if (OUT) await page.screenshot({ path: path.join(OUT, file), fullPage: false });
-  if (OUT && full) await page.screenshot({ path: path.join(OUT, `${id}-full-${W}.png`), fullPage: true });
+  // a full-page picture draws a sticky button at the bottom of the first screenful and leaves its own slot empty:
+  // in the full picture it is drawn where it sits once the page is scrolled to it
+  if (OUT && full) {
+    const unstick = await page.addStyleTag({ content: '.sendbar { position: static !important; }' });
+    await page.screenshot({ path: path.join(OUT, `${id}-full-${W}.png`), fullPage: true });
+    await unstick.evaluate(el => el.remove());
+  }
   screens.push({ part, file, note, next: where, ...audit }); shotN++;
   return where;
 }
@@ -223,7 +229,30 @@ function rider(page, label) {
   return c;
 }
 const smsCount = page => page.evaluate(() => (window.__curbTest.smsLog || []).length);
-const READY = () => { const p = document.querySelector('#chip-plate'), l = document.querySelector('#chip-loc'); return !!(p && l && p.classList.contains('ok') && l.classList.contains('ok') && /✓/.test(p.textContent)); };
+// ready as the rider sees it: the camera on and its chips shown (while the camera restarts they are hidden and still
+// carry the last car's ✓; an earlier version of this test read them then, and tapped 4 ms after coming back)
+const READY = () => { const p = document.querySelector('#chip-plate'), l = document.querySelector('#chip-loc'); return !!(cam.on && !document.querySelector('#vf-overlay').hidden && p && l && p.classList.contains('ok') && l.classList.contains('ok') && /✓/.test(p.textContent)); };
+// the phone's share sheet (Save photo) and its clipboard, as a phone has them: the sheet counts as "outside the app"
+const PHONE_SHEETS = () => { window.__shared = 0; window.__copied = ''; navigator.canShare = () => true; navigator.share = async () => { window.__shared++; }; if (navigator.clipboard) navigator.clipboard.writeText = async t => { window.__copied = t; }; };
+// "Open 311 form" opens a new tab; nothing may reach 311, so the tab is closed again unread
+async function webForm(page, c, label) {
+  const href = await page.$eval('#open-311', a => a.href);
+  const [tab] = await Promise.all([page.context().waitForEvent('page', { timeout: 10000 }), c.tap('#open-311', label)]);
+  await tab.close().catch(() => {}); return href;
+}
+// the website path, counted: taps until 311's form is open with the description on the clipboard and the photo saved
+async function webPath(page, label, start, startLabel, shot) {
+  await page.evaluate(PHONE_SHEETS);
+  const w = rider(page, label);
+  await w.tap(start, startLabel); await page.waitForSelector('#modal-root #open-311', { timeout: 5000 }); w.screen('website steps');
+  if (shot) await look(page, shot, { next: '#web-photo' });
+  await w.tap('#web-photo', '1. Save photo'); await page.waitForFunction(() => window.__shared > 0, null, { timeout: 5000 });
+  w.out(2, "the phone's share sheet: pick where the photo is saved (unverified on a phone)");
+  const form = await webForm(page, w, '2. Open 311 form'); w.screen("311's website, in another tab");
+  w.out(1, "311's page: on to its form (unverified: no request reaches 311 from this test)");
+  const copied = await page.evaluate(() => window.__copied || '');
+  return w.done({ form, clipboard: copied ? copied.slice(0, 70) + '…' : '(nothing)', stepsSay: await page.evaluate(() => document.querySelector('#modal-root p')?.textContent || '') });
+}
 const viewOf = page => page.evaluate(() => (document.querySelector('#modal-root .modal') ? 'modal' : (location.hash || '#report').slice(1)) + (document.querySelector('#sent-bar') && !document.querySelector('#view-report').hidden ? '+sent-bar' : ''));
 // back from Messages: the page is shown again; the GPS answers a moment later
 async function messagesAndBack(page, gps) {
@@ -330,6 +359,10 @@ try {
     }
     await look(page, '07-back-after-car5', { next: '#vgrid [data-v="bike_lane"]' });
     paths.fiveLive = ride.done({ cars, reports: await page.evaluate(() => store.all().filter(r => /^TST1[01]/.test(r.plate)).map(r => [r.plate, r.status, where(r)])) });
+    // 311 answers the last text with "please use the website": from the bar, the same report goes there
+    paths.webFromBar = await webPath(page, 'the 311 website instead, from the bar after a text', '#sent-web', 'Use the 311 website instead', '08a-web-steps-from-bar');
+    await page.locator('#web-done').tap(); await page.waitForFunction(() => !document.querySelector('#modal-root .modal'), null, { timeout: 5000 });
+    paths.webFromBar.status = await page.evaluate(() => store.all().find(r => r.plate === 'TST1104')?.status);
 
     // the unhappy ride: a plate the reader is not sure of, GPS at ±60 m, two cars at one spot, the same car twice
     await page.evaluate(STUB);
@@ -439,10 +472,8 @@ try {
       await page.waitForFunction(() => location.hash === '#result' && draft && !draft._reading, null, { timeout: 60000 });
       await look(page, id, { next: '#view-result [data-pick="bike_lane"]', full: true });
       if (!pos) { await page.locator('#view-result [data-pick="crosswalk"]').tap(); await page.waitForTimeout(800); await look(page, '43-check-photo-picked-needs-address', { next: '#r-street', full: true }); continue; }
-      // the 311 website steps, from this check screen (it has a block)
-      await page.locator('[data-act="web"]').scrollIntoViewIfNeeded(); await page.locator('[data-act="web"]').tap();
-      await page.waitForSelector('#modal-root .modal #open-311', { timeout: 5000 }).catch(() => {});
-      await look(page, '44-web-steps', { next: '#open-311' });
+      // the 311 website steps, from this check screen (it has a block), counted
+      paths.webFromCheck = await webPath(page, 'the 311 website, from the check screen (a chosen photo)', '[data-act="web"]', 'Use the 311 website', '44-web-steps');
       await page.locator('#web-close').tap().catch(() => {});
     }
     await ph.close();
