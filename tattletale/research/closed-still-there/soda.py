@@ -2,6 +2,7 @@
 
 usage:  python soda.py WORKDIR rows [AFTER_KEY]   one page of W12 rows (50,000), CSV, keys after AFTER_KEY
         python soda.py WORKDIR rows-all           every page of W12 rows, one after another
+        python soda.py WORKDIR rows-months [YYYY-MM]   the same rows, one month of logging at a time (from YYYY-MM on)
         python soda.py WORKDIR years [YEAR]       S5/S15 grouped by year (one year if YEAR is given)
         python soda.py WORKDIR texts [YEAR]       S8 month x exact closing text (one year if YEAR is given)
         python soda.py WORKDIR doi                S21 DOI check on 2020-01-01 to 2022-08-30
@@ -68,11 +69,20 @@ def url_for(fmt, params):
     return f"{BASE}.{fmt}?" + '&'.join(f"{k}={urllib.parse.quote(str(v), safe='')}" for k, v in params.items())
 
 
-def rows_url(after):
+def rows_url(after, win=W12):
     sel = (f"unique_key,created_date,closed_date,resolution_action_updated_date,status,{DESC} as d,{CODE} as c,"
            f"{VISIT} as v,police_precinct,latitude,longitude")
-    return url_for('csv', {'$select': sel, '$where': where(W12, f"unique_key > '{after}'"),
+    return url_for('csv', {'$select': sel, '$where': where(win, f"unique_key > '{after}'"),
                            '$order': 'unique_key', '$limit': PAGE})
+
+
+def months():
+    """The twelve months of W12 as (label, (first second, last second))."""
+    out = []
+    for y, m in [(2025, 12)] + [(2026, i) for i in range(1, 12)]:
+        last = 31 if m in (1, 3, 5, 7, 8, 10, 12) else 30 if m != 2 else 28  # 2026 is not a leap year
+        out.append((f'{y}-{m:02d}', (f'{y}-{m:02d}-01T00:00:00', f'{y}-{m:02d}-{last}T23:59:59')))
+    return out
 
 
 def years_url(year=None):
@@ -196,6 +206,20 @@ def main():
             if n < PAGE or not key:
                 break
             after = key
+    elif cmd == 'rows-months':
+        for label, win in months():
+            if arg and label < arg:
+                continue
+            after = '0'
+            while True:
+                st, _, path = polite(workdir, f'rows-after-{after}-m{label}', rows_url(after, win))
+                if st != 200:
+                    sys.exit(f'stopped: status {st} in {label}')
+                n, key = last_key(path)
+                print(f'   {label}: {n} rows, last key {key}', flush=True)
+                if n < PAGE or not key:
+                    break
+                after = key
     elif cmd == 'years':
         polite(workdir, f"years{'-' + arg if arg else ''}", years_url(int(arg) if arg else None))
     elif cmd == 'texts':

@@ -254,3 +254,12 @@ what was decided. No table had been computed, and no real row had been through t
    `check` (W12 by descriptor, counted by the server, a second way to S1 and S15). The limits of section 4 hold.
 9. **Server files**: a result of 5,000 groups (the request's limit) or a cell found in two files stops the run
    instead of being counted. A page of rows that does not end in a line break is refused.
+
+## Deviation 3 (2026-12-15, 14:07 New York time; before any row of the window, or any number from the rows, was seen): the rows are fetched one month of logging at a time
+Section 4 pages the whole of W12 by `unique_key`. On 2026-12-15 the first such page was not answered: no byte came
+in 300 seconds (request 06 of that day, logged). The same request, with the same columns, the same order and the
+same 50,000-row limit, is now sent for one calendar month of `created_date` at a time: twelve windows that tile W12
+second for second, and a month with more than 50,000 rows takes a second page (`soda.py rows-months`). Reason: each
+request then makes the city's server read one month instead of the year, and the session has a fixed end.
+Unchanged: the rows asked for, the limits of section 4, and every table. Check that nothing is lost: the total of
+the rows must equal the server's own count of the window (`count`), sent before and after.
