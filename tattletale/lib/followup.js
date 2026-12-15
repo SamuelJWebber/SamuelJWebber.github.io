@@ -18,7 +18,8 @@
   // The city's table is refreshed once a day and runs about a day behind (seen once: a complaint appears 20 to 44
   // hours after it is made). So: no look before 20 hours, then at most one a day, a handful per visit.
   // "Never published": looked on two different days, the last at least 72 hours after sending, and nothing there.
-  const CITY = { firstH: 20, everyH: 20, finalH: 72, neverDays: 2, stopDays: 14, radiusM: 150, perVisit: 3 };
+  // The search: any illegal-parking complaint logged from 15 minutes before to 6 hours after the send, within 150 m.
+  const CITY = { firstH: 20, everyH: 20, finalH: 72, neverDays: 2, stopDays: 14, radiusM: 150, perVisit: 3, beforeMin: 15, afterH: 6 };
   // a match by time and place is strong when it is the only candidate, logged within 30 minutes and 60 m of the send
   const MATCH = { strongMin: 30, strongM: 60, beforeMin: 15 };
   // the same spot: two GPS points no further apart than their two accuracies added, at least 15 m, at most 50 m
@@ -177,14 +178,18 @@
     if (!list.length && r.cityCheckedAt && isFinite(ms(r.cityCheckedAt))) list.push({ at: ms(r.cityCheckedAt), n: r.city ? 1 : 0, legacy: true });
     return list.sort((a, b) => a.at - b.at);
   }
-  // the illegal-parking complaints the search returned, nearest in time and place first (20 m counts like a minute)
+  // the illegal-parking complaints the search returned, nearest in time and place first (20 m counts like a minute).
+  // Whatever the server returned, a row logged outside the search's own window (15 minutes before to 6 hours after the
+  // send) or farther than its radius is never offered, so "within 150 m in that time" is true by construction. A row
+  // with no point stays, marked noPoint (its distance cannot be said).
   function candidates(rows, r) {
     const s = sentMs(r);
     return (rows || []).filter(x => x && x.unique_key).map(x => {
       const c = R.cityRecord(x, 'time-place'), m = metres(r, c);
       c.mins = Math.round((ms(c.created) - s) / 6e3) / 10; c.m = m == null ? null : Math.round(m);
+      if (m == null) c.noPoint = true;
       return c;
-    }).sort((a, b) => (Math.abs(a.mins) + (a.m ?? 300) / 20) - (Math.abs(b.mins) + (b.m ?? 300) / 20));
+    }).filter(c => isFinite(c.mins) && c.mins >= -CITY.beforeMin && c.mins <= CITY.afterH * 60 && !(c.m != null && c.m > CITY.radiusM)).sort((a, b) => (Math.abs(a.mins) + (a.m ?? 300) / 20) - (Math.abs(b.mins) + (b.m ?? 300) / 20));
   }
   // what one look at the city's table found: kept on the report so the state survives a restart
   function applyCheck(r, rows, at) {

@@ -140,7 +140,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const f = r.follow || {}, list = ev.id === 'ambiguous' ? (f.cands || []) : [r.city];
     const one = c => {
       const when = c.mins != null ? `${F.fmtMin(Math.abs(c.mins))} ${c.mins < 0 ? 'before' : 'after'} you sent it` : '';
-      const fact = [`${c.descriptor || 'Illegal parking'}, logged ${F.fmtAt(c.created)}${when ? ` (${when})` : ''}`, c.address ? R.titleCase(c.address) : '', c.m != null ? `${c.m} m from your report` : '', c.closed ? `closed ${F.fmtAt(c.closed)} ${F.closedAs(c.result, c.resolution)}` : 'not closed'].filter(Boolean).join('; ');
+      const fact = [`${c.descriptor || 'Illegal parking'}, logged ${F.fmtAt(c.created)}${when ? ` (${when})` : ''}`, c.address ? R.titleCase(c.address) : '', c.m != null ? `${c.m} m from your report` : c.noPoint ? "the city's row has no map point, so its distance cannot be said" : '', c.closed ? `closed ${F.fmtAt(c.closed)} ${F.closedAs(c.result, c.resolution)}` : 'not closed'].filter(Boolean).join('; ');
       return `<div class="fu-cand"><div><b>City row ${esc(c.key)}</b>: ${esc(fact)}.</div><div class="row">${btn('pick', r.id, 'This one is mine', '', ` data-key="${esc(c.key)}"`)}</div></div>`;
     };
     const how = F.hasRef(r)

@@ -86,6 +86,27 @@ test('matching by time and place: one close candidate is a strong possible match
   assert.equal(F.choose(two, 'nope'), false);
 });
 
+test('candidates are filtered on the phone: only rows in the search window (15 min before to 6 h after) and radius', () => {
+  // NYC Open Data answers the app's own query, but nothing it returns is trusted: a row from days before, one logged
+  // too long after, or one 400 m away is never offered, so "within 150 m in that time" holds by construction
+  const old = row({ unique_key: '61230901', created_date: '2026-11-15T10:03:12.000' }); // 5 days before the send
+  const early = row({ unique_key: '61230902', created_date: '2026-11-20T09:44:00.000' }); // 16 minutes before
+  const late = row({ unique_key: '61230903', created_date: '2026-11-20T16:01:00.000' }); // 6 hours 1 minute after
+  const far = row({ unique_key: '61230904', latitude: '40.72620', longitude: '-73.99820' }); // 400 m north
+  const noTime = row({ unique_key: '61230905', created_date: 'garbage' });
+  const edge = row({ unique_key: '61230906', created_date: '2026-11-20T09:45:30.000' }); // 14.6 minutes before
+  const noPoint = row({ unique_key: '61230907', latitude: undefined, longitude: undefined });
+  const c = F.candidates([old, early, late, far, noTime, edge, row(), noPoint], report());
+  assert.deepEqual(c.map(x => x.key).sort(), ['61230906', '61230907', '61234567']);
+  assert.equal(c.find(x => x.key === '61230907').noPoint, true, 'a row with no point stays, marked as such'); assert.equal(c.find(x => x.key === '61230907').m, null);
+  assert.equal(c.find(x => x.key === '61234567').noPoint, undefined);
+  // only rows outside the window come back: the same as none, so the look counts as finding nothing
+  const r = report(); checked(r, [old, far], 26);
+  assert.equal(r.city, undefined); assert.equal(r.follow.checks[0].n, 0); assert.equal(ev(r, 27).id, 'not-yet');
+  assert.equal(F.CITY.beforeMin, 15); assert.equal(F.CITY.afterH, 6);
+  assert.match(decodeURIComponent(F.queryUrl(report())), /created_date between '2026-11-20T09:45:05' and '2026-11-20T16:00:05'/, 'the same window as the query');
+});
+
 test('logged, still open: how long after logging a look saw the car, or would', () => {
   const r = report(); checked(r, [openRow()], 21);
   let e = ev(r, 22); assert.equal(e.id, 'open');
