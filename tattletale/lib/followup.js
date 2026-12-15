@@ -565,6 +565,17 @@
       `It covered ${plates} in test photos taken in daylight. Dark or rainy photos were never tested.`];
   }
   const TICK = 'I looked at both pictures: no plate and no face shows';
+  // The dialog's status line while a record's photos are covered. Covering one 1920 px photo took about 6 s on a laptop
+  // (3 to 11 s) and takes several times longer on a phone, so the line says which photo it is on and that it can take a
+  // minute or two: a slow phone is not a hang. Nothing is timed out for being slow. stage: 'read' (the plate reader
+  // finds the plate again), 'load' (the detectors start), 'cover' (plates and faces); i of n: the photo's place.
+  const SLOW = 'This can take a minute or two on a phone.';
+  function coverStatus(stage, slot, i, n) {
+    const which = `the ${slot} photo${n > 1 ? ` (${i} of ${n})` : ''}`;
+    if (stage === 'read') return `Finding the plate in ${which} again. ${SLOW}`;
+    if (stage === 'load') return `Starting the plate and face detectors, on this phone. ${SLOW}`;
+    return `Covering plates and faces in ${which}, on this phone. ${SLOW}`;
+  }
 
   // the words in a left-out photo's place, on the record and in the dialog
   const leftOutText = why => (why === 'plate' ? `Left out: ${PLATE_NOT_FOUND.replace(' in it ', ' in this photo ')}.` : 'Left out: plates and faces could not be covered on this phone.');
@@ -766,7 +777,7 @@
   }
 
   const api = { FORMAT, VERSION, CITY, MATCH, SPOT, AFTER, OFFER, CLOCK, EXIF_AGREE_S, RIDER_DIFF_MIN, NO_TICKET, DONE, UNCLEAR_WHY, SEEN,
-    labelKind, atOdds, PHRASES, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, photoGate, readBoxOf, GATE_WHY, leftOutText, HIDING, hidingWarning, TICK, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
+    labelKind, atOdds, PHRASES, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, photoGate, readBoxOf, GATE_WHY, leftOutText, HIDING, hidingWarning, TICK, SLOW, coverStatus, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
     checksOf, candidates, applyCheck, choose, unchoose, matchOf, neverPublished, closingOf, riderClosed, nextCheckAt, dueForCheck, queryUrl,
     decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
     precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence,

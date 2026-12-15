@@ -421,7 +421,13 @@ try {
       await shot(page, 'second-photo', card('fuM'));
     });
     await step('a draft record: made from the rider\'s note, and says so first', async () => {
+      // every line the dialog's status shows while it works: which photo, and that it can take a minute or two
+      await page.evaluate(() => { const seen = window.__statuses = []; window.__statusMo = new MutationObserver(() => { const s = document.querySelector('#fu-rec-status'), t = s && s.textContent; if (t && seen[seen.length - 1] !== t) seen.push(t); }); window.__statusMo.observe(document.body, { subtree: true, childList: true, characterData: true }); });
       const job = await makeRecordFor(page, 'fuM');
+      const sts = await page.evaluate(() => { window.__statusMo.disconnect(); return window.__statuses; });
+      for (const want of [FU.coverStatus('read', 'first', 1, 2), FU.coverStatus('read', 'second', 2, 2), FU.coverStatus('cover', 'first', 1, 2), FU.coverStatus('cover', 'second', 2, 2)]) assert.ok(sts.includes(want), `"${want}" in ${JSON.stringify(sts)}`);
+      assert.ok(sts.indexOf(FU.coverStatus('cover', 'first', 1, 2)) < sts.indexOf(FU.coverStatus('cover', 'second', 2, 2)), 'first, then second');
+      assert.match(sts[sts.length - 1], /^Covered: /);
       assert.equal(job.fail, '', 'the detectors loaded'); notes.push(`${W}: record 1 (first ever in this page) ready ${job.times.ready} ms after the tap, detectors loaded in ${job.times.load} ms, first photo ${job.times.first} ms, second ${job.times.second} ms`);
       await shot(page, 'record-preview-draft');
       const r = await finishRecord(page);

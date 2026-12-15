@@ -187,6 +187,13 @@ test('the warning before sharing: the measured misses in plain words, from one c
   assert.equal(F.TICK, 'I looked at both pictures: no plate and no face shows');
 });
 
+test('while a record is covered, the status line says which photo it is on and that a phone can take a minute or two', () => {
+  assert.equal(F.coverStatus('read', 'first', 1, 2), 'Finding the plate in the first photo (1 of 2) again. This can take a minute or two on a phone.');
+  assert.equal(F.coverStatus('load', 'first', 1, 2), 'Starting the plate and face detectors, on this phone. This can take a minute or two on a phone.');
+  assert.equal(F.coverStatus('cover', 'second', 2, 2), 'Covering plates and faces in the second photo (2 of 2), on this phone. This can take a minute or two on a phone.');
+  assert.equal(F.coverStatus('cover', 'second', 1, 1), 'Covering plates and faces in the second photo, on this phone. This can take a minute or two on a phone.', 'one photo kept: no count');
+});
+
 test('the grade: "at odds with" only for "the condition was corrected"; for the other closings, what is known and no more', () => {
   const lab = words => { const r = readyReport({}, { resolution_description: words }); return F.grade(r, ev(r, 27), {}).reasons.find(x => x.code === 'label').text; };
   assert.equal(lab(WORDS.gone), 'NYPD closed it as "observed no criminal violation upon their arrival". Those words do not say the car had gone; the photo after the closing shows a car still parked at the spot.');

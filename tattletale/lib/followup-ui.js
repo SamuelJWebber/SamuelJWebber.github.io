@@ -385,15 +385,19 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const rec = (r.follow && r.follow.record) || {}, rc = rec.covers || {};
     job = { id, k: ev.look.k, plate1: r.plate || '', rider: { first: [...(rc.first || [])], second: [...(rc.second || [])] }, stack: [], withRef: !!rec.withRef, pics: {}, found: {}, readAt: {}, fail: '', t0: performance.now(), times: {} };
     const my = job;
-    modal(`<div class="fu-head"><h2>Make the record</h2>${btn('rec-close', id, 'Close')}</div><div class="fu-scroll"><p class="small" id="fu-rec-status" role="status">Covering plates and faces, on this phone…</p><div id="fu-rec-body"></div></div>`);
+    modal(`<div class="fu-head"><h2>Make the record</h2>${btn('rec-close', id, 'Close')}</div><div class="fu-scroll"><p class="small" id="fu-rec-status" role="status">${esc(`Covering plates and faces, on this phone. ${F.SLOW}`)}</p><div id="fu-rec-body"></div></div>`);
     for (const s of SLOTS) my.pics[s] = await loadPhoto(s === 'first' ? r.id : my.k.photo);
+    // the status line says which photo the phone is on, and that it can take a minute or two (F.coverStatus); a slow
+    // phone is not a failure, so nothing here drops a photo for taking long
+    const have = SLOTS.filter(s => my.pics[s].canvas), say = (stage, s) => { if (job === my) status(F.coverStatus(stage, s, have.indexOf(s) + 1, have.length)); };
     // Each photo is read again, on the very picture the record draws: the reader says where it read the plate (its
     // box, in that picture's pixels), and that is covered whatever the detectors find. The first photo's read also
     // tells whether both of the app's readers agree on its plate.
     const rd = {}; my.readAt = {};
     for (const s of SLOTS) {
-      const c = my.pics[s].canvas;
-      rd[s] = c ? await within(D.read(await createImageBitmap(c), { maxSide: 1600, zoom: true }).catch(() => null), 20000) : null;
+      const c = my.pics[s].canvas; if (c) say('read', s);
+      // a reader that gives nothing within 45 s leaves the earlier rule for that photo (F.photoGate), never a bare plate
+      rd[s] = c ? await within(D.read(await createImageBitmap(c), { maxSide: 1600, zoom: true }).catch(() => null), 45000) : null;
       my.readAt[s] = rd[s] ? { plate: rd[s].plate || '', box: F.readBoxOf(rd[s], c.width, c.height) } : null;
     }
     const first = rd.first;
@@ -401,9 +405,11 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     // the detectors: any failure leaves every photo out (fail closed); the record is then text only and says why
     const t1 = performance.now();
     try {
+      if (have.length) say('load', have[0]);
       my.worker = await startWorker(); my.times.load = Math.round(performance.now() - t1);
       for (const s of SLOTS) {
         const p = my.pics[s]; if (!p.canvas) continue;
+        say('cover', s);
         const res = await my.worker.detect(await createImageBitmap(p.canvas)), rb = my.readAt[s] && my.readAt[s].box;
         my.found[s] = { plates: res.plates || [], faces: res.faces || [], readBoxes: rb ? [rb] : [] }; my.times[s] = res.ms;
       }
