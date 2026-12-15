@@ -14,15 +14,18 @@ A figure or table marked **"looked at afterwards, not in the spec"** was compute
 "Least flattering" = least support for the idea that closings are implausible. Window: complaints logged 2025-12-01
 to 2026-11-30. "The eight" are the kinds of complaint the app files. Shares are of closed complaints.
 1. **Closings within minutes are rare.** The eight: under 1 minute 0.25% (1,390 of 558,410), under 2 minutes 0.75%
-   (4,178), under 5 minutes 2.1% (11,684). Hydrant 0.48% under 5 minutes (844 of 175,146), bike lane 1.6% (312 of
-   19,883), sidewalk 8.7% (7,879 of 90,691). 27.7% (154,672) took 3 hours or more; the middle one took 88 minutes.
+   (4,178), under 5 minutes 2.1% (11,684). Under 5 minutes by kind: double parked blocking a vehicle 0.34% (62 of
+   18,172), hydrant 0.48% (844 of 175,146), bike lane 1.6% (312 of 19,883), sidewalk 8.7% (7,879 of 90,691).
+   27.7% (154,672) took 3 hours or more; the middle one took 88 minutes.
 2. **Two thirds of those under 5 minutes (7,633 of 11,684) are within 100 m of seven police station houses**:
    23.5% of closings there (of 32,451); elsewhere 0.77% (4,029 of 522,635), 0.68% without the 77 busiest places.
-3. **"Police responded" entered within 2 minutes of logging, away from station houses: 0.19%** (970 of 514,327;
-   under 1 minute 285, under 5 minutes 3,782), in 71 of 77 precincts. It cannot show that nobody came.
+3. **"Police responded" entered soon after logging, away from station houses: within 1 minute 0.06%** (285 of
+   514,327, in 53 of 77 precincts), **within 2 minutes 0.19%** (970, in 71), within 5 minutes 0.74% (3,782, in 76).
+   It cannot show that nobody came.
 4. **Results are entered in batches.** One precinct, within 60 seconds: at 10 or more places 12 times, at 5 or more
-   464 times, at 3 or more 11,930 times (41,850 complaints, 6.8% of 614,882 "responded" closings). Only 263 of
-   those (2.2%) hold a result entered under 5 minutes after logging; typed in after real visits looks the same.
+   464 times, at 3 or more 11,930 times (41,850 complaints, 6.8% of 614,882 "responded" closings). Only 113 of
+   those (0.95%) hold a result entered under 2 minutes after logging, 263 (2.2%) under 5 minutes; typed in after
+   real visits looks the same.
    Chance alone gives some of these (looked at afterwards, not in the spec): with each closing time moved at random
    by up to 5 minutes inside its precinct, the same rule finds about 4,670 at 3 or more places, 135 at 5 or more
    and 2 at 10 or more; moved by up to 30 minutes, about 1,530, 23 and 0.
