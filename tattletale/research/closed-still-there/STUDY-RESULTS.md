@@ -6,6 +6,8 @@ to 3 were all committed before the table they touch was computed. Source: NYC Op
 type Illegal Parking. **Snapshot: 2026-12-15, 13:53 to 14:13 New York time** (the spec said 2026-12-10). 27
 requests, listed below. Every table S1 to S23 is computed. Proof level of every figure: **seen on the data** (the
 city's public table as it stood that afternoon). The counts behind every table are in `STUDY-RESULTS.json`.
+A figure or table marked **"looked at afterwards, not in the spec"** was computed after the tables had been seen, by
+`afterwards.py` on the same rows; it is not part of the pre-registered study.
 
 ## In plain words (the least flattering figure of each range first)
 "Least flattering" = least support for the idea that closings are implausible. Window: complaints logged 2025-12-01
@@ -24,8 +26,12 @@ to 2026-11-30. "The eight" are the kinds of complaint the app files. Shares are 
 6. **The words.** Summons 23.8% (133,130 of 558,410; bike lane 7.6%, 1,516 of 19,883); "observed no criminal
    violation upon their arrival" 28.0%; "corrected without the need to issue a summons" 18.6%; "police action was
    not necessary" 14.8%; "no evidence of a criminal violation at that time" 13.1%. Texts in use since 2025-11 (S8).
-7. **Another complaint at the same place within 60 minutes of a closing with one of those four texts**: bike lane
-   1.9% (341 of 18,027), sidewalk 37.3% (29,419 of 78,965), the eight 9.6% (39,843 of 413,017). Not shown: same car.
+7. **Another complaint at the same place within 60 minutes of a closing with one of those four texts.** Away from
+   the seven listed station houses (looked at afterwards, not in the spec): double parked blocking a vehicle 1.1%
+   (156 of 14,353), sidewalk 2.6% (1,264 of 48,113), the eight 3.0% (11,368 of 380,867). As the spec defined it,
+   over all places: bike lane 1.9% (341 of 18,027), the eight 9.6% (39,843 of 413,017); 28,475 of those 39,843 are
+   at the seven station houses, where 88.6% of such closings (of 32,150) were followed by another complaint within
+   the hour (sidewalk 91.3%). Not shown: same car.
 8. **When a later look can come after the closing**: 5.0% of those closings (20,965 of 415,651) were entered
    within 10 minutes of logging, 35.3% within an hour, 69.1% within 3 hours; half took 96 minutes or more.
 9. **Earlier work.** The 2024 inspector general's three rows read as running totals: 17.1% closed in 20 minutes
@@ -88,7 +94,9 @@ hand-made rows whose answers were worked out by hand, 76 checks), `second_way.py
 fixture-proven. Sixteen deliberate breakages of `analyze.py` (a threshold, a window, a radius, a code order, one at
 a time) each make `selftest.py` fail; two of them, the 100 m station radius and the 150 m search radius, did not
 until a row was moved and a row was added on 2026-12-15 after the tables were computed (the analysis itself was
-not changed by that). Raw rows are not in this repository.
+not changed by that). Raw rows are not in this repository. `afterwards.py` (added 2026-12-15, after the tables were
+seen) computes the tables marked "looked at afterwards, not in the spec"; it checks its totals against the printed
+tables before it prints anything.
 To reproduce: `python soda.py WORKDIR count count-before`, `check`, `years`, `texts`, `doi`, `rows-months`,
 `count count-after`; then `python analyze.py WORKDIR ../../geo/station-houses.json`.
 
@@ -727,6 +735,27 @@ G1, G2 or N closings with a place (all eight): 310,065, at 107,427 places.
 | Double Parked Blocking Vehicle | 14,361 | 1.1% (156/14,361) | 1.6% (225/14,361) | 5.3% (760/14,361) |
 | Parking Permit Improper Use | 19,765 | 4.6% (905/19,765) | 7.4% (1,463/19,765) | 18.8% (3,706/19,765) |
 | All eight | 413,017 | 9.6% (39,843/413,017) | 11.8% (48,530/413,017) | 23.9% (98,795/413,017) |
+
+### S17, split by place: looked at afterwards, not in the spec (2026-12-15)
+
+Added after the tables were seen, in answer to an outside review: 28,475 of the 39,843 closings followed by another
+complaint within 60 minutes are at the seven listed station houses. The split uses the study's own station-house rule
+(the published point within 100 m of one of the seven listed points, as S10); "street" = has a place and is not at
+one of them. Computed by `afterwards.py s17-split`, which shares no code with `analyze.py`; street plus station
+equals the S17 row above in every row and column (the script stops otherwise). *Shows:* where the S17 figures come
+from. *Cannot show:* why the share is so high at the station houses, or that it was the same car.
+
+| descriptor of the closed complaint | street: G1, G2, N or C closings with a place | street: new complaint there within 60 min | within 3 h | within 24 h | at the seven station houses: such closings | within 60 min | within 3 h | within 24 h |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| Blocked Bike Lane | 18,013 | 1.9% (339/18,013) | 3.1% (558/18,013) | 9.6% (1,726/18,013) | 14 | 14.3% (2/14) | 14.3% (2/14) | 21.4% (3/14) |
+| Double Parked Blocking Traffic | 27,582 | 2.1% (566/27,582) | 3.5% (976/27,582) | 11.7% (3,225/27,582) | 17 | 17.6% (3/17) | 17.6% (3/17) | 23.5% (4/17) |
+| Blocked Hydrant | 113,292 | 3.0% (3,354/113,292) | 5.5% (6,247/113,292) | 21.7% (24,550/113,292) | 107 | 2.8% (3/107) | 3.7% (4/107) | 12.1% (13/107) |
+| Blocked Crosswalk | 29,219 | 2.4% (698/29,219) | 4.0% (1,178/29,219) | 13.7% (4,016/29,219) | 43 | 4.7% (2/43) | 4.7% (2/43) | 11.6% (5/43) |
+| Blocked Sidewalk | 48,113 | 2.6% (1,264/48,113) | 4.4% (2,112/48,113) | 15.1% (7,242/48,113) | 30,852 | 91.3% (28,155/30,852) | 92.4% (28,518/30,852) | 99.6% (30,725/30,852) |
+| Posted Parking Sign Violation | 111,440 | 3.9% (4,384/111,440) | 6.5% (7,227/111,440) | 20.4% (22,770/111,440) | 199 | 6.0% (12/199) | 7.5% (15/199) | 25.1% (50/199) |
+| Double Parked Blocking Vehicle | 14,353 | 1.1% (156/14,353) | 1.6% (225/14,353) | 5.3% (759/14,353) | 8 | 0.00% (0/8) | 0.00% (0/8) | 12.5% (1/8) |
+| Parking Permit Improper Use | 18,855 | 3.2% (607/18,855) | 5.0% (951/18,855) | 15.0% (2,825/18,855) | 910 | 32.7% (298/910) | 56.3% (512/910) | 96.8% (881/910) |
+| All eight | 380,867 | 3.0% (11,368/380,867) | 5.1% (19,474/380,867) | 17.6% (67,113/380,867) | 32,150 | 88.6% (28,475/32,150) | 90.4% (29,056/32,150) | 98.5% (31,682/32,150) |
 
 ## S18 (Q5). G1, G2, N or C closings: how soon after logging
 
