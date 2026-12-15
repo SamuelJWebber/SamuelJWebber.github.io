@@ -17,6 +17,11 @@ const IDLE_OUTCOMES = ['Waiting', 'Rejected by DEP', 'Summons issued', 'Upheld a
 
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
+// "After 311" (lib/followup.js, lib/followup-ui.js and what they load) is an extra. If one of its files fails to load
+// (a server error half-way through a new release), reporting, My reports and the saved copy must still open: these
+// stand-ins then do nothing, and My reports says that part did not load.
+const FU = window.TTFollowUI || { missing: true, STATUS_311: 'https://portal.311.nyc.gov/check-status/', init() {}, offer() {}, afterLog() {}, summaryHTML: () => '', chipHTML: () => '', panelHTML: () => '' };
+const FU_AFTER_SEND = (window.TTFollow && window.TTFollow.AFTER_SEND) || '';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const isPhone = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -79,7 +84,7 @@ function startLocation() {
     const seq = ++geoSeq, place = await reverseGeocode(lat, lon);
     if (seq === geoSeq) { here.place = place; here.placeAt = { lat, lon, acc, ts }; }
     updateChips();
-    if (currentView === 'report') TTFollowUI.offer(); // a report sent from here earlier: offer the second photo
+    if (currentView === 'report') FU.offer(); // a report sent from here earlier: offer the second photo
   }, err => { here.denied = err.code === 1; here.watching = false; updateChips(); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
 
@@ -611,7 +616,7 @@ function showSentBar(r) {
   $('#sent-save').onclick = () => {
     const l = store.get(r.id), ref = $('#sent-ref').value.trim();
     if (l) { l.ref = ref; if (TTReport.srDigits(ref)) TTReport.confirmSent(l); store.save(l); }
-    bar.innerHTML = `<p><b>${TTReport.srDigits(ref) ? 'Saved: marked as sent.' : 'Saved to My reports.'}</b> ${esc(TTFollow.AFTER_SEND)}</p>`;
+    bar.innerHTML = `<p><b>${TTReport.srDigits(ref) ? 'Saved: marked as sent.' : 'Saved to My reports.'}</b> ${esc(FU_AFTER_SEND)}</p>`;
     setTimeout(() => bar.remove(), 12000);
   };
   $('#sent-yes').onclick = () => { const l = store.get(r.id); if (l) store.save(TTReport.confirmSent(l)); bar.remove(); toast('Marked as sent'); };
@@ -1332,15 +1337,16 @@ function renderLog() {
   const el = $('#view-log'), list = store.all();
   el.innerHTML = `<div class="row" style="justify-content:space-between"><h2>My reports (${list.length})</h2><button class="btn small" type="button" id="csv"${list.length ? '' : ' disabled'}>Download CSV</button></div>
     ${list.length ? '' : '<div class="card"><p>Nothing yet. Each report you text or file is saved here, on this phone only, with its 311 number and what happened.</p></div>'}
-    ${TTFollowUI.summaryHTML(list)}
+    ${FU.missing ? '<div class="notice warn small" id="fu-missing">The "After 311" part of the app did not load this time, so nothing is looked up in the city\'s data. Your reports are all here. Reload when you have a connection.</div>' : ''}
+    ${FU.summaryHTML(list)}
     <div class="list">${list.map(r => {
       const v = r.kind === 'idling' ? 'Idling truck (DEP)' : (VMAP[r.violation]?.label || 'Report');
       const st = { opened: r.channel === 'web' ? '311 website opened, not confirmed' : 'Text opened, not confirmed sent', texted: 'Texted 311', web: 'Filed on 311 website', logged: 'Saved only', draft: 'Draft', queued: 'In the photo queue, not reported' }[r.status] || r.status;
       const out = TTReport.labelOf(r.outcome || 'Waiting'), cls = /Ticketed|Summons|Upheld|Reward/.test(out) ? 'ok' : /no criminal violation|no action|Rejected|Dismissed/.test(out) ? 'bad' : 'warn';
-      return `<button class="item" type="button" data-open="${esc(r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : '<span class="ph"></span>'}<span><span class="t">${esc(v)}</span><br><span class="s">${esc([r.plate && `${r.plate} ${r.plateState}`, fmtWhen(r.observedAt)].filter(Boolean).join(' · '))}</span><br><span class="s">${esc(where(r))}</span><span class="chips" style="margin-top:4px"><span class="chip">${esc(st)}</span><span class="chip ${cls}">${esc(out)}</span>${TTFollowUI.chipHTML(r)}${r.ref ? `<span class="chip mono">${esc(r.ref)}</span>` : ''}</span></span></button>` + (openId === r.id ? editorHTML(r) : '');
+      return `<button class="item" type="button" data-open="${esc(r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : '<span class="ph"></span>'}<span><span class="t">${esc(v)}</span><br><span class="s">${esc([r.plate && `${r.plate} ${r.plateState}`, fmtWhen(r.observedAt)].filter(Boolean).join(' · '))}</span><br><span class="s">${esc(where(r))}</span><span class="chips" style="margin-top:4px"><span class="chip">${esc(st)}</span><span class="chip ${cls}">${esc(out)}</span>${FU.chipHTML(r)}${r.ref ? `<span class="chip mono">${esc(r.ref)}</span>` : ''}</span></span></button>` + (openId === r.id ? editorHTML(r) : '');
     }).join('')}</div>`;
   $('#csv') && ($('#csv').onclick = () => download(new Blob([TTReport.toCSV(list)], { type: 'text/csv' }), `tattletale-${new Date().toISOString().slice(0, 10)}.csv`));
-  TTFollowUI.afterLog(openId); // the city look-ups that are due, and the open report's context from the city's data
+  FU.afterLog(openId); // the city look-ups that are due, and the open report's context from the city's data
 }
 // "Check status on 311" only for a report with a 311 number to check; without one the After 311 block says what to do
 function editorHTML(r) {
@@ -1350,8 +1356,8 @@ function editorHTML(r) {
     <label class="f" for="e-out">What happened<select id="e-out">${outs.map(o => `<option${TTReport.labelOf(r.outcome || 'Waiting') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label></div>
     <label class="f" for="e-notes">Notes${r.kind === 'idling' ? ' (summons #, reward amount)' : ''}<input id="e-notes" value="${esc(r.notes || '')}"></label>
     ${r.status === 'opened' ? `<div class="notice warn small">${r.channel === 'web' ? 'The 311 website was opened' : 'Messages was opened'} ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}, but the app can't see whether you pressed ${r.channel === 'web' ? 'Submit' : 'Send'}. Paste the 311 number, or tap "I sent it" or "I didn't send it".</div>` : ''}
-    ${TTFollowUI.panelHTML(r)}
-    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button><button class="btn small" type="button" data-log="unsent" data-id="${esc(r.id)}">I didn't send it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Edit and resend</button>` : ''}${r.kind !== 'idling' && TTFollow.hasRef(r) ? `<a class="btn small" href="${TTFollowUI.STATUS_311}" target="_blank" rel="noopener">Check status on 311</a>` : ''}<button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
+    ${FU.panelHTML(r)}
+    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button><button class="btn small" type="button" data-log="unsent" data-id="${esc(r.id)}">I didn't send it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Edit and resend</button>` : ''}${r.kind !== 'idling' && String(r.ref || '').trim() ? `<a class="btn small" href="${FU.STATUS_311}" target="_blank" rel="noopener">Check status on 311</a>` : ''}<button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
   </div>`;
 }
 document.addEventListener('click', e => {
@@ -1514,7 +1520,7 @@ function route() {
   currentView = v;
   for (const x of VIEWS) $('#view-' + x).hidden = x !== v;
   for (const x of ['report', 'queue', 'idling', 'log', 'stats', 'about']) { const a = $('#nav-' + x); if (x === v || (v === 'result' && x === 'report')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
-  if (v === 'report') { if (settings.camOK && !cam.on) startCamera(); else if (cam.on) scanLoop(); TTFollowUI.offer(true); }
+  if (v === 'report') { if (settings.camOK && !cam.on) startCamera(); else if (cam.on) scanLoop(); FU.offer(true); }
   else if (v !== 'result') stopCamera();
   if (v === 'result') renderResult(); else $('#view-result').innerHTML = '';
   if (v === 'idling') renderIdling();
@@ -1526,7 +1532,7 @@ function route() {
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && currentView === 'report') { if (settings.camOK && !cam.on) startCamera(); else scanLoop(); TTFollowUI.offer(true); } if (document.visibilityState === 'hidden') stopCamera(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && currentView === 'report') { if (settings.camOK && !cam.on) startCamera(); else scanLoop(); FU.offer(true); } if (document.visibilityState === 'hidden') stopCamera(); });
 
 // ---------- start ----------
 $('#vgrid').innerHTML = VIOLATIONS.slice(0, 7).map((v, i) => `<button class="vbtn${i === 0 ? ' main' : ''}" type="button" data-v="${v.key}">${esc(v.btn)}</button>`).join('');
@@ -1549,7 +1555,7 @@ async function takeShared() {
   } catch {}
 }
 $('#set-review').checked = !!settings.review;
-TTFollowUI.init({
+FU.init({
   store, read: (bmp, o) => ocr.read(bmp, o), photoMeta, hereNow, keepPhoto, savePhoto, photoName, toast, esc, canvasFrom, download, outcomes: OUTCOMES,
   position: () => (here.lat != null && Date.now() - here.ts < 60000 ? { lat: here.lat, lon: here.lon, acc: here.acc } : null),
   redraw: () => { if (currentView === 'log') renderLog(); }, fetchJSON: sodaGet, appVersion: 'tt-v15',

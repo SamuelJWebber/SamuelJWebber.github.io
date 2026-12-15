@@ -699,6 +699,32 @@ try {
     const nav = await page.evaluate(() => { const n = document.querySelector('nav'); return [n.scrollWidth, n.clientWidth]; });
     assert.ok(nav[0] <= nav[1], `tab bar is ${nav[0]} px wide in a ${nav[1]} px space`);
   });
+  // a release half-way through its upload can answer one script with an error: the app must still open
+  for (const lost of ['lib/followup-ui.js', 'lib/followup.js']) {
+    await step(`the After 311 scripts fail to load (${lost}): reporting and My reports still open, and say so`, async () => {
+      const ctx2 = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'], serviceWorkers: 'block' });
+      try {
+        await ctx2.route(u => !/^http:\/\/(127\.0\.0\.1|localhost)/.test(u.href), r => r.abort());
+        await ctx2.route(u => u.pathname.endsWith('/' + lost), r => r.fulfill({ status: 500, body: 'error' }));
+        await ctx2.addInitScript(() => { window.__curbTest = {}; });
+        const p2 = await ctx2.newPage(), errs = []; p2.on('pageerror', e => errs.push(e.message));
+        await p2.goto(url);
+        await p2.waitForFunction(() => typeof store !== 'undefined' && store.backend, null, { timeout: 15000 });
+        await p2.evaluate(async () => { await store.save({ id: 'lost1', kind: 'parking', violation: 'bike_lane', createdAt: new Date().toISOString(), observedAt: '2026-11-01T07:00:00', plate: 'TST9001', plateState: 'NY', street: 'BROADWAY', borough: 'MANHATTAN', status: 'texted', sentAt: new Date().toISOString(), lat: 40.7226, lon: -73.9982, outcome: 'Waiting' }); location.hash = 'log'; });
+        await p2.waitForSelector('[data-open="lost1"]', { timeout: 10000 });
+        assert.ok(await p2.$('#fu-missing'), 'My reports says the After 311 part did not load');
+        await p2.click('[data-open="lost1"]');
+        assert.ok(await p2.$('[data-log="save"][data-id="lost1"]'), 'the editor opens');
+        await p2.evaluate(() => { location.hash = 'report'; });
+        await p2.waitForSelector('#vgrid button', { timeout: 10000 });
+        await p2.evaluate(() => { location.hash = 'about'; });
+        await p2.waitForSelector('#bk-export', { timeout: 10000 });
+        // the lost script's own error is expected (a module that needs it may say so); nothing else may throw
+        const other = errs.filter(m => !/TTFollow|followup/i.test(m));
+        assert.deepEqual(other, []);
+      } finally { await ctx2.close(); }
+    });
+  }
   await step('no uncaught page errors', async () => { assert.deepEqual(pageErrors, []); });
 } finally {
   await browser.close(); server.close(); server.closeAllConnections?.();
