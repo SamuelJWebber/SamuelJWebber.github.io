@@ -1,9 +1,9 @@
 """Self-test of analyze.py on hand-made rows. Run: python selftest.py   (no network, no real row)
 
-Sixteen invented complaints and three invented server answers, whose right answers were worked out by hand and are
+Seventeen invented complaints and three invented server answers, whose right answers were worked out by hand and are
 written below beside each check. The rows cover: every closing code that matters, durations across midnight, a month
 end and a year end, a batch of three closings within 60 s at three places, closings and loggings on :00 seconds, a
-row at a listed station house, a row with no coordinates, an open complaint, a closing before the logging time, a
+row 90 m from a listed station house (inside the 100 m) and one 120 m from another (outside), a row with no coordinates, an open complaint, a closing before the logging time, a
 row with no precinct, a key fetched twice, and a "service unavailable" body under a page's name.
 """
 import json
@@ -24,9 +24,10 @@ ROWS = [
     (102, 'HY', '2026-01-01T00:00:10', '2026-01-01T00:01:15', 'C', 1, 'Precinct 1', '40.70000', '-73.99000'),    # 65
     (200, 'DT', '2026-02-28T23:50:00', '2026-03-01T00:10:00', 'T', 1, 'Precinct 2', '40.75000', '-73.98000'),    # 1200, over a month end
     (201, 'PS', '2026-02-28T20:00:00', '2026-03-01T00:10:00', 'N', 1, 'Precinct 2', '40.76000', '-73.98000'),    # 15000
-    (300, 'SW', '2026-06-15T12:00:00', '2026-06-15T12:03:00', 'G2', 1, 'Precinct 94', '40.72699', '-73.95298'),  # 180, at a station house
+    (202, 'OT', '2026-02-28T23:55:00', '', '0', 0, 'Precinct 2', '40.75144', '-73.98000'),                       # open, 160 m from 200
+    (300, 'SW', '2026-06-15T12:00:00', '2026-06-15T12:03:00', 'G2', 1, 'Precinct 94', '40.72780', '-73.95298'),  # 180, 90 m from a station house
     (301, 'CW', '2026-06-15T13:00:00', '2026-06-15T13:00:30', 'G1', 1, 'Precinct 94', '', ''),                   # 30, no place
-    (302, 'PP', '2026-07-04T08:00:00', '', '0', 0, 'Unspecified', '40.80000', '-73.95000'),                      # open, no precinct
+    (302, 'PP', '2026-07-04T08:00:00', '', '0', 0, 'Unspecified', '40.80966', '-73.95234'),                      # open, no precinct, 120 m from a station house
     (303, 'OT', '2026-07-04T09:00:00', '2026-07-04T08:59:00', 'J', 0, 'Precinct 5', '40.60000', '-74.10000'),    # -60
     (400, 'BL', '2026-01-01T00:30:00', '2026-01-01T02:00:00', 'N', 1, 'Precinct 1', '40.70000', '-74.00000'),    # 5400, same place as 100
     (401, 'BL', '2026-01-03T10:00:00', '2026-01-03T10:20:00', 'G2', 1, 'Precinct 1', '40.70000', '-74.00000'),   # 1200, same place
@@ -137,21 +138,22 @@ check('S22 printed', '| 2020 | 20.0% (20/100) |' in T and '| 2021 | 60.0% (6/10)
 
 # ---------------------------------------------------------------- B. with the rows
 body = [line(r) for r in ROWS]
-write(os.path.join(raw, '06-rows-after-0.csv'), HEAD + '\n' + '\n'.join(body[:9]) + '\n')
+write(os.path.join(raw, '06-rows-after-0.csv'), HEAD + '\n' + '\n'.join(body[:10]) + '\n')
 write(os.path.join(raw, '07-rows-after-303.csv'), '{"message":"Service unavailable","errorCode":"service-unavailable","data":{}}')
-write(os.path.join(raw, '08-rows-after-303-retry.csv'), HEAD + '\n' + body[0] + '\n' + '\n'.join(body[9:]) + '\n')  # key 100 twice
+write(os.path.join(raw, '08-rows-after-303-retry.csv'), HEAD + '\n' + body[0] + '\n' + '\n'.join(body[10:]) + '\n')  # key 100 twice
 write(os.path.join(raw, '09-rows-after-603.csv.partial'), HEAD + '\n"999","2026-0')
+# 202 is 160 m from stand-in 200 and 602 is 160 m from stand-in 600: neither counts at 150 m (S20 below)
 # the server's own counts, as soda.py count and check return them: bike lane right, hydrant one too many logged
-write(os.path.join(raw, '01-count-before.json'), json.dumps([{'n': '16', 'nc': '14', 'kmin': '100', 'kmax': '603'}]))
+write(os.path.join(raw, '01-count-before.json'), json.dumps([{'n': '17', 'nc': '14', 'kmin': '100', 'kmax': '603'}]))
 write(os.path.join(raw, '02-check.json'), json.dumps([
     {'d': 'BL', 'n': '5', 'nc': '5', 'neg': '0', 'u1': '1', 'u2': '2', 'u5': '2', 'o3h': '0', 'cs0': '4', 'ks0': '4', 'vis': '5'},
     {'d': 'HY', 'n': '3', 'nc': '2', 'neg': '0', 'u1': '0', 'u2': '1', 'u5': '1', 'o3h': '1', 'cs0': '1', 'ks0': '1', 'vis': '2'}]))
 R, T = run(work)
-check('check: the count of the window agrees', "16 complaints, 14 closed. The rows hold 16 and 14: the same." in T, True)
+check('check: the count of the window agrees', "17 complaints, 14 closed. The rows hold 17 and 14: the same." in T, True)
 check('check: bike lane agrees with the server', [l for l in T.splitlines() if l.startswith('| Blocked Bike Lane | 5 | 5 | 0 |')][-1].endswith('| same |'), True)
 check('check: a server count that differs is shown', [l for l in T.splitlines() if l.startswith('| Blocked Hydrant | 3 |')][0].endswith('| rows differ: logged -1 |'), True)
 check('check: codes two ways', R['CHK']['codes']['rows'].get('G1'), 4)
-check('rows: 16, the key fetched twice counted once', R['rows']['rows'], 16)
+check('rows: 17, the key fetched twice counted once', (R['rows']['rows'], R['rows']['keys_fetched_twice']), (17, 1))
 check('rows: files read', R['rows']['files'], ['06-rows-after-0.csv', '08-rows-after-303-retry.csv'])
 check('nothing left out', R['not_computed'], [])
 
@@ -164,7 +166,7 @@ K = ['n', 'closed', 'open', 'neg', 'u1m', 'u2m', 'u5m', 'u10m', 'u30m', 'u60m', 
 # all eight: 13 logged, 12 closed; durations 30 50 60 65 180 1200 1200 5400 5400 15000 21601 22200; median 1200 s
 check('S1 all eight', sp(R['S1']['All eight'], K), [13, 12, 1, 0, 2, 4, 5, 5, 7, 7, 3, 0, 0, 20.0])
 # all: adds -60 (counts under every X) and 1800 (not under 30 min)
-check('S1 all Illegal Parking', sp(R['S1']['All Illegal Parking'], K), [16, 14, 2, 1, 3, 5, 6, 6, 8, 9, 3, 0, 0, 20.0])
+check('S1 all Illegal Parking', sp(R['S1']['All Illegal Parking'], K), [17, 14, 3, 1, 3, 5, 6, 6, 8, 9, 3, 0, 0, 20.0])
 check('S1 bike lane', sp(R['S1']['Blocked Bike Lane'], K), [5, 5, 0, 0, 1, 2, 2, 2, 3, 3, 0, 0, 0, 20.0])
 check('S2 G1: 30, 50, 60 s', sp(R['S2']['G1'], ['n', 'closed', 'u1m', 'u2m', 'median_min']), [3, 3, 2, 3, 0.8])
 check('S2 C: 65 and 22200 s', sp(R['S2']['C'], ['n', 'closed', 'median_min']), [2, 2, 185.5])
@@ -178,7 +180,7 @@ check('S4 weekdays logged', [R['S4']['weekday'][d]['n'] for d in ('Mon', 'Tue', 
 check('S4 Monday: 180, 30, 21601 s', sp(R['S4']['weekday']['Mon'], ['closed', 'u5m', 'median_min']), [3, 2, 3.0])
 check('S6 all eight', {k: v for k, v in R['S6']['All eight'].items() if v}, {'closed': 12, 'open': 1, 'T': 2, 'W': 1, 'C': 2, 'G1': 3, 'G2': 2, 'N': 2})
 check('S6 all', {k: v for k, v in R['S6']['All Illegal Parking'].items() if v},
-      {'closed': 14, 'open': 2, 'T': 2, 'W': 1, 'C': 2, 'G1': 4, 'G2': 2, 'N': 2, 'J': 1})
+      {'closed': 14, 'open': 3, 'T': 2, 'W': 1, 'C': 2, 'G1': 4, 'G2': 2, 'N': 2, 'J': 1})
 check('S7 precinct 1', R['S7']['1'], {'closed': 5, 'G1': 2, 'G2': 1, 'N': 1, 'C': 1, 'T': 0})
 check('S9 all eight', R['S9']['All eight'], {'G1': 3, 'G2': 2})
 check('S10 station house', R['S10']['at a listed station house'], {'n': 1, 'closed': 1, 'u2m': 0, 'u5m': 1, 'contra': 1, 'ticketed': 0})
@@ -196,6 +198,8 @@ check('S13 precincts', R['S13']['precincts'], {'1': {'den': 5, 'T1': 1, 'T2': 3,
 check('S13 precincts with any', R['S13']['precincts_with_any'], {'1': 1, '2': 1, '5': 1})
 # S14: precinct 1 closes at 00:00:20, 00:01:00, 00:01:15 at three places: one batch. Farthest pair: 101 and 102.
 far = round(hav((40.71, -74.0), (40.70, -73.99)))
+check('hand distances to the station houses: 90 m and 120 m', (round(hav((40.72780, -73.95298), (40.72699, -73.95298))),
+                                                               round(hav((40.80966, -73.95234), (40.80858, -73.95234)))), (90, 120))
 check('S14 hand distance is about 1.4 km', 1390 < far < 1400, True)
 g3 = R['S14']['greedy']['3']
 check('S14 population', R['S14']['population'], 13)
@@ -205,7 +209,7 @@ check('S14 k=5', R['S14']['greedy']['5']['batches'], 0)
 check('S14 calendar minute: 00:00 holds one, 00:01 two', R['S14']['minute']['3']['batches'], 0)
 check('S14 on the updated time (each 2 s later)', (R['S14']['updated']['3']['batches'], R['S14']['updated']['3']['complaints']), (1, 3))
 check('S14 same second: 200 and 201', R['S14']['same_second'], {'2': {'groups': 1, 'complaints': 2}, '3': {'groups': 0, 'complaints': 0}})
-check('S15 W12', R['S15']['W12'], {'closed': 14, 'closed_sec0': 11, 'logged': 16, 'logged_sec0': 13, 'neg': 1})
+check('S15 W12', R['S15']['W12'], {'closed': 14, 'closed_sec0': 11, 'logged': 17, 'logged_sec0': 14, 'neg': 1})
 check('S15 keeps the years', R['S15']['years']['2020']['cs0'], 10)
 check('S16 3 in 7 days: the place of 100, 400, 401', R['S16']['3in7d'], {'places': 1, 'complaints': 3, 'precincts': {'1': 1}})
 check('S16 5 in 7 days', R['S16']['5in7d']['places'], 0)

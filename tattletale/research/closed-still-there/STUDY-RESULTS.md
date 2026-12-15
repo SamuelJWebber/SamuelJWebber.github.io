@@ -45,6 +45,17 @@ server's own count of the window, before and after the download (629,843 complai
 and in the rows); every descriptor's counts against one grouped request; the closing codes against the exact texts
 coded here; the 2026 rows against the server's bands. No difference in any of them.
 
+## Against earlier work (S21, S22)
+- **DOI 2024, Tables 12 and 13.** On 2020-01-01 to 2022-08-30 this table gives 2.9% closed in 5 minutes or less
+  (22,147 of 775,269), 6.7% in 10 (51,886) and 17.1% in 20 (132,344). The report's rows (2.1, 5.6, 15.3) are
+  nearer these running totals (3.6 points apart in all) than the separate bands 2.9, 3.8, 10.4 (7.4 points). Read
+  as running totals, the three rows cannot be added, and "nearly a quarter in 20 minutes or less" is not what
+  this table gives. For placards the two readings are equally far (6.1 points each). The report's window began
+  2019-06-16, which this table does not hold, so the check is not like for like.
+- **Streetsblog 2021** reported blocked-bike-lane closings in under 5 minutes rising from 1% to 6% between 2016
+  and 2021. This table: 4.5% in 2020 (373 of 8,255), 6.2% in 2021 (822 of 13,362), then 1.1% in 2025 and 1.6% in
+  2026. The 78th Precinct, which the article put at 16%, has 2.5% in this window (300 of 11,949, the eight).
+
 ## Readings and Deviations
 - Reading 1, Reading 2 (2026-12-10, dated by a file time, committed 2026-12-15 before any table): choices the spec
   left open; table S23 added. Reading 3 (2026-12-15, before the code ran on a real row): nine points, in the spec.
@@ -69,8 +80,12 @@ coded here; the 2026 rows against the server's bands. No difference in any of th
   were not rewritten after seeing this; S8's table of exact texts lets a reader regroup them.
 
 ## Scripts
-`soda.py` (the requests; `selftest_soda.py`, no network), `analyze.py` (the tables; `selftest.py`, sixteen hand-made
-rows, 75 checks), `second_way.py`. Both self-tests pass: fixture-proven. Raw rows are not in this repository.
+`soda.py` (the requests; `selftest_soda.py`, no network), `analyze.py` (the tables; `selftest.py`, seventeen
+hand-made rows whose answers were worked out by hand, 76 checks), `second_way.py`. Both self-tests pass:
+fixture-proven. Sixteen deliberate breakages of `analyze.py` (a threshold, a window, a radius, a code order, one at
+a time) each make `selftest.py` fail; two of them, the 100 m station radius and the 150 m search radius, did not
+until a row was moved and a row was added on 2026-12-15 after the tables were computed (the analysis itself was
+not changed by that). Raw rows are not in this repository.
 To reproduce: `python soda.py WORKDIR count count-before`, `check`, `years`, `texts`, `doi`, `rows-months`,
 `count count-after`; then `python analyze.py WORKDIR ../../geo/station-houses.json`.
 

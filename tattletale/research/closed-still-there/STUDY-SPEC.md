@@ -263,3 +263,18 @@ second for second, and a month with more than 50,000 rows takes a second page (`
 request then makes the city's server read one month instead of the year, and the session has a fixed end.
 Unchanged: the rows asked for, the limits of section 4, and every table. Check that nothing is lost: the total of
 the rows must equal the server's own count of the window (`count`), sent before and after.
+
+## Deviation 2 (a name only): point 8 of Reading 3 is listed as "Deviation 2" in `STUDY-RESULTS.md`
+The order of the requests and the two added requests were decided before any number was seen. Their effect: the
+tables the server counts were seen about fifteen minutes before the row tables were computed. Between the two,
+`analyze.py` gained the "shows / cannot show" notes, the checks section and lower memory use; no rule of a table
+changed, and the self-test gave the same answers before and after.
+
+## Deviation 4 (2026-12-15, about 14:15 New York time, AFTER the row tables were seen): one repeated row removed from S17
+S17's closings are those of the eight app descriptors (Reading 1, point 1). The code as run first also printed a
+row "All Illegal Parking", which repeated the "All eight" row figure for figure. It was removed. No figure changed.
+
+## After the tables (2026-12-15): the self-test was made stricter, the analysis was not changed
+Sixteen deliberate breakages of `analyze.py` were tried against `selftest.py`. Fourteen made it fail at once. Two
+did not: a station radius other than 100 m, and a search radius other than 150 m. One hand-made row was moved and
+one added so that both now fail. This changed the test only.
