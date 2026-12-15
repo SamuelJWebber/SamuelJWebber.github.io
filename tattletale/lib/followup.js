@@ -684,8 +684,9 @@
 
   // ---------- context from the city's own data (D) ----------
   const q = s => String(s || '').replace(/'/g, "''");
+  // bins of whole minutes from logging to closing, counted with the seconds (TTReport.SECS_SQL): '0-4' is under 300 s
   const BINS = [[5, '0-4'], [10, '5-9'], [30, '10-29'], [60, '30-59'], [120, '60-119'], [180, '120-179']];
-  const binExpr = () => `case(${BINS.map(([m, l]) => `${R.MINS_SQL}<${m},'${l}'`).join(',')},true,'180+')`;
+  const binExpr = () => `case(${BINS.map(([m, l]) => `${R.SECS_SQL}<${m * 60},'${l}'`).join(',')},true,'180+')`;
   const BIN_ORDER = [...BINS.map(b => b[1]), '180+'];
   // how this precinct closed this kind of complaint over the last 12 months, by closing words and minutes to close
   function precinctQueryUrl(c, now) {

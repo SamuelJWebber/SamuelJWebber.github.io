@@ -609,6 +609,18 @@ test('context from the city\'s data: the precinct\'s closings and the closings e
   const u = decodeURIComponent(F.precinctQueryUrl(c, after(27)));
   assert.match(u, /police_precinct='Precinct 5'/); assert.match(u, /descriptor='Blocked Bike Lane'/); assert.match(u, /created_date>'2025-11-21T/);
   assert.match(u, /\$group=resolution_description,case\(/);
+  // the bins count the seconds (TTReport.SECS_SQL, the study's formula): run as the server would on two wall-clock times
+  const sel = new URL(F.precinctQueryUrl(c, after(27))).searchParams.get('$select'), cases = [...sel.matchAll(/(\(date_diff_d[^<>]+)<(\d+),'([^']+)'/g)];
+  assert.deepEqual(cases.map(m => [m[1] === R.SECS_SQL, +m[2], m[3]]), [[true, 300, '0-4'], [true, 600, '5-9'], [true, 1800, '10-29'], [true, 3600, '30-59'], [true, 7200, '60-119'], [true, 10800, '120-179']]);
+  assert.match(sel, /,true,'180\+'\) as bin,count\(\*\) as n$/);
+  const at = s => { const [d, t] = s.split('T'), [y, mo, da] = d.split('-').map(Number), [h, mi, se] = t.split(':').map(Number); return { y, mo, da, h, mi, se }; };
+  const secs = new Function('closed_date', 'created_date', 'date_trunc_ymd', 'date_diff_d', 'date_extract_hh', 'date_extract_mm', 'date_extract_ss', `return ${cases[0][1]};`);
+  const binOf = (created, closed) => { const v = secs(at(closed), at(created), x => ({ ...x, h: 0, mi: 0, se: 0 }), (a, b) => (Date.UTC(a.y, a.mo - 1, a.da) - Date.UTC(b.y, b.mo - 1, b.da)) / 864e5, x => x.h, x => x.mi, x => x.se); return (cases.find(m => v < +m[2]) || [0, 0, 0, '180+'])[3]; };
+  assert.equal(binOf('2026-11-20T10:00:50', '2026-11-20T10:05:10'), '0-4', '4 minutes 20 seconds is under 5 minutes');
+  assert.equal(binOf('2026-11-20T10:00:01', '2026-11-20T10:30:00'), '10-29', '29 minutes 59 seconds');
+  assert.equal(binOf('2026-11-20T10:00:00', '2026-11-20T10:30:00'), '30-59');
+  assert.equal(binOf('2026-11-30T23:58:30', '2026-12-01T00:02:10'), '0-4', 'over a month end');
+  assert.equal(binOf('2026-11-20T10:00:00', '2026-11-20T13:00:00'), '180+');
   const p = F.parsePrecinct([
     { resolution_description: WORDS.gone, bin: '0-4', n: '30' }, { resolution_description: WORDS.gone, bin: '30-59', n: '20' },
     { resolution_description: WORDS.summons, bin: '60-119', n: '40' }, { resolution_description: WORDS.noAction, bin: '10-29', n: '10' },
