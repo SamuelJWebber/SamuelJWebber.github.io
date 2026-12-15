@@ -112,18 +112,20 @@ const FACE_INNER = [90, 105, 185, 205].map((v, i) => (i % 2 ? FACE_AT[1] : FACE_
 const DRAG = [250, 300, 450, 480]; // a cover the rider adds by hand, on the car's side
 async function addHelpers(page) {
   await page.evaluate(() => {
-    window.__draw = async (plate, painting) => {
+    window.__draw = async (plate, painting, noPlate) => {
       const c = document.createElement('canvas'); c.width = 1600; c.height = 1200; const g = c.getContext('2d');
       g.fillStyle = '#6d7379'; g.fillRect(0, 0, 1600, 1200); g.fillStyle = '#2e3236'; g.fillRect(200, 250, 1200, 600);
-      g.fillStyle = '#f7f3e3'; g.fillRect(560, 620, 480, 220); g.strokeStyle = '#111'; g.lineWidth = 8; g.strokeRect(560, 620, 480, 220);
-      g.fillStyle = '#12306b'; g.font = 'bold 40px Arial'; g.textAlign = 'center'; g.fillText('NEW YORK', 800, 668); g.font = 'bold 120px Arial'; g.fillText(plate, 800, 800);
+      if (!noPlate) { // noPlate: the car with no plate on it, so the detectors find none to cover
+        g.fillStyle = '#f7f3e3'; g.fillRect(560, 620, 480, 220); g.strokeStyle = '#111'; g.lineWidth = 8; g.strokeRect(560, 620, 480, 220);
+        g.fillStyle = '#12306b'; g.font = 'bold 40px Arial'; g.textAlign = 'center'; g.fillText('NEW YORK', 800, 668); g.font = 'bold 120px Arial'; g.fillText(plate, 800, 800);
+      }
       if (painting) { const b = await createImageBitmap(await (await fetch('tools/tests/fixtures/painted-face.jpg')).blob()); g.drawImage(b, 1300, 870, b.width * 0.9, b.height * 0.9); }
       return c;
     };
     window.__seed = async list => {
       for (const r of list) {
         if (r._photo) { const c = await window.__draw(r._photo.plate, r._photo.painting); delete r._photo; await keepPhoto(r, c); }
-        if (r._photo2) { const c = await window.__draw(r._photo2.plate, true); const key = r.id + '#k1'; await keepPhoto({ ...r, observedAt: TTReport.toLocalInput(new Date(r.rechecks[0].at)) }, c, key); r.rechecks[0].photo = key; delete r._photo2; }
+        if (r._photo2) { const c = await window.__draw(r._photo2.plate, true, r._photo2.noPlate); const key = r.id + '#k1'; await keepPhoto({ ...r, observedAt: TTReport.toLocalInput(new Date(r.rechecks[0].at)) }, c, key); r.rechecks[0].photo = key; delete r._photo2; }
         if (r._rows) { TTFollow.applyCheck(r, r._rows, r._at); delete r._rows; delete r._at; }
         for (const k of r.rechecks || []) if (k.thumb === '*') k.thumb = (await window.__draw('TST1234')).toDataURL('image/jpeg', 0.5).replace(/^(data:image\/jpeg;base64,)/, '$1');
         if (r._checks) { for (const [rows, a] of r._checks) TTFollow.applyCheck(r, rows, a); delete r._checks; }
@@ -192,6 +194,7 @@ async function makeRecordFor(page, id) {
   return page.evaluate(() => window.__curbTest.recordJob);
 }
 async function finishRecord(page) {
+  await page.evaluate(() => { window.__curbTest.record = null; });
   await page.click('[data-fu="rec-make"]');
   await page.waitForFunction(() => window.__curbTest.record, null, { timeout: 60000 });
   return page.evaluate(() => { const r = window.__curbTest.record; return { name: r.name, text: r.text, facts: r.facts, plan: r.plan, size: r.size, times: r.times, textOnly: r.textOnly, hashes: r.hashes }; });
@@ -231,6 +234,9 @@ try {
       await openReport(page, 'fuL2'); assert.equal(await stateOf(page, 'fuL2'), 'ambiguous');
       const t = await panelText(page, 'fuL2'); assert.match(t, /The city logged 2 illegal-parking complaints within 150 m of here/);
       assert.equal(await page.locator('[data-fu-panel="fuL2"] .fu-cand').count(), 2);
+      // each candidate's closing in the city's words, quoted short; never the app's label as if NYPD wrote it
+      assert.match(t, /closed \w{3} \w{3} \d+, \d+:\d\d [AP]M as "no violation observed on arrival"\./);
+      assert.doesNotMatch(t, /Gone when police came/i);
       assert.equal(await page.getAttribute('[data-fu-panel="fuL2"] a[href*="check-status"]', 'href'), 'https://portal.311.nyc.gov/check-status/');
       await shot(page, 'lookup-several', card('fuL2'));
       await page.click('[data-fu="pick"][data-id="fuL2"][data-key="61230003"]');
@@ -295,7 +301,9 @@ try {
     });
     await step('a report saved by tt-v14 (matched by number, an old re-check) opens and reads correctly', async () => {
       await openReport(page, 'fuV14'); assert.equal(await stateOf(page, 'fuV14'), 'ready');
-      const t = await panelText(page, 'fuV14'); assert.match(t, /City row 61230014: you said this is yours\./); assert.match(t, /Your photo .+, 18 minutes after the closing, at the same spot \(3 m from the report\), the same plate read\./);
+      const t = await panelText(page, 'fuV14'); assert.match(t, /City row 61230014: you said this is yours\./);
+      // tt-v14 kept the app's label, not the city's words: said as such, never quoted
+      assert.match(t, /\(that version's summary: gone when police came; the city's words were not kept by the older version of the app that looked it up\)\./); assert.doesNotMatch(t, /as ""|"Gone when police came"/i); assert.match(t, /Your photo .+, 18 minutes after the closing, at the same spot \(3 m from the report\), the same plate read\./);
       await shot(page, 'old-v14', card('fuV14'));
     });
 
@@ -308,7 +316,7 @@ try {
       await page.click('[data-fu="closed311-save"][data-id="fuM"]');
       await page.waitForFunction(() => (store.get('fuM').follow || {}).riderClosed);
       await openReport(page, 'fuM'); assert.equal(await stateOf(page, 'fuM'), 'need-photo');
-      const t = await panelText(page, 'fuM'); assert.match(t, /You entered that 311 said it was closed .+ \("Gone when police came"\)\. The city has not published its closing yet, so anything made from this is a draft\./);
+      const t = await panelText(page, 'fuM'); assert.match(t, /You entered that 311 said it was closed .+ \(chosen from the app's list: gone when police came; 311's words were not entered\)\. The city has not published its closing yet, so anything made from this is a draft\./);
       assert.match(t, /A photo now, 3\d minutes after the closing, would still count\./);
       await shot(page, 'rider-closed', card('fuM'));
     });
@@ -343,8 +351,9 @@ try {
       assert.equal(job.fail, '', 'the detectors loaded'); notes.push(`${W}: record 1 (first ever in this page) ready ${job.times.ready} ms after the tap, detectors loaded in ${job.times.load} ms, first photo ${job.times.first} ms, second ${job.times.second} ms`);
       await shot(page, 'record-preview-draft');
       const r = await finishRecord(page);
-      // no words pasted from 311's message: the headline names what the rider picked, and says it is a draft
-      assert.match(r.facts.headline, /^Draft: the rider says 311 reported this complaint closed as "gone when police came"\. 3\d minutes later the car was still there\. The city has not published the closing yet\.$/);
+      // no words pasted from 311's message: the headline quotes nothing (the rider's pick is the app's label, not 311's
+      // words), and says it is a draft
+      assert.match(r.facts.headline, /^Draft: the rider says 311 reported this complaint closed \(311's words were not entered\)\. 3\d minutes later the car was still there\. The city has not published the closing yet\.$/);
       assert.match(r.text.split('\n')[1], /^DRAFT: the closing time was entered by the rider/);
       assert.equal(r.name.includes('draft'), true); assert.equal(r.textOnly, false);
       await saveRecord(page, 1); await shot(page, 'record-made-draft');
@@ -356,7 +365,8 @@ try {
       await page.waitForFunction(() => store.get('fuM').city && store.get('fuM').city.closed);
       await openReport(page, 'fuM'); assert.equal(await stateOf(page, 'fuM'), 'ready');
       const t = await panelText(page, 'fuM');
-      assert.match(t, /NYPD closed it .+, 4[34] minutes after 311 logged it: "Gone when police came"\./);
+      assert.match(t, /NYPD closed it .+, 4[34] minutes after 311 logged it, as "no violation observed on arrival"\./);
+      assert.doesNotMatch(t, /"Gone when police came"|half within/i);
       assert.match(t, /You entered .+ from 311's message; the city's record says .+, 7 minutes later\. The city's time is used\./);
       assert.match(t, /Possible match, not confirmed: city row 61230020 is the only illegal-parking complaint/);
       await page.waitForFunction(() => (store.get('fuM').follow || {}).ctx, null, { timeout: 15000 });
@@ -413,6 +423,27 @@ try {
       assert.match(r.facts.headline, /^NYPD closed this complaint as "no violation observed on arrival"\. 2\d minutes later the car was still there\.$/);
       assert.match(r.text, /Rider's 311 number: 311-12345678\./); assert.match(r.facts.notShown, /the rider chose it after comparing/);
       await saveRecord(page, 3); await closeModal(page);
+    });
+    await step('a plate the app read but could not find to cover: that photo is left out, until the rider covers it', async () => {
+      const r = base('fuNF', 15, 2); r.rechecks = [look(r, -0.2)]; const rows = [rowFor(r, { key: '61230040', closed: T0 - 40 * M })];
+      await page.evaluate(list => window.__seed(list), [{ ...r, _photo: { plate: 'TST1234' }, _photo2: { plate: 'TST1234', noPlate: true }, _rows: rows, _at: iso(T0 - 0.1 * H) }]);
+      await openReport(page, 'fuNF'); assert.equal(await stateOf(page, 'fuNF'), 'ready');
+      const job = await makeRecordFor(page, 'fuNF'); assert.equal(job.fail, '');
+      assert.deepEqual(job.gates.second, { in: false, why: 'plate' }, JSON.stringify(job.covers.second)); assert.equal(job.gates.first.in, true);
+      assert.equal(await page.locator('[data-fu-out="second"]').innerText(), 'Left out: the app read a plate in this photo but could not find it to cover. Drag across the plate to cover it yourself: a cover of your own puts the photo back in.');
+      assert.equal(await page.locator('[data-fu-out="first"]').count(), 0);
+      await page.locator('[data-fu-out="second"]').scrollIntoViewIfNeeded(); await shot(page, 'record-plate-not-found');
+      let out = await finishRecord(page);
+      assert.ok(out.plan.photos.first && !out.plan.photos.second, 'only the first photo is drawn: ' + JSON.stringify(out.plan.photos));
+      assert.equal(out.facts.coverNote, 'The second photo is left out: the app read a plate in it but could not find it to cover.');
+      assert.ok(out.facts.reasons.some(x => x.code === 'photo-left-out'), JSON.stringify(out.facts.reasons));
+      // a cover of the rider's own on that photo puts it back
+      const cv = page.locator('canvas[data-fu-slot="second"]'); await cv.scrollIntoViewIfNeeded(); const b = await cv.boundingBox(), k = b.width / job.sizes.second.w;
+      await page.mouse.move(b.x + PLATE[0] * k, b.y + PLATE[1] * k); await page.mouse.down(); await page.mouse.move(b.x + PLATE[2] * k, b.y + PLATE[3] * k, { steps: 6 }); await page.mouse.up();
+      assert.deepEqual(await page.evaluate(() => window.__curbTest.recordJob.gates.second), { in: true, why: '', byRider: true });
+      assert.equal(await page.locator('[data-fu-out="second"]').count(), 0, 'the notice is gone');
+      out = await finishRecord(page); assert.ok(out.plan.photos.second, 'the second photo is back in');
+      await closeModal(page);
     });
     await step('"It\'s gone" in one tap: recorded, agrees with the closing, counted', async () => {
       await openReport(page, 'fuG'); assert.equal(await stateOf(page, 'fuG'), 'need-photo');

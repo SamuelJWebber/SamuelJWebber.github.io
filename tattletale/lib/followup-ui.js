@@ -110,7 +110,7 @@
     const f = r.follow || {}, list = ev.id === 'ambiguous' ? (f.cands || []) : [r.city];
     const one = c => {
       const when = c.mins != null ? `${F.fmtMin(Math.abs(c.mins))} ${c.mins < 0 ? 'before' : 'after'} you sent it` : '';
-      const fact = [`${c.descriptor || 'Illegal parking'}, logged ${F.fmtAt(c.created)}${when ? ` (${when})` : ''}`, c.address ? R.titleCase(c.address) : '', c.m != null ? `${c.m} m from your report` : '', c.closed ? `closed ${F.fmtAt(c.closed)}: ${c.result}` : 'not closed'].filter(Boolean).join('; ');
+      const fact = [`${c.descriptor || 'Illegal parking'}, logged ${F.fmtAt(c.created)}${when ? ` (${when})` : ''}`, c.address ? R.titleCase(c.address) : '', c.m != null ? `${c.m} m from your report` : '', c.closed ? `closed ${F.fmtAt(c.closed)} ${F.closedAs(c.result, c.resolution)}` : 'not closed'].filter(Boolean).join('; ');
       return `<div class="fu-cand"><div><b>City row ${esc(c.key)}</b>: ${esc(fact)}.</div><div class="row">${btn('pick', r.id, 'This one is mine', '', ` data-key="${esc(c.key)}"`)}</div></div>`;
     };
     return `<div class="fu-cands">${list.filter(Boolean).map(one).join('')}<p class="small">Compare with your 311 number on <a href="${STATUS_311}" target="_blank" rel="noopener">311's status page</a>: it shows the address and status 311 gave your complaint.</p></div>`;
@@ -286,7 +286,6 @@
   }
 
   // ---------- the record: covers, the rider's look, the picture ----------
-  const WHY_TEXT = 'Left out: plates and faces could not be covered on this phone.';
   function modal(html) { const root2 = $('#modal-root'); root2.innerHTML = `<div class="modal fu-modal" role="dialog" aria-modal="true" aria-label="The record"><div class="card">${html}</div></div>`; }
   const status = t => { const s = $('#fu-rec-status'); if (s) s.textContent = t; };
   function startWorker() {
@@ -316,6 +315,16 @@
   }
   const SLOTS = ['first', 'second'];
   const coversOf = slot => { const p = job.pics[slot]; return p && p.canvas && job.found[slot] ? X.planCovers(job.found[slot], p.canvas.width, p.canvas.height, { rider: job.rider[slot] }) : []; };
+  // whether a photo goes into the record, and why not: the detectors failed (every photo out), none is kept, or the
+  // app read a plate in it that no automatic cover lies on and the rider has not covered it (F.photoGate)
+  function gateOf(s) {
+    const p = job.pics[s];
+    if (job.fail) return { in: false, why: 'detectors' };
+    if (!p || !p.canvas) return { in: false, why: 'nophoto' };
+    return F.photoGate(s === 'first' ? job.plate1 : job.k.plate, coversOf(s));
+  }
+  const gates = () => Object.fromEntries(SLOTS.map(s => [s, gateOf(s)]));
+  const leftOutWhy = (s, g) => (g.why === 'nophoto' ? `Left out. ${job.pics[s].why}` : F.leftOutText(g.why));
   function covered(slot, outline) {
     const p = job.pics[slot], c = document.createElement('canvas'); c.width = p.canvas.width; c.height = p.canvas.height;
     const g = c.getContext('2d'); g.drawImage(p.canvas, 0, 0); g.fillStyle = '#111';
@@ -327,7 +336,7 @@
     const r = D.store.get(id), ev = r && F.evaluate(r, ctx()); if (!ev || !ev.record) { D.toast('No record can be made for this report yet.'); return; }
     if (job && job.worker) job.worker.end();
     const rec = (r.follow && r.follow.record) || {}, rc = rec.covers || {};
-    job = { id, k: ev.look.k, rider: { first: [...(rc.first || [])], second: [...(rc.second || [])] }, stack: [], withRef: !!rec.withRef, pics: {}, found: {}, fail: '', t0: performance.now(), times: {} };
+    job = { id, k: ev.look.k, plate1: r.plate || '', rider: { first: [...(rc.first || [])], second: [...(rc.second || [])] }, stack: [], withRef: !!rec.withRef, pics: {}, found: {}, fail: '', t0: performance.now(), times: {} };
     const my = job;
     modal(`<h2>Make the record</h2><p class="small" id="fu-rec-status" role="status">Covering plates and faces, on this phone…</p><div id="fu-rec-body"></div><div class="row">${btn('rec-close', id, 'Close')}</div>`);
     for (const s of SLOTS) my.pics[s] = await loadPhoto(s === 'first' ? r.id : my.k.photo);
@@ -352,8 +361,8 @@
   function closeRecord() { if (job && job.worker) job.worker.end(); if (job && job.url) URL.revokeObjectURL(job.url); job = null; $('#modal-root').innerHTML = ''; D.redraw(); }
   function factsNow(r) {
     const ev = F.evaluate(r, ctx()); if (!ev || !ev.record) return null;
-    const cx = (r.follow || {}).ctx, ok = !job.fail;
-    return F.recordFacts(r, ev, { reads: job.reads, firstPhoto: !!job.pics.first.blob, withRef: job.withRef, covers: { first: ok, second: ok },
+    const cx = (r.follow || {}).ctx, g = gates();
+    return F.recordFacts(r, ev, { reads: job.reads, firstPhoto: !!job.pics.first.blob, withRef: job.withRef, covers: { first: g.first.in, second: g.second.in }, why: { first: g.first.why, second: g.second.why },
       context: cx && r.city && String(cx.key) === String(r.city.key) ? { precinct: cx.precinct, minute: cx.minute } : null });
   }
   function drawRecordBody() {
@@ -362,9 +371,11 @@
     if (job.fail) h += `<div class="notice bad" id="fu-rec-fail"><b>Plates and faces could not be covered on this phone</b> (${esc(job.fail)}). No photo goes into this record: it is made of text only.</div>`;
     else {
       h += `<p class="small"><b>Look at both pictures before sharing.</b> No plate, face or anything else that identifies a person should be visible. Drag across anything the app missed to cover it.</p><div class="fu-pics">`;
+      const g = gates();
       for (const s of SLOTS) {
         const p = job.pics[s], label = s === 'first' ? 'First photo, when reported' : 'Second photo, after the closing';
-        h += `<div class="fu-pic">${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered"></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}<span>${label}</span></div>`;
+        const out = p.canvas && !g[s].in ? `<div class="notice bad small" data-fu-out="${s}">${esc(F.leftOutText(g[s].why))} ${esc(F.PLATE_BACK)}</div>` : '';
+        h += `<div class="fu-pic">${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered"></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}<span>${label}</span>${out}</div>`;
       }
       h += `</div><div class="row">${btn('rec-undo', job.id, 'Undo my last cover', '', job.stack.length ? '' : ' disabled')}<span class="small muted" id="fu-rec-count">${coverCount()}</span></div>`;
     }
@@ -376,7 +387,7 @@
     status(job.fail ? 'Text only: the reason is below.' : `Covered: ${coverCount()}. Ready ${(job.times.ready / 1000).toFixed(1)} s after you tapped.`);
     $('#fu-rec-ref').onchange = e => { job.withRef = e.target.checked; };
     for (const cv of document.querySelectorAll('canvas[data-fu-slot]')) paintPreview(cv), bindDrag(cv);
-    if (test()) test().recordJob = { fail: job.fail, times: { ...job.times }, found: JSON.parse(JSON.stringify(job.found)), sizes: Object.fromEntries(SLOTS.map(s => [s, job.pics[s].canvas ? { w: job.pics[s].canvas.width, h: job.pics[s].canvas.height, stored: job.pics[s].stored } : null])), covers: Object.fromEntries(SLOTS.map(s => [s, coversOf(s)])) };
+    if (test()) test().recordJob = { fail: job.fail, gates: gates(), times: { ...job.times }, found: JSON.parse(JSON.stringify(job.found)), sizes: Object.fromEntries(SLOTS.map(s => [s, job.pics[s].canvas ? { w: job.pics[s].canvas.width, h: job.pics[s].canvas.height, stored: job.pics[s].stored } : null])), covers: Object.fromEntries(SLOTS.map(s => [s, coversOf(s)])) };
   }
   const coverCount = () => SLOTS.map(s => { const cs = coversOf(s), a = cs.filter(x => x.by === 'auto').length, m = cs.length - a; return `${s === 'first' ? 'first photo' : 'second photo'} ${a} by the app${m ? ` + ${m} by you` : ''}`; }).join(', ');
   function paintPreview(cv) { const c = covered(cv.dataset.fuSlot, true); cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); }
@@ -401,15 +412,15 @@
     if (!job) return; const my = job, r = D.store.get(my.id), facts = r && factsNow(r); if (!facts) return;
     const b = $('[data-fu="rec-make"]'); if (b) b.disabled = true; status('Making the picture…');
     const t0 = performance.now();
-    const imgs = {}, missing = {};
-    for (const s of SLOTS) { const p = my.pics[s]; if (!my.fail && p.canvas) imgs[s] = covered(s, false); else missing[s] = my.fail ? WHY_TEXT : `Left out. ${p.why}`; }
+    const imgs = {}, missing = {}, g = gates();
+    for (const s of SLOTS) { if (g[s].in) imgs[s] = covered(s, false); else missing[s] = leftOutWhy(s, g[s]); }
     const madeAt = new Date(now()), { canvas, plan } = T.render(facts, imgs, { missing, madeAt: F.fmtAt(madeAt) });
     const blob = await T.toJpeg(canvas, 0.9), bytes = new Uint8Array(await blob.arrayBuffer());
     if (!T.exifFree(bytes)) { status('The picture came out carrying metadata it must not carry, so it was not kept and nothing can be shared.'); return; }
     const hashes = { record: await T.sha256Hex(bytes), first: my.pics.first.blob ? await T.sha256Hex(my.pics.first.blob) : '', second: my.pics.second.blob ? await T.sha256Hex(my.pics.second.blob) : '' };
     const r2 = D.store.get(my.id); if (!r2) return;
     r2.follow = r2.follow && typeof r2.follow === 'object' ? r2.follow : { v: F.VERSION };
-    r2.follow.record = { madeAt: madeAt.toISOString(), look: my.k.at, withRef: my.withRef, covers: { first: my.rider.first, second: my.rider.second }, reads: my.reads, firstPhoto: !!my.pics.first.blob, textOnly: !imgs.first && !imgs.second, why: my.fail || '', grade: facts.grade, hashes, app: D.appVersion || '' };
+    r2.follow.record = { madeAt: madeAt.toISOString(), look: my.k.at, withRef: my.withRef, covers: { first: my.rider.first, second: my.rider.second }, reads: my.reads, firstPhoto: !!my.pics.first.blob, textOnly: !imgs.first && !imgs.second, why: my.fail || '', left: { first: g.first.why, second: g.second.why }, grade: facts.grade, hashes, app: D.appVersion || '' };
     await D.store.save(r2);
     if (job !== my) return;
     my.times.make = Math.round(performance.now() - t0);

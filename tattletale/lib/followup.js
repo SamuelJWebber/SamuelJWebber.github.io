@@ -48,13 +48,47 @@
     'Closed, no detail': 'The city gives no closing words, so a later photo contradicts nothing.',
   };
   const labelKind = l => (CONTRADICTED.includes(l) ? 'contradicted' : DONE.includes(l) ? 'done' : 'unclear');
-  // the city's words in a short phrase that claims no more than they do
+  // The city's words in a short phrase that claims no more than they do, to be printed in quotation marks: a fixed
+  // short form for the city's standard wordings (in the order TTReport.bucket tests them), else the words themselves,
+  // cut to their first sentence. '' when there are no words: the app's own label (TTReport.bucket) is never quoted as
+  // if the city had written it.
+  const PHRASES = [
+    [/issued a summons/i, 'police issued a summons'],
+    [/made an arrest/i, 'police made an arrest'],
+    [/corrected without the need/i, 'condition corrected without a summons'],
+    [/upon their arrival/i, 'no violation observed on arrival'],
+    [/no evidence of a criminal violation/i, 'no evidence of a violation at that time'],
+    [/police action was not necessary/i, 'police action not necessary'],
+    [/does not fall under the jurisdiction/i, "not under NYPD's jurisdiction"],
+    [/reviewed your complaint and provided additional information/i, 'reviewed your complaint and provided additional information below'],
+    [/a report was prepared/i, 'a report was prepared'],
+    [/unable to gain entry/i, 'unable to gain entry'],
+  ];
+  function shortQuote(words, n = 12) {
+    const s = String(words || '').replace(/\s+/g, ' ').trim().replace(/^the (new york city )?police department (responded to the complaint and )?/i, '').replace(/^their investigation determined that /i, '');
+    const first = ((s.match(/^.*?[.!?](\s|$)/) || [s])[0]).trim().replace(/[.!?]$/, '');
+    const w = first.split(' ').filter(Boolean);
+    return w.length > n ? w.slice(0, n).join(' ') + '…' : first;
+  }
   function closingPhrase(label, words) {
-    const w = String(words || '');
-    if (label === 'Gone when police came') return /upon their arrival/i.test(w) ? 'no violation observed on arrival' : /no evidence/i.test(w) ? 'no evidence of a violation at that time' : 'gone when police came';
-    if (label === 'Police said no action needed') return 'police action not necessary';
-    if (label === 'Moved along, no ticket') return 'condition corrected without a summons';
-    return String(label || 'closed').toLowerCase();
+    const w = String(words || '').trim(); if (!w) return '';
+    for (const [re, p] of PHRASES) if (re.test(w)) return p;
+    return shortQuote(w);
+  }
+  // "as "police issued a summons"", or "with no closing words" when the city gave none
+  const closedAs = (label, words) => { const p = closingPhrase(label, words); return p ? `as "${p}"` : 'with no closing words'; };
+  // A closing (closingOf) with no words to quote, said plainly: why there are none, and the app's own label said as a
+  // label, never in quotation marks. A report saved by tt-v14 kept the app's label of a city closing, not its words.
+  function wordless(cl) {
+    if (cl.src === 'rider') return { why: "311's words were not entered", label: cl.label ? `chosen from the app's list: ${cl.label.toLowerCase()}` : '' };
+    if (cl.unkept) return { why: "the city's words were not kept by the older version of the app that looked it up", label: `that version's summary: ${String(cl.label).toLowerCase()}` };
+    return { why: 'the city gave no closing words', label: '' };
+  }
+  // how a closing was worded: 'as "no violation observed on arrival"', 'with no closing words', or '(the reason)'
+  function saidAs(cl) {
+    const p = closingPhrase(cl.label, cl.words); if (p) return `as "${p}"`;
+    if (cl.src === 'city' && !cl.unkept) return 'with no closing words';
+    const w = wordless(cl); return `(${[w.label, w.why].filter(Boolean).join('; ')})`;
   }
 
   // ---------- times: the city's are New York wall-clock strings, the phone's are UTC ISO ----------
@@ -178,6 +212,7 @@
     const c = r.city, rc = follow(r).riderClosed;
     if (c && c.closed) {
       const out = { at: ms(c.closed), src: 'city', label: c.result, words: c.resolution || '', key: c.key };
+      if (c.resolution === undefined && c.result && c.result !== 'Closed, no detail') out.unkept = true; // saved by tt-v14
       if (rc && rc.at && isFinite(ms(rc.at))) {
         const diff = (ms(rc.at) - out.at) / 60e3;
         if (Math.abs(diff) > RIDER_DIFF_MIN) out.note = `You entered ${fmtAt(rc.at)} from 311's message; the city's record says ${fmtAt(c.closed)}, ${fmtMin(Math.abs(diff))} ${diff > 0 ? 'earlier' : 'later'}. The city's time is used.`;
@@ -288,10 +323,10 @@
     }
     // a closing is known: the city's, or the one the rider entered
     ev.draft = closing.src === 'rider';
-    const phrase = closingPhrase(closing.label, closing.words);
+    const said = saidAs(closing);
     say(closing.src === 'city' ? 'ok' : 'warn', closing.src === 'city'
-      ? `NYPD closed it ${fmtAt(closing.at)}${c && c.created ? `, ${fmtMin(minsBetween(c.created, closing.at))} after 311 logged it` : ''}: "${closing.label}".`
-      : `You entered that 311 said it was closed ${fmtAt(closing.at)} ("${closing.label}"). The city has not published its closing yet, so anything made from this is a draft.`);
+      ? `NYPD closed it ${fmtAt(closing.at)}${c && c.created ? `, ${fmtMin(minsBetween(c.created, closing.at))} after 311 logged it${said[0] === '(' ? '' : ','}` : ''} ${said}.`
+      : `You entered that 311 said it was closed ${fmtAt(closing.at)} ${said}. The city has not published its closing yet, so anything made from this is a draft.`);
     if (closing.note) say('warn', closing.note);
     const kind = labelKind(closing.label);
     // a closing the rider entered is waiting for the city's: the look-up stays on offer in every state below
@@ -375,9 +410,10 @@
     const phrase = closingPhrase(cl.label, cl.words), gap = fmtMin(x.afterMin);
     const car = x.plate === 'same' ? 'the car was still there' : 'a car was still parked at the same spot';
     const tail = x.plate === 'unread' ? ' (its plate could not be read in that photo)' : x.plate === 'nofirst' ? ' (the first photo has no plate to compare)' : '';
-    if (cl.src === 'rider') return `Draft: the rider says 311 reported this complaint closed as "${phrase}". ${cap(gap)} later ${car}${tail}. The city has not published the closing yet.`;
+    const how = phrase ? ` as "${phrase}"` : ` (${wordless(cl).why})`;
+    if (cl.src === 'rider') return `Draft: the rider says 311 reported this complaint closed${how}. ${cap(gap)} later ${car}${tail}. The city has not published the closing yet.`;
     const pre = ev.match && ev.match.kind === 'time-place' ? 'Possible match: ' : '';
-    return `${pre}NYPD closed ${pre ? 'the' : 'this'} complaint as "${phrase}". ${cap(gap)} later ${car}${tail}.`;
+    return `${pre}NYPD closed ${pre ? 'the' : 'this'} complaint${how}. ${cap(gap)} later ${car}${tail}.`;
   }
   const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -393,7 +429,11 @@
     else if (m.kind === 'time-place') add('match-only-far', 'minor', `The only candidate, but logged ${m.mins != null ? fmtMin(Math.abs(m.mins)) + (m.mins < 0 ? ' before' : ' after') + ' the report' : 'at an unknown time'}${m.m != null ? ` and ${m.m} m away` : ''}.`);
     else add('match-none', 'major', 'No city row is matched yet.');
     if (cl && cl.src === 'rider') add('closing-rider', 'minor', "Closing time entered by the rider from 311's message; the city has not published it yet.");
-    if (cl && labelKind(cl.label) === 'contradicted') add('label', 'ok', `NYPD's closing words ("${closingPhrase(cl.label, cl.words)}") are contradicted by a parked car.`);
+    // a car there later is at odds with these closings; it does not prove them false (it may have left and come back)
+    if (cl && labelKind(cl.label) === 'contradicted') {
+      const p = closingPhrase(cl.label, cl.words);
+      add('label', 'ok', p ? `NYPD closed it with words ("${p}") that a car still parked at the spot is at odds with.` : `${cl.src === 'rider' ? 'The closing the rider noted' : "NYPD's closing"} ${saidAs(cl)} is at odds with a car still parked at the spot.`);
+    }
     if (x && x.spot && x.spot.known) {
       const a1 = x.spot.acc1, a2 = x.spot.acc2, d = Math.round(x.spot.d);
       if (a1 == null || a2 == null) add('gps-acc-unknown', 'minor', `Second photo ${d} m from the report's point; ${a1 == null && a2 == null ? 'neither point' : a1 == null ? "the report's point" : "the photo's point"} recorded no GPS accuracy.`);
@@ -408,8 +448,11 @@
     else if (p1.sure === true && p2.sure === true) add('plate-both-sure', 'ok', 'The same plate was read in both photos, by both of the app\'s readers.');
     else add('plate-unsure', 'minor', `The same plate was read in both photos, but the readers did not both agree on it in ${p1.sure === true ? 'the second' : p2.sure === true ? 'the first' : 'either'} photo.`);
     if (rec.firstPhoto === false || (rec.firstPhoto == null && !r.photoKept)) add('first-photo-missing', 'minor', 'No first photo was kept on the phone.');
-    // a record whose photos were left out (the detectors could not cover them): a reader sees no photo at all
-    if (rec.covers && rec.covers.first === false && rec.covers.second === false) add('photos-left-out', 'major', 'No photo is in this record: plates and faces could not be covered on this phone. The photos stay on the phone.');
+    // a record whose photos were left out (the detectors could not cover them, or a plate the app read could not be
+    // found to cover): a reader sees no photo at all, or only one
+    const isOut = s => !!(rec.covers && rec.covers[s] === false), why = s => (rec.why && rec.why[s]) || 'detectors';
+    if (isOut('first') && isOut('second')) add('photos-left-out', 'major', why('first') === 'detectors' && why('second') === 'detectors' ? 'No photo is in this record: plates and faces could not be covered on this phone. The photos stay on the phone.' : 'No photo is in this record (the reason is in each photo\'s place). The photos stay on the phone.');
+    else for (const s of SLOTS) if (isOut(s) && why(s) === 'plate') add('photo-left-out', 'minor', `The ${s} photo is left out: ${PLATE_NOT_FOUND}.`);
     if (x) {
       const exif = ms(k.exifAt), phone = ms(k.phoneAt);
       if (k.timeSource === 'exif' && isFinite(exif) && isFinite(phone)) {
@@ -434,8 +477,27 @@
     return `the phone was ${Math.abs(s)} s ${s > 0 ? 'fast' : 'slow'}`;
   }
 
+  // ---------- which photo may go into a record ----------
+  // A photo in which the app read a plate (the report's plate for the first, the look's for the second) goes in only
+  // when an automatic plate cover lies in it, or the rider drew a cover of their own on it. Fail closed, per photo: the
+  // detectors can load, run and find no plate box in a photo whose plate the reader read.
+  // covers: lib/redact.js planCovers() for that photo. -> { in, why: '' | 'plate', byRider }
+  const SLOTS = ['first', 'second'];
+  const PLATE_NOT_FOUND = 'the app read a plate in it but could not find it to cover';
+  const PLATE_BACK = 'Drag across the plate to cover it yourself: a cover of your own puts the photo back in.';
+  function photoGate(plateRead, covers) {
+    const cs = covers || [];
+    if (!normPlate(plateRead)) return { in: true, why: '' };
+    if (cs.some(c => c.by === 'auto' && (c.kind === 'plate' || c.kind === 'mixed'))) return { in: true, why: '' };
+    if (cs.some(c => c.by === 'rider')) return { in: true, why: '', byRider: true };
+    return { in: false, why: 'plate' };
+  }
+  // the words in a left-out photo's place, on the record and in the dialog
+  const leftOutText = why => (why === 'plate' ? `Left out: ${PLATE_NOT_FOUND.replace(' in it ', ' in this photo ')}.` : 'Left out: plates and faces could not be covered on this phone.');
+
   // ---------- the record's facts and its three lines (what it shows, what it rests on, what it does not show) ----------
-  // extra: { reads, firstPhoto, withRef, covers: { first, second } (true when the picture is in), context: { precinct, minute } }
+  // extra: { reads, firstPhoto, withRef, covers: { first, second } (true when the picture is in),
+  //          why: { first, second } ('detectors' | 'plate' | 'nophoto': why a photo is out), context: { precinct, minute } }
   function recordFacts(r, ev, extra = {}) {
     if (!ev || !ev.record) return null;
     const cl = ev.closing, x = ev.look, k = x.k, c = r.city || null, g = grade(r, ev, extra), v = R.VMAP[r.violation];
@@ -455,7 +517,7 @@
       source: key ? `NYC Open Data, 311 Service Requests, unique key ${key}${ev.match && ev.match.kind === 'time-place' ? ' (a possible match by time and place)' : ' (chosen by the rider as theirs)'}.` : '',
       ref: extra.withRef && String(r.ref || '').trim() ? `Rider's 311 number: ${String(r.ref).trim()}.` : '',
       closed: cl.src === 'city' ? `NYPD closed it ${fmtAt(cl.at)}${c && c.created ? `, ${fmtMin(minsBetween(c.created, cl.at))} after 311 logged it` : ''}.` : `Closed ${fmtAt(cl.at)}, by the rider's note of 311's message (not yet published by the city).`,
-      words: cl.words ? `"${String(cl.words).trim()}"` : `(${cl.label})`,
+      words: cl.words ? `"${String(cl.words).trim()}"` : (w => `${cap(w.why)}${w.label ? `; ${w.label}` : ''}.`)(wordless(cl)),
       photo1: `First photo: ${fmtAt(R.fromLocalInput(r.observedAt) || r.createdAt)}, when reported.`,
       photo2: `Second photo: ${fmtAt(x.at)}, ${fmtMin(x.afterMin)} after the closing, ${Math.round(x.spot.d)} m from the first (${accTxt}).`,
       plateLine, clockLine,
@@ -463,12 +525,16 @@
       standing: 'A closing time is when NYPD entered a result. The city does not publish whether or when an officer came.',
       footer: `Made on the rider's phone by TattleTale NYC. Not checked by anyone else. ${extra.covers && extra.covers.first === false && extra.covers.second === false ? 'It holds no photo.' : 'Plates and faces are covered.'}`,
     };
-    const noPhotos = extra.covers && extra.covers.first === false && extra.covers.second === false;
-    facts.shows = `Shows: ${key ? `city row ${key}` : 'a complaint'} closed by NYPD ${fmtAt(cl.at)} as "${closingPhrase(cl.label, cl.words)}"${cl.src === 'rider' ? " (by the rider's note)" : ''}, and ${noPhotos ? 'the facts of ' : ''}a photo ${fmtMin(x.afterMin)} later at the same spot${n1 && n1 === n2 ? ' with the same plate read' : ''}${noPhotos ? ' (the photo itself stays on the phone)' : ''}.`;
+    const out = s => !!(extra.covers && extra.covers[s] === false), why = s => (extra.why && extra.why[s]) || 'detectors';
+    const noPhotos = out('first') && out('second'), secondOut = out('second'), phrase = closingPhrase(cl.label, cl.words);
+    const closedTxt = phrase ? `closed by NYPD ${fmtAt(cl.at)} as "${phrase}"${cl.src === 'rider' ? " (by the rider's note)" : ''}` : cl.src === 'rider' ? `closed ${fmtAt(cl.at)} by the rider's note of 311's message (311's words not entered)` : `closed by NYPD ${fmtAt(cl.at)} ${saidAs(cl)}`;
+    facts.shows = `Shows: ${key ? `city row ${key}` : 'a complaint'} ${closedTxt}, and ${secondOut ? 'the facts of ' : ''}a photo ${fmtMin(x.afterMin)} later at the same spot${n1 && n1 === n2 ? ' with the same plate read' : ''}${secondOut ? (why('second') === 'nophoto' ? ' (no copy of the photo was kept)' : ' (the photo itself stays on the phone)') : ''}.`;
     facts.restsOn = `Rests on: ${key ? `the city's public row (NYC Open Data, 311 Service Requests, unique key ${key})` : "the rider's note of 311's closing message"}; this phone's clock (${ck ? 'checked against a server' : 'not checked'}) and GPS; the app's plate read.`;
     facts.notShown = `Does not show: whether or when an officer came; whether the car left and came back between the closing and the photo; ${ev.match && ev.match.kind === 'rider' ? "that the city row is the rider's own (the rider chose it after comparing)" : "that the city row is the rider's own complaint (it was matched by time and place)"}.`;
     facts.context = [extra.context && extra.context.precinct ? precinctSentence(extra.context.precinct, c) : '', extra.context && extra.context.minute ? sameMinuteSentence(extra.context.minute) : ''].filter(Boolean);
-    facts.coverNote = extra.covers && (extra.covers.first === false || extra.covers.second === false) ? 'A photo is left out: plates and faces could not be covered on this phone.' : '';
+    // why a photo is not in the picture ('nophoto': none was kept, said in its place and in the grade)
+    facts.coverNote = [SLOTS.some(s => out(s) && why(s) === 'detectors') ? 'A photo is left out: plates and faces could not be covered on this phone.' : '',
+      ...SLOTS.filter(s => out(s) && why(s) === 'plate').map(s => `The ${s} photo is left out: ${PLATE_NOT_FOUND}.`)].filter(Boolean).join(' ');
     return facts;
   }
 
@@ -484,22 +550,24 @@
     const where = `complaint_type='Illegal Parking' AND descriptor='${q(c.descriptor)}' AND police_precinct='${q(c.precinct)}' AND created_date>'${since}' AND closed_date IS NOT NULL`;
     return `${R.SODA}?$select=${encodeURIComponent(`resolution_description,${b} as bin,count(*) as n`)}&$where=${encodeURIComponent(where)}&$group=${encodeURIComponent(`resolution_description,${b}`)}&$limit=500`;
   }
+  // the closings are counted by the city's words in their short quoted form (closingPhrase), never by the app's labels
   function parsePrecinct(rows) {
-    let total = 0; const bins = Object.fromEntries(BIN_ORDER.map(b => [b, 0])), labels = {};
+    let total = 0; const bins = Object.fromEntries(BIN_ORDER.map(b => [b, 0])), phrases = {};
     for (const row of rows || []) {
       const n = +row.n || 0; if (!n) continue; total += n;
       if (row.bin in bins) bins[row.bin] += n;
-      const l = R.bucket(row.resolution_description, 'Closed'); labels[l] = (labels[l] || 0) + n;
+      const p = closingPhrase('', row.resolution_description); phrases[p] = (phrases[p] || 0) + n;
     }
     let cum = 0, median = ''; for (const b of BIN_ORDER) { cum += bins[b]; if (!median && total && cum >= total / 2) median = b; }
-    return { total, f5: bins['0-4'], median, labels: Object.entries(labels).sort((a, b) => b[1] - a[1]) };
+    return { total, f5: bins['0-4'], median, phrases: Object.entries(phrases).sort((a, b) => b[1] - a[1]) };
   }
   const pct = (a, n) => { const v = n ? 100 * a / n : 0; return v > 0 && v < 1 ? '<1' : v < 10 ? v.toFixed(1).replace(/\.0$/, '') : String(Math.round(v)); };
   function precinctSentence(p, c) {
     if (!p || !p.total) return '';
-    const who = precinctName(c && c.precinct) || 'this precinct', med = p.median === '180+' ? '3 hours or more' : p.median ? `${p.median.replace('-', ' to ')} minutes` : '';
-    const top = p.labels.slice(0, 4).map(([l, n]) => `${pct(n, p.total)}% ${l.toLowerCase()}`).join(', ');
-    return `In the 12 months before, ${who} closed ${p.total.toLocaleString('en-US')} "${c.descriptor}" complaints: ${pct(p.f5, p.total)}% within 5 minutes of 311 logging them${med ? `, half within ${med}` : ''}; ${top}. (NYC Open Data)`;
+    const who = precinctName(c && c.precinct) || 'this precinct';
+    const med = p.median === '180+' ? '3 hours or more' : p.median === '0-4' ? 'under 5 minutes' : p.median ? `between ${p.median.replace('-', ' and ')} minutes` : '';
+    const top = (p.phrases || []).slice(0, 4).map(([ph, n], i) => `${pct(n, p.total)}% ${i ? '' : 'closed '}${ph ? `as "${ph}"` : 'with no closing words'}`).join(', ');
+    return `In the 12 months before, ${who} closed ${p.total.toLocaleString('en-US')} "${c.descriptor}" complaints: ${pct(p.f5, p.total)}% within 5 minutes of 311 logging them${med ? `, and the middle one took ${med}` : ''}${top ? `; ${top}` : ''}. (NYC Open Data)`;
   }
   // the illegal-parking complaints in the same precinct whose closing was entered within 60 seconds of this one's
   function sameMinuteQueryUrl(c) {
@@ -618,7 +686,7 @@
   }
 
   const api = { FORMAT, VERSION, CITY, MATCH, SPOT, AFTER, OFFER, CLOCK, EXIF_AGREE_S, RIDER_DIFF_MIN, CONTRADICTED, DONE, UNCLEAR_WHY, SEEN,
-    labelKind, closingPhrase, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
+    labelKind, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, photoGate, leftOutText, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
     checksOf, candidates, applyCheck, choose, matchOf, neverPublished, closingOf, riderClosed, nextCheckAt, dueForCheck, queryUrl,
     decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
     precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence,
