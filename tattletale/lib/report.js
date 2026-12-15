@@ -119,6 +119,13 @@
     if (res.sure != null) return !(res.sure && agree >= 2);
     return (!!res.zoomed && agree < 2) || (agree < 2 && res.score < PLATE_CLEAR_SCORE);
   }
+  // A one tap needs the plate read again after the photo (app.js tapReport), so the car before's plate cannot go out
+  // with the next car's photo. read: the live read as app.js keeps it (cam.live). Its frameAt is when the frame it read
+  // was captured (for a dim burst, the earliest frame), never when the read finished: a read takes hundreds of ms and
+  // one is nearly always on its way at a tap, so by its finishing time a frame from before the tap would count as
+  // "after the photo". shotAt: when the photo burst ended. A read with no frameAt never counts.
+  const readAfterShot = (read, plate, shotAt) => !!(read && plate && read.plate === plate && !read.unsure
+    && Number.isFinite(read.frameAt) && Number.isFinite(shotAt) && read.frameAt > shotAt);
 
   // ---------- status ----------
   // opened: Messages (or the 311 website) was opened; nobody saw it sent. texted/web: confirmed sent.
@@ -308,7 +315,7 @@
   }
 
   const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, MINS_SQL, STATION_M, atStations, stationsNear, statsScope, statsUrl, timingUrl, parseStats, parseTiming, pctText, timingSentences, outcomeSentence, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
-    where, streetName, weakPlace, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, isSent, isTracked, srDigits, confirmSent, migrateReport,
+    where, streetName, weakPlace, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, readAfterShot, isSent, isTracked, srDigits, confirmSent, migrateReport,
     bucket, NO_CRIME, CORRECTED, OLD_LABELS, labelOf, srQueryUrl, nearestQueryUrl, cityRecord, pickNearest, cityMismatch, toCSV, CSV_COLS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTReport = api;

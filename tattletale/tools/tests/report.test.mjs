@@ -300,3 +300,18 @@ test('CSV: acc, photo, city_descriptor, city_address and match columns', () => {
   assert.equal(get('city_descriptor'), 'Posted Parking Sign Violation'); assert.equal(get('city_address'), '80 CENTRE STREET');
   assert.equal(get('minutes_to_close'), '149');
 });
+
+test('one tap: "read again after the photo" goes by when the frame was captured, not when the read landed', () => {
+  const shotAt = NOW, read = (o = {}) => ({ plate: 'TST1234', unsure: false, ts: shotAt + 300, frameAt: shotAt + 40, ...o });
+  assert.equal(R.readAfterShot(read(), 'TST1234', shotAt), true, 'a frame captured 40 ms after the photo');
+  // the reviewer's case: a read in flight at the tap (frame from before it) that lands after the photo
+  assert.equal(R.readAfterShot(read({ frameAt: shotAt - 450 }), 'TST1234', shotAt), false);
+  assert.equal(R.readAfterShot(read({ frameAt: shotAt }), 'TST1234', shotAt), false, 'the same moment is not after');
+  assert.equal(R.readAfterShot(read({ frameAt: undefined }), 'TST1234', shotAt), false, 'no frame time: never after');
+  assert.equal(R.readAfterShot(read({ frameAt: null }), 'TST1234', shotAt), false);
+  assert.equal(R.readAfterShot(read({ unsure: true }), 'TST1234', shotAt), false, 'not sure');
+  assert.equal(R.readAfterShot(read({ plate: 'TST1235' }), 'TST1234', shotAt), false, 'another plate than the one at the tap');
+  assert.equal(R.readAfterShot(read(), '', shotAt), false, 'no plate at the tap');
+  assert.equal(R.readAfterShot(null, 'TST1234', shotAt), false);
+  assert.equal(R.readAfterShot(read(), 'TST1234', undefined), false, 'no photo time');
+});
