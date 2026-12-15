@@ -15,6 +15,27 @@ phone. Least flattering figure first.
   usually the main subject. Plates far in the background, at a steep angle, dirty, at night or smeared were not
   measured.
 
+## Faces behind glass, fourth measurement (2026-12-15): started, no result yet
+By `HIDING-SPEC.md`, "Faces behind glass, fourth measurement" (plan committed 16543f5 at 15:09 New York time, before
+anything was tried). **There is no held-out figure.** 35 held-out photos are fetched; their labelling had started.
+
+### Development only (the three earlier sets, 86 pictures; seen on the data, **tuned on**, not a result)
+Scored in Node from the wide-open boxes already recorded; the covers the app ships are unchanged (the rule is off).
+
+| | faces behind glass left visible | other faces left | pictures more than 25% covered | mean share covered |
+| --- | --: | --: | --: | --: |
+| the covers as shipped | 4 of 8 | 0 of 251 | 1 of 86 | 6.5% |
+| rule 1, face floor 0.2 inside a car's glass | 3 of 8 | 0 of 251 | 1 | 6.7% |
+| floor 0.15 | 3 of 8 | 0 of 251 | 1 | 7.0% |
+| floor 0.1 | 3 of 8 | 0 of 251 | 1 | 7.3% |
+| floor 0.05 | 3 of 8 | 0 of 251 | 6 | 8.9% |
+
+- Rule 1 alone hides one more (a taxi driver behind his windshield, at any floor from 0.2 down). The other three
+  stay visible at every floor: for a driver behind a food truck's windshield and a driver seen through a side
+  window the detector gives no box at all there, and the dim face behind a shop window has no plate under it, so
+  no glass region. A lower floor is not enough; rules 2 to 4 (an enlarged pass, a tone change, the band that needs
+  no detector) are not scored: 2 and 3 are not written, and 4 needs the reader's box, which the recorded runs lack.
+
 ## Faces and plates, third measurement (2026-12-15): boxes of impossible size
 By `HIDING-SPEC.md`, "Faces and plates, third measurement"; the rules were committed (d362da3, 13:19 New York time)
 before any figure here existed. Scored in Node from boxes already recorded, with `tools/bench/hiding-limits.mjs`.
