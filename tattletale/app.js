@@ -1342,6 +1342,7 @@ function renderLog() {
   $('#csv') && ($('#csv').onclick = () => download(new Blob([TTReport.toCSV(list)], { type: 'text/csv' }), `tattletale-${new Date().toISOString().slice(0, 10)}.csv`));
   TTFollowUI.afterLog(openId); // the city look-ups that are due, and the open report's context from the city's data
 }
+// "Check status on 311" only for a report with a 311 number to check; without one the After 311 block says what to do
 function editorHTML(r) {
   const outs = r.kind === 'idling' ? IDLE_OUTCOMES : OUTCOMES;
   return `<div class="card">
@@ -1350,7 +1351,7 @@ function editorHTML(r) {
     <label class="f" for="e-notes">Notes${r.kind === 'idling' ? ' (summons #, reward amount)' : ''}<input id="e-notes" value="${esc(r.notes || '')}"></label>
     ${r.status === 'opened' ? `<div class="notice warn small">${r.channel === 'web' ? 'The 311 website was opened' : 'Messages was opened'} ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}, but the app can't see whether you pressed ${r.channel === 'web' ? 'Submit' : 'Send'}. Paste the 311 number, or tap "I sent it" or "I didn't send it".</div>` : ''}
     ${TTFollowUI.panelHTML(r)}
-    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button><button class="btn small" type="button" data-log="unsent" data-id="${esc(r.id)}">I didn't send it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Edit and resend</button>` : ''}<a class="btn small" href="https://portal.311.nyc.gov/check-status/" target="_blank" rel="noopener">Check status on 311</a><button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
+    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button><button class="btn small" type="button" data-log="unsent" data-id="${esc(r.id)}">I didn't send it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Edit and resend</button>` : ''}${r.kind !== 'idling' && TTFollow.hasRef(r) ? `<a class="btn small" href="${TTFollowUI.STATUS_311}" target="_blank" rel="noopener">Check status on 311</a>` : ''}<button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
   </div>`;
 }
 document.addEventListener('click', e => {

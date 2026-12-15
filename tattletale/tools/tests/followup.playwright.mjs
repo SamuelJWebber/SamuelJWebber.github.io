@@ -255,6 +255,7 @@ try {
       assert.equal(await stateOf(page, 'fuL1'), 'open');
       assert.match(t, /Possible match, not confirmed: city row 61230001 is the only illegal-parking complaint the city logged within 150 m in that time, 3 minutes after you sent it, \d m away\./);
       assert.doesNotMatch(t, /officer (came|did not come)/i);
+      assert.equal(await page.locator(`${card('fuL1')} a.btn:has-text("Check status on 311")`).getAttribute('href'), 'https://portal.311.nyc.gov/check-status/', 'a 311 number: its status can be checked');
       await shot(page, 'lookup-one', card('fuL1'));
     });
     await step('look-up, several candidates: the rider compares on 311\'s status page and picks', async () => {
@@ -291,6 +292,7 @@ try {
       assert.doesNotMatch(t, /your 311 number|Look up your 311/i);
       assert.match(t, /There is no 311 number on this report: compare the time, address and type below with what you sent, and pick one only if you are sure\. If none is yours, pick none of them\./);
       assert.match(await page.locator('[data-fu-panel="fuNR"] [data-fu-how]').innerText(), /^No 311 number on this report: compare the time, address and type with what you sent\./);
+      assert.equal(await page.locator(`${card('fuNR')} a.btn:has-text("Check status on 311")`).count(), 0, 'no 311 number: no button to check one');
       await shot(page, 'no-number-several', card('fuNR'));
       await page.click('[data-fu="pick"][data-id="fuNR"][data-key="61230016"]'); await page.waitForFunction(() => store.get('fuNR').city && store.get('fuNR').city.match === 'rider');
       await openReport(page, 'fuNR'); assert.match(await panelText(page, 'fuNR'), /City row 61230016: you said this is yours\./);
