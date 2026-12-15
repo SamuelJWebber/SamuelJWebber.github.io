@@ -1,8 +1,9 @@
 # Results: what the city's own data shows about NYPD's closings of illegal-parking complaints
 
 Spec: `STUDY-SPEC.md`, committed alone as 1653c33 on 2026-12-10 before any request of the study. Readings 1 and 2
-(committed cbc5d69; their date rests on a file time, see the note in the spec), Reading 3 (0cf1fc0) and Deviations 1
-to 3 were all committed before the table they touch was computed. Source: NYC Open Data `erm2-nwe9`, complaint
+(committed cbc5d69; their date rests on a file time, see the note in the spec), Deviation 1 (cbc5d69), Reading 3
+(0cf1fc0, whose point 8 the spec also names Deviation 2) and Deviation 3 (1a8cc1d) were all committed before the
+table they touch was computed; Deviation 4 was made after the tables were seen. Source: NYC Open Data `erm2-nwe9`, complaint
 type Illegal Parking. **Snapshot: 2026-12-15, 13:53 to 14:13 New York time** (the spec said 2026-12-10). 27
 requests, listed below. Every table S1 to S23 is computed. Proof level of every figure: **seen on the data** (the
 city's public table as it stood that afternoon). The counts behind every table are in `STUDY-RESULTS.json`.
@@ -75,23 +76,27 @@ coded here; the 2026 rows against the server's bands. No difference in any of th
   2026. The 78th Precinct, which the article put at 16% for its own set of complaint kinds, has 2.5% in this
   window (300 of 11,949, the eight).
 
-## Readings and Deviations
-- Reading 1, Reading 2 (2026-12-10, dated by a file time, committed 2026-12-15 before any table): choices the spec
-  left open; table S23 added. Reading 3 (2026-12-15, before the code ran on a real row): nine points, in the spec.
-- **Deviation 1** (2026-12-15, before any number was seen): rows and grouped tables fetched on 12-15, not 12-10.
-  Reason: the 12-10 download stopped part-way; one snapshot of one day.
-- **Deviation 2** (2026-12-15, before any number was seen; point 8 of Reading 3): the grouped requests were sent
-  before the rows, and two requests not in the plan were added (`count`, `check`). Reason: the session had a fixed
-  end; the checks. Effect: the tables the server counts (S5, S8, S9 by year, S15 by year, S21, S22) were seen about
-  fifteen minutes before the row tables were computed. What changed in `analyze.py` in between, all in the commit
-  history: the "shows / cannot show" notes, the checks section, less memory. No rule of a table and no figure:
-  every check the self-test held before still passed after.
-- **Deviation 3** (2026-12-15 14:07, before any row was fetched): the rows were fetched one month of logging at a
-  time, not paged across the year. Reason: the year-wide page (request 06) got no byte in 300 seconds. Same rows,
-  same limits; the total equals the server's count.
-- **Deviation 4** (2026-12-15, after the row tables were seen): one row was removed from S17, "All Illegal
-  Parking". It repeated the "All eight" row figure for figure, because S17's closings are the eight's. No figure
-  changed.
+## Readings and Deviations (named and ordered as in `STUDY-SPEC.md`, with the commit that put each there)
+- **Reading 1** and **Reading 2** (2026-12-10, dated by a file time; committed 2026-12-15 in cbc5d69, before any
+  request of that day): choices the spec left open; Reading 2 adds table S23.
+- **Deviation 1** (2026-12-15, before any number was seen; cbc5d69, before the first request): rows and grouped
+  tables fetched on 12-15, not 12-10. Reason: the 12-10 download stopped part-way; one snapshot of one day.
+- **Reading 3** (2026-12-15, about 14:00, before the code ran on any real row; 0cf1fc0 at 13:59:32): nine points.
+- **Deviation 3** (2026-12-15, 14:07, before any row was fetched; 1a8cc1d at 14:07:11): the rows were fetched one
+  month of logging at a time, not paged across the year. Reason: the year-wide page (request 06) got no byte in 300
+  seconds. Same rows, same limits; the total equals the server's count.
+- **Deviation 2** (a name only, for point 8 of Reading 3, which was committed in 0cf1fc0; the section giving the name
+  was added to the spec in 0571e47 at 14:23, after the tables were seen): the grouped requests were sent before the
+  rows, and two requests not in the plan were added (`count`, `check`). Reason: the session had a fixed end; the
+  checks. Effect: the tables the server counts (S5, S8, S9 by year, S15 by year, S21, S22) were seen about fifteen
+  minutes before the row tables were computed. What changed in `analyze.py` in between, all in the commit history:
+  the "shows / cannot show" notes, the checks section, less memory. No rule of a table and no figure: every check
+  the self-test held before still passed after.
+- **Deviation 4** (2026-12-15, about 14:15, after the row tables were seen; in the spec since 0571e47 at 14:23): one
+  row was removed from S17, "All Illegal Parking". It repeated the "All eight" row figure for figure, because S17's
+  closings are the eight's. No figure changed.
+- **After the tables** (2026-12-15, in the spec since 0571e47): the self-test was made stricter; the analysis was
+  not changed (see "Scripts").
 - Memory was measured on pages of the unfinished 12-10 download before the full run (brief's rule for a shared
   laptop); those outputs were deleted unread. Peak memory of the full run: 309 MB.
 - **What the spec got wrong, reported as found, not repaired:** its closing codes were written from the texts in

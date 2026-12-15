@@ -278,3 +278,13 @@ row "All Illegal Parking", which repeated the "All eight" row figure for figure.
 Sixteen deliberate breakages of `analyze.py` were tried against `selftest.py`. Fourteen made it fail at once. Two
 did not: a station radius other than 100 m, and a search radius other than 150 m. One hand-made row was moved and
 one added so that both now fail. This changed the test only.
+
+## Note of 2026-12-15, after an outside review of the results (dated by the commit that adds it; nothing above is changed)
+- **When Deviations 2 and 4 entered this file.** Both sections, and "After the tables", were committed together in
+  0571e47 at 14:23, after the row tables had been computed. Deviation 4 is a change made after the tables were seen.
+  "Deviation 2" gives a name to point 8 of Reading 3, which was committed before (0cf1fc0, 13:59:32); naming it
+  changed no rule. `STUDY-RESULTS.md` lists the Readings and Deviations under the names used here, in this order.
+- **Tables added afterwards.** In answer to the review, two tables were added to the results, each marked "looked at
+  afterwards, not in the spec" as section 5 requires: S17 split by place (the seven listed station houses against
+  the street) and S14 against chance (the batch rule on closing times moved at random). They are computed by
+  `afterwards.py` and change no table above.
