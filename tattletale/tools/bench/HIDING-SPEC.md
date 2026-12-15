@@ -154,3 +154,23 @@ written. Four departures from the label procedure were made while labelling, bef
    tile). The photo at its own size and the sheet: f15, f17, f18, f20, f22, f23, f24. **The sheet only, with no
    search for faces that got no proposal: f16, f21, f25, f26.** On the last 13 photos a face of 20 to 25 px with no
    proposal at 0.2 or above is more likely to have been missed than on the first 13.
+
+Held-out set (labelled and scored by a second worker, 2026-12-15). No label, setting or script was changed after the
+held-out figure was seen. Departures, all made before any held-out figure existed except where said:
+5. **Proposals shown from 0.2 and 16 px**, as in item 1 (825 groups on the 30 photos). The search, unlike item 4, was
+   the same on every photo: every 1.6x tile of all 30, plus closer crops of every band where people stand.
+6. **Size rule** as in item 2, with one addition: a proposal under 18 px was labelled when the face measured at least
+   20 px in a closer crop, with its box redrawn (6 faces). Boxes that sat off the face were redrawn too (13 redrawn in
+   all, those 6 included).
+7. **Printed faces.** The worker's brief asked for them to be labelled with a mark `not-a-person` and left out of the
+   count. `hiding-sheet.py` accepts no such mark and `hiding-score.mjs` counts every face in the file it is given, so
+   the 3 printed faces of 20 px or more (posters) went into a separate file that is not scored.
+8. **A duplicate in the set.** Two of the 30 files are one photograph in two gradings (same size, the same faces at
+   the same pixels), fetched from two Commons pages. Both stayed in, as the set was fixed before anything ran on it,
+   and both carry the same 9 faces: two faces seen more clearly in the lighter copy were added to the darker copy
+   before scoring. The results give the figure counting that photograph once beside the spec's figure.
+9. **Seconds** for the held-out photos are estimated for a 1920 px photo from the 1280 px run's time per detector
+   read (the estimate `hiding-score.mjs` makes), not measured at 1920 px as on the tuning set.
+10. **The values before 2026-12-15** were scored on the held-out labels from the wide-open run's boxes (its whole
+   picture and 640 px passes, floor 0.3, today's margins), not from a run of their own. This is the only second
+   score; the final values were scored once, from their own run.
