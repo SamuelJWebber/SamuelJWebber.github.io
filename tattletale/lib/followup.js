@@ -582,27 +582,33 @@
   const handOf = g => (g && g.in && g.on && g.on !== 'box' ? (g.noPlate ? 'noplate' : g.byRider ? 'cover' : '') : '');
   // ---------- how well the covers were measured (tools/bench/HIDING-RESULTS.md, seen on the data, on a laptop) ----------
   // One place, so a later measurement changes these numbers and nothing else.
-  // Faces: 30 street photos the app had never seen, labelled and counted by someone who did not build the covers: the
-  // covers left 1 of 93 faces at least partly visible (95% interval 0.2 to 5.8%), a dim face behind a shop window (with
-  // the settings before the 2026-12-15 tuning: 4 of 93). The covers black out a good part of a picture: more than 12%
-  // in half of those photos, a few almost entirely.
+  // Faces, with the covers as they are now (the size limits of the third measurement): 30 street photos the app had
+  // never seen, labelled and counted by someone who did not build the covers, and the covered pictures looked through
+  // by another: the covers left 2 of 69 faces visible (95% interval 0.8 to 10%), a taxi driver behind his windshield
+  // and a driver behind a side window, both in shadow. On all three sets of photos (86 photos, 259 faces) every face
+  // these covers leave visible is in shadow behind glass, so the rider is told where to look hardest. Before the size
+  // limits: 1 of 93 on another 30 photos.
+  // No picture was more than a quarter covered (the most 19%, the median 3%), so nothing is said about blacked-out area
+  // (blackMedianPct 0); the second measurement's "over 12% in half of them" was before the size limits.
   // Plates: all 67 plates in daylight test photos where the plate was the main subject; the plate detector was chosen
   // on those photos. Dark or rainy photos, and phone photos, were never measured.
   const HIDING = {
-    faces: { left: 1, of: 93, photos: 30, unseen: true, outsider: true, missed: 'a dim face behind a shop window', blackMedianPct: 12 },
+    faces: { left: 2, of: 69, photos: 30, unseen: true, outsider: true, missed: 'both in shadow behind glass, like a driver behind a windshield', lookAt: 'windshields and windows', blackMedianPct: 0 },
     plates: { hidden: 67, of: 67, daylight: true, mainSubject: true, chosenOn: true },
     never: 'Dark or rainy photos, and phone photos, were never measured.',
   };
-  // the notice above the two pictures: plain words, the measured figures, what was missed, what was never measured.
-  // "1 of 93 faces" and "3 of 93 faces" both read right; `missed` says what was missed, in the measurement's words.
+  // the notice above the two pictures: plain words, the measured figures, what was missed, where to look, what was never
+  // measured. "1 of 93 faces" and "3 of 93 faces" both read right; `missed` says what was missed, in the measurement's
+  // words; `lookAt` is where the rider should look hardest, because that is where the misses were.
   function hidingWarning(h = HIDING) {
     const f = h.faces, p = h.plates;
     const where = `On ${f.photos} street photos${f.unseen ? ' it had never seen' : ''}${f.outsider ? ', counted by someone who did not build it' : ''}`;
+    const look = f.lookAt ? ` Look hardest at ${f.lookAt}.` : '';
     const black = f.blackMedianPct ? ` Its covers also black out a lot: over ${f.blackMedianPct}% of the picture in half of them.` : '';
     const plates = p.hidden === p.of ? `all ${p.of} plates` : `${p.hidden} of ${p.of} plates`;
     const photos = `${p.daylight ? 'daylight ' : ''}test photos${p.mainSubject ? ' where the plate was the main subject' : ''}`;
     return [`The app misses some faces, and it can miss a plate.`,
-      `${where}, it left ${f.left} of ${f.of} faces at least partly visible${f.missed ? ` (${f.missed})` : ''}.${black}`,
+      `${where}, it left ${f.left} of ${f.of} faces at least partly visible${f.missed ? ` (${f.missed})` : ''}.${look}${black}`,
       `It covered ${plates} in ${photos}${p.chosenOn ? ', the photos its plate detector was chosen on' : ''}. ${h.never}`];
   }
   const TICK = 'I looked at both pictures: no plate and no face shows';
