@@ -147,6 +147,21 @@ except SystemExit as e:
     check('8 cap message', e.code, 'cap reached: 60 requests')
 check('8 no request past the cap', called, [])
 
+# 10. rows by month: twelve windows that tile W12 with no gap and no overlap; a full page asks for the month's next page
+ms = soda.months()
+check('10 twelve months', [m for m, _ in ms], ['2025-12'] + [f'2026-{i:02d}' for i in range(1, 12)])
+check('10 first and last second are the window', (ms[0][1][0], ms[-1][1][1]), soda.W12)
+from datetime import datetime, timedelta
+gaps = [(datetime.fromisoformat(ms[i + 1][1][0]) - datetime.fromisoformat(ms[i][1][1])) for i in range(11)]
+check('10 each month starts one second after the one before ends', set(gaps), {timedelta(seconds=1)})
+work, seen, sleeps, code = run([Body([HEAD, rows(3, 100)]), Body([HEAD, rows(1, 200)])] + [Body([HEAD])] * 11, 'rows-months')
+check('10 requests: two for the first month, one for each other', len(seen), 13)
+check('10 first month window', "2025-12-01T00%3A00%3A00%27%20and%20%272025-12-31T23%3A59%3A59" in seen[0][0], True)
+check('10 second page of the month starts after its last key', "unique_key%20%3E%20%27102%27" in seen[1][0] and '2025-12-31' in seen[1][0], True)
+check('10 next month starts from the first key', "unique_key%20%3E%20%270%27" in seen[2][0] and '2026-01-31' in seen[2][0], True)
+check('10 February has 28 days', any('2026-02-28T23%3A59%3A59' in u for u, _ in seen), True)
+check('10 exit', code, 0)
+
 # 9. the limits themselves, and the window
 check('9 cap', soda.CAP, 60)
 check('9 gap', soda.GAP_S, 4.0)
