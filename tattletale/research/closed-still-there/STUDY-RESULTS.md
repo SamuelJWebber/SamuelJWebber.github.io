@@ -3,9 +3,9 @@
 Spec: `STUDY-SPEC.md`, committed alone as 1653c33 on 2026-12-10 before any request of the study. Readings 1 and 2
 (committed cbc5d69; their date rests on a file time, see the note in the spec), Deviation 1 (cbc5d69), Reading 3
 (0cf1fc0, whose point 8 the spec also names Deviation 2) and Deviation 3 (1a8cc1d) were all committed before the
-table they touch was computed; Deviation 4 was made after the tables were seen. Source: NYC Open Data `erm2-nwe9`, complaint
-type Illegal Parking. **Snapshot: 2026-12-15, 13:53 to 14:13 New York time** (the spec said 2026-12-10). 27
-requests, listed below. Every table S1 to S23 is computed. Proof level of every figure: **seen on the data** (the
+table they touch was computed; Deviation 4 was made after the tables were seen. Source: NYC Open Data
+`erm2-nwe9`, complaint type Illegal Parking. **Snapshot: 2026-12-15, 13:53 to 14:13 New York time** (the spec said
+2026-12-10). 27 requests, listed below. Every table S1 to S23 is computed. Proof level of every figure: **seen on the data** (the
 city's public table as it stood that afternoon). The counts behind every table are in `STUDY-RESULTS.json`.
 A figure or table marked **"looked at afterwards, not in the spec"** was computed after the tables had been seen, by
 `afterwards.py` on the same rows; it is not part of the pre-registered study.
@@ -18,7 +18,8 @@ to 2026-11-30. "The eight" are the kinds of complaint the app files. Shares are 
    18,172), hydrant 0.48% (844 of 175,146), bike lane 1.6% (312 of 19,883), sidewalk 8.7% (7,879 of 90,691).
    27.7% (154,672) took 3 hours or more; the middle one took 88 minutes.
 2. **Nearly two thirds of those under 5 minutes (65.3%, 7,633 of 11,684) are within 100 m of seven police
-   station houses**: 23.5% of closings there (of 32,451); elsewhere 0.77% (4,029 of 522,635), 0.68% without the 77 busiest places.
+   station houses**: 23.5% of closings there (of 32,451); elsewhere 0.77% (4,029 of 522,635), 0.68% without the
+   77 busiest places.
 3. **"Police responded" entered soon after logging, away from station houses: within 1 minute 0.06%** (285 of
    514,327, in 53 of 77 precincts), **within 2 minutes 0.19%** (970, in 71), within 5 minutes 0.74% (3,782, in 76).
    It cannot show that nobody came.
@@ -109,6 +110,46 @@ coded here; the 2026 rows against the server's bands. No difference in any of th
 - **What the spec got wrong, reported as found, not repaired:** its closing codes were written from the texts in
   use since November 2025. For 2020 to 2025 they put the two commonest older texts under "other" (S8). The codes
   were not rewritten after seeing this; S8's table of exact texts lets a reader regroup them.
+
+## Outside check (2026-12-15)
+**Who.** A reviewer who built none of the study (a separate Claude Opus session), on the results as of commit
+7b25fc0, read-only, with scripts of its own that import neither `analyze.py` nor `second_way.py`, on the same rows.
+It made no request to the city's server.
+
+**Recomputed and matched** (seen on the data): the rows (20 files, 629,843 rows and as many distinct keys, 629,722
+closed, equal to the server's count before and after); S1 for the eight (under 1, 2 and 5 minutes, over 3 hours, the
+median) and its hydrant, bike lane and sidewalk figures; S6's codes; S10 and S11; S13 (all three thresholds and the
+precinct counts); S14 (batches, complaints, strong batches, precincts); S15's closings on :00 seconds; S17 as the
+spec defines it; S18; the closing-code order in `soda.py`; daylight saving (no row near a threshold); every figure
+cited in `EVIDENCE-DESIGN.md` section 5. It also read the commit order of the spec, the Readings, the Deviations
+and the first data, and found no local path, name or e-mail in the folder.
+
+**What it found, and what was changed in answer** (each change in its own commit, all made after the tables had
+been seen; the two added tables are marked "looked at afterwards, not in the spec"):
+1. S17's "another complaint at the same place within 60 minutes" is mostly seven station houses: 28,475 of the
+   39,843. Added: S17 split by place (street 3.0%, at the seven station houses 88.6%). Summary item 7 and
+   `EVIDENCE-DESIGN.md` section 1 now give the street figure first; the sidewalk 37.3% is split (street 2.6%,
+   station houses 91.3%).
+2. Summary item 9 did not give DOI's own figure. It now quotes Table 12's 15.3% in "20 minutes or less", says that
+   the report's "nearly a quarter" equals the sum of its three rows (23.0%), and names both windows.
+3. "Results are entered in batches" had no chance baseline. Added: S14 against chance, and one sentence in item 4.
+4. Deviation 4 was in the results only (it reached the spec in 0571e47, after the commit reviewed), and the results
+   named the Readings and Deviations differently from the spec. They now use the spec's names and order; a dated note
+   in the spec says when Deviations 2 and 4 entered it.
+5. "Least flattering first" was broken in summary items 1, 3, 4 and 7. Each now leads with its lowest figure.
+6. Reading 3 was committed after the server's first files had arrived: said under Reading 3 above and in a dated note
+   in the spec. "Two thirds" is now "nearly two thirds" (65.3%).
+
+Both added tables were computed again by `afterwards.py`, not copied from the review. The S17 split's counts of
+later complaints equal the reviewer's; its denominators differ by 2, because the reviewer measured the 100 m from the
+rounded place and the study from the published point (no printed share changes). The reviewer's chance counts fall
+within the range of the five seeds used here. One reading of the review was corrected: the texts file arrived at
+14:00:39, after Reading 3 was committed, not at 13:56:42 (the time its request started).
+
+**What the check did not reach:** S3, S4, S7, S9, S12, S16, S19, S20 (whose totals it checked only by addition) and
+S23; `PRIOR-ART.md` and the Streetsblog comparison (S22) against their sources; the self-tests, which it did not
+run (they were run after each change above: `selftest.py` 76 checks and `selftest_soda.py`, no failures;
+fixture-proven).
 
 ## Scripts
 `soda.py` (the requests; `selftest_soda.py`, no network), `analyze.py` (the tables; `selftest.py`, seventeen
