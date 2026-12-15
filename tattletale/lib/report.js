@@ -119,6 +119,13 @@
     if (res.sure != null) return !(res.sure && agree >= 2);
     return (!!res.zoomed && agree < 2) || (agree < 2 && res.score < PLATE_CLEAR_SCORE);
   }
+  // A one tap needs the plate read again after the photo (app.js tapReport), so the car before's plate cannot go out
+  // with the next car's photo. read: the live read as app.js keeps it (cam.live). Its frameAt is when the frame it read
+  // was captured (for a dim burst, the earliest frame), never when the read finished: a read takes hundreds of ms and
+  // one is nearly always on its way at a tap, so by its finishing time a frame from before the tap would count as
+  // "after the photo". shotAt: when the photo burst ended. A read with no frameAt never counts.
+  const readAfterShot = (read, plate, shotAt) => !!(read && plate && read.plate === plate && !read.unsure
+    && Number.isFinite(read.frameAt) && Number.isFinite(shotAt) && read.frameAt > shotAt);
 
   // ---------- status ----------
   // opened: Messages (or the 311 website) was opened; nobody saw it sent. texted/web: confirmed sent.
@@ -129,6 +136,28 @@
     let d = String(ref || '').trim().replace(/^311\s*[-–]\s*/, '').replace(/\D/g, '');
     if (/^311\d{8}$/.test(d)) d = d.slice(3);
     return d.length >= 6 ? d : '';
+  }
+  // ---------- the same car tapped twice ----------
+  // A text opened in the last 30 minutes for this plate, or for a plate of the same length one character off it from
+  // within 40 m of this report (both with GPS): the same car, or the same car misread. It never goes out in one tap
+  // again; the check screen says so, and Text 311 stays there (two cars' plates can be one character apart).
+  // list: the saved reports; r: the report being made; now: ms. -> { prev, near } (near: one character off) or null.
+  const DUP_MS = 30 * 60e3, DUP_NEAR_M = 40;
+  function oneCharOff(a, b) {
+    a = String(a || ''); b = String(b || '');
+    if (!a || a === b || a.length !== b.length) return false;
+    let d = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && ++d > 1) return false;
+    return true;
+  }
+  const hasFix = x => x && x.lat != null && x.lon != null && x.lat !== '' && x.lon !== '' && Number.isFinite(+x.lat) && Number.isFinite(+x.lon);
+  function sentBefore(list, r, now) {
+    if (!r || !r.plate) return null;
+    const recent = (list || []).filter(x => x && x.id !== r.id && isTracked(x) && now - Date.parse(x.sentAt || x.createdAt) < DUP_MS);
+    const same = recent.find(x => x.plate === r.plate);
+    if (same) return { prev: same, near: false };
+    if (!hasFix(r)) return null;
+    const near = recent.find(x => oneCharOff(x.plate, r.plate) && hasFix(x) && metersBetween({ lat: +r.lat, lon: +r.lon }, { lat: +x.lat, lon: +x.lon }) <= DUP_NEAR_M);
+    return near ? { prev: near, near: true } : null;
   }
   function confirmSent(r) { if (r.status === 'opened') r.status = r.channel === 'web' ? 'web' : 'texted'; r.confirmedAt = r.confirmedAt || new Date().toISOString(); return r; }
   // reports saved by the old app: "texted" meant Messages opened, so only a pasted SR number proves a send
@@ -308,7 +337,7 @@
   }
 
   const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, MINS_SQL, STATION_M, atStations, stationsNear, statsScope, statsUrl, timingUrl, parseStats, parseTiming, pctText, timingSentences, outcomeSentence, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
-    where, streetName, weakPlace, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, isSent, isTracked, srDigits, confirmSent, migrateReport,
+    where, streetName, weakPlace, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, readAfterShot, isSent, isTracked, DUP_MS, DUP_NEAR_M, oneCharOff, sentBefore, srDigits, confirmSent, migrateReport,
     bucket, NO_CRIME, CORRECTED, OLD_LABELS, labelOf, srQueryUrl, nearestQueryUrl, cityRecord, pickNearest, cityMismatch, toCSV, CSV_COLS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTReport = api;

@@ -285,11 +285,13 @@ async function scanLoop() {
         const skip = TTCapture.skipFrame(q.sharp, cam.sharpBest, cam.blurry); cam.skips.push(skip); if (cam.skips.length > 10) cam.skips.shift();
         if (skip) { cam.blurry++; updateChips(); await sleep(120); continue; }
         cam.blurry = 0;
-        // in dim light one frame is too noisy to read: send a short burst, which the reader lines up and averages
-        const first = await createImageBitmap(video, r.x, r.y, r.w, r.h), frames = [];
+        // in dim light one frame is too noisy to read: send a short burst, which the reader lines up and averages.
+        // frameAt: when the frame was captured, taken before the grab (in a burst, the first and earliest frame). The
+        // read lands hundreds of ms later; "read again after the photo" is judged by this time, never by that one.
+        const frameAt = Date.now(), first = await createImageBitmap(video, r.x, r.y, r.w, r.h), frames = [];
         if (cam.dim) for (let i = 1; i < TTCapture.STACK.live; i++) { await nextFrame(); frames.push(await createImageBitmap(video, r.x, r.y, r.w, r.h)); }
         const res = await ocr.read(first, { refine: true, live: true, frames });
-        noteLive(res, r);
+        noteLive(res, r, frameAt);
       } catch {}
       updateChips();
       await sleep(tapBusy ? 0 : 250); // a tap is waiting for this plate read again after its photo: no pause
@@ -298,14 +300,15 @@ async function scanLoop() {
   cam.scanning = false;
 }
 // One frame's read becomes a vote. The plate shown is the newest read; it may go out in one tap only when the readers
-// are sure of it and a second frame read the same (TTReport.plateUnsureLive).
-function noteLive(res, r) {
+// are sure of it and a second frame read the same (TTReport.plateUnsureLive), and that sure read is of a frame
+// captured after the photo (tapReport). ts: when the read landed; frameAt: when its frame was captured (scanLoop).
+function noteLive(res, r, frameAt) {
   const now = Date.now(); cam.votes = cam.votes.filter(v => now - v.ts < 4000);
   if (res.ms) cam.facts.read = `${res.ms} ms${res.via === 'plate' ? '' : ' (no plate found)'}${res.stacked > 1 ? `, ${res.stacked} frames averaged` : ''}`;
   if (res.plate && res.score >= TTReport.PLATE_MIN_SCORE) {
-    cam.votes.push({ plate: res.plate, ts: now });
+    cam.votes.push({ plate: res.plate, ts: now, frameAt });
     const agree = cam.votes.filter(v => v.plate === res.plate).length, b = res.box;
-    cam.live = { plate: res.plate, state: res.state, score: res.score, agree, unsure: TTReport.plateUnsureLive(res, agree), rivals: res.rivals || 0, small: !!res.small, ts: now,
+    cam.live = { plate: res.plate, state: res.state, score: res.score, agree, unsure: TTReport.plateUnsureLive(res, agree), rivals: res.rivals || 0, small: !!res.small, ts: now, frameAt,
       box: b ? { x1: r.x + b.x1, y1: r.y + b.y1, x2: r.x + b.x2, y2: r.y + b.y2 } : null };
   } else if (cam.live && (cam.live.misses = (cam.live.misses || 0) + 1) >= 2) cam.live = null; // two frames with no plate: that car is no longer in view
   drawGuide();
@@ -458,10 +461,10 @@ const photoName = (r, k = '') => `tattletale-${r.plate || 'car'}-${String(r.obse
 let lastShot = null, pendingSent = null;
 // the fix behind here.place, as the send gate sees it
 const liveFix = () => here.placeAt ? { ...here.placeAt, source: 'current' } : null;
-// A text already opened for this plate in the last 30 minutes: the same car tapped twice. It never goes out in one
-// tap again; the check screen says when the first one was opened.
-const DUP_MS = 30 * 60e3;
-function sentBefore(plate, id) { if (!plate) return null; const now = Date.now(); return store.all().find(x => x.id !== id && x.plate === plate && TTReport.isTracked(x) && now - Date.parse(x.sentAt || x.createdAt) < DUP_MS) || null; }
+// A text already opened in the last 30 minutes for this plate, or for a plate one character off it from within 40 m
+// (TTReport.sentBefore): the same car tapped twice, or misread the second time. It never goes out in one tap again;
+// the check screen says when the first one was opened. -> { prev, near } or null
+const sentBefore = r => TTReport.sentBefore(store.all(), r, Date.now());
 // Messages opens only from a tap the browser still counts as the rider's (about 5 s in Chrome): after that, the
 // check screen's own button opens it instead of a text that never appeared
 const tapStillCounts = () => !navigator.userActivation || navigator.userActivation.isActive;
@@ -484,9 +487,19 @@ async function tapReport(vkey) {
   const shotAt = Date.now();
   // only the plate already read before the photo may be confirmed after it, so the photo shows the car that was read
   const plateNow = () => { const l = livePlate(); return l && lp0 && l.plate === lp0.plate ? l : null; };
-  // A one tap needs that plate read again after the photo, and sure. A read from before it may be the car before:
-  // it stays on screen up to 3 s while the phone swings to the next car (smeared frames are skipped, not counted).
-  const sureNow = () => { const l = plateNow(); return !!l && !l.unsure && l.ts > shotAt; };
+  // What one tap needs from the camera. A read from before the photo may be the car before: it stays on screen up to
+  // 3 s while the phone swings to the next car (smeared frames are skipped, not read), and a read in flight at the
+  // tap is of a frame from before it however late it lands. So:
+  // - lp0: a plate on screen at the tap, and
+  // - one read of that same plate whose FRAME was captured after the photo burst ended (frameAt > shotAt), and that
+  //   read sure: the readers were sure of it in that frame, and with it at least two frames of the last 4 s read the
+  //   same plate (TTReport.plateUnsureLive). Only this one read must be from after the photo; the frame that agrees
+  //   with it may be older. Agreement guards against a misread character; which car it is, is settled by the frame
+  //   after the photo: that plate was in view after the photo was taken (within TAP_WAIT_MS of the tap) and before
+  //   the tap, so the photo, taken between the two, shows it; two plates in one frame make the reader say "rivals",
+  //   which never goes out in one tap. Nothing more is required: a second read after the photo would add one more
+  //   read time to every tap.
+  const sureNow = () => TTReport.readAfterShot(plateNow(), lp0?.plate, shotAt);
   const plateHope = () => !!lp0 && !lp0.rivals && !lp0.small && ocr.full;
   const placeOK = () => !!liveGate()?.ok;
   while (Date.now() - t0 < TAP_WAIT_MS && !settings.review && isPhone() && !(sureNow() && placeOK())
@@ -496,9 +509,10 @@ async function tapReport(vkey) {
   lastShot = { canvas: c, box: null, full: frame };
   const r = newReport(vkey, { place: here.place, lat: fix?.lat ?? here.lat, lon: fix?.lon ?? here.lon, plate: lp?.plate, state: lp?.state || 'NY', thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7), fix });
   r.plateUnsure = !!lp?.unsure; if (lp?.rivals) r.plateNote = 'rivals'; else if (lp && !ocr.full) r.plateNote = 'partial'; else if (lp?.small) r.plateNote = 'small';
-  if (lp) r._read = { plate: lp.plate, score: +lp.score.toFixed(2), agree: lp.agree, unsure: lp.unsure, via: 'live', waitedMs: Date.now() - t0, after: sureNow() };
+  // after: read again after the photo; frameMs: when the shown read's frame was captured, from the end of the photo
+  if (lp) r._read = { plate: lp.plate, score: +lp.score.toFixed(2), agree: lp.agree, unsure: lp.unsure, via: 'live', waitedMs: Date.now() - t0, after: sureNow(), frameMs: Number.isFinite(lp.frameAt) ? lp.frameAt - shotAt : null };
   const gate = TTReport.sendGate(r, TTReport.fixOf(r), Date.now());
-  const others = !!r.street && gate.ok && isPhone() && !settings.review && !sentBefore(r.plate, r.id);
+  const others = !!r.street && gate.ok && isPhone() && !settings.review && !sentBefore(r);
   // a sure plate not read again after the photo, when nothing else stops the tap: the photo is read instead (below)
   const stale = !!r.plate && !r.plateUnsure && !sureNow() && others;
   if (stale) r.plateUnsure = true;
@@ -732,7 +746,7 @@ function bindAI() {
 
 // ---------- quick pick (photos shared to the app or chosen from the gallery) ----------
 const gateOf = r => TTReport.sendGate(r, TTReport.fixOf(r), Date.parse(r.createdAt) || Date.now());
-function solidDraft(r) { return !!(r && r.street && r.plate && !r.plateUnsure && !r._ai && r.locSource !== 'signs' && r.timeSource !== 'file' && !r._reading && !r._locating && gateOf(r).ok && !sentBefore(r.plate, r.id)); }
+function solidDraft(r) { return !!(r && r.street && r.plate && !r.plateUnsure && !r._ai && r.locSource !== 'signs' && r.timeSource !== 'file' && !r._reading && !r._locating && gateOf(r).ok && !sentBefore(r)); }
 const finalMessage = r => r.msgTouched ? TTReport.fixPhotoClaim(r.message, r) : smsBody(r);
 function sendDraftNow() {
   const r = draft; if (!r) return;
@@ -778,13 +792,14 @@ function fld(key, label, o = {}) {
 }
 function checksFor(r) {
   const out = [];
-  out.push(r.plate && r.plateAI ? ['ok', `Plate ${r.plate} (${r.plateState}), double-checked by ${AI.LABEL[r.plateAIModel] || 'AI'} (${Math.round(100 * r.plateAI)}%).`] : r.plate && r.plateUnsure ? ['warn', r.plateNote === 'rivals' ? `Plate ${r.plate} (${r.plateState})? There is more than one plate in the picture: check this is the right car.` : r.plateNote === 'small' ? `Plate ${r.plate} (${r.plateState})? It is small in the picture, where a 5 and a B look alike: check every character against the photo. Zooming in or stepping closer lets the reader be sure.` : r.plateNote === 'partial' ? `Plate ${r.plate} (${r.plateState})? The second reader that double-checks plates is still downloading, so check every character against the photo.` : `Plate ${r.plate} (${r.plateState})? The reader is not sure of it: check every character against the photo.`] : r.plate ? ['ok', `Plate ${r.plate} (${r.plateState}). Check it against the photo.`] : r._reading ? ['warn', 'Reading the plate…'] : ['warn', 'Plate not readable. Type it, or send without it.']);
+  out.push(r.plate && r.plateAI ? ['ok', `Plate ${r.plate} (${r.plateState}), double-checked by ${AI.LABEL[r.plateAIModel] || 'AI'} (${Math.round(100 * r.plateAI)}%).`] : r.plate && r.plateUnsure ? ['warn', r.plateNote === 'rivals' ? `Plate ${r.plate} (${r.plateState})? There is more than one plate in the picture: check this is the right car.` : r.plateNote === 'small' ? `Plate ${r.plate} (${r.plateState})? It is small in the picture, where a 5 and a B look alike: check every character against the photo. Zooming in or stepping closer lets the reader be sure.` : r.plateNote === 'partial' ? `Plate ${r.plate} (${r.plateState})? The second reader that double-checks plates is still downloading, so check every character against the photo.` : r._stop === 'stale' && !r.plateTouched ? `Plate ${r.plate} (${r.plateState})? It was read before the photo and not again after it: check that the photo shows this plate.` : `Plate ${r.plate} (${r.plateState})? The reader is not sure of it: check every character against the photo.`] : r.plate ? ['ok', `Plate ${r.plate} (${r.plateState}). Check it against the photo.`] : r._reading ? ['warn', 'Reading the plate…'] : ['warn', 'Plate not readable. Type it, or send without it.']);
   const locNote = { photo: " (from the photo's GPS)", current: ' (your current location)', signs: r.gpsBlanked ? " (Android removed the photo's GPS, so this was read from the street signs: check it)" : ' (read from the street signs: check it)' }[r.locSource] || '';
   out.push(r.street ? [r.locSource === 'signs' ? 'warn' : 'ok', `Location: ${where(r)}${locNote}`] : r._locating ? ['warn', 'Finding where you are…'] : ['bad', r.gpsBlanked ? 'Android removed this photo\'s location. Pick it with "Choose photos" (it opens Files, which keeps it), or type the address.' : r.fromPhoto ? 'No location in this photo. Type the address.' : here.denied ? 'Location is off for this site. Type the address, or allow location in your browser settings.' : 'No GPS fix yet. Type the address.']);
   // the location gate: why this one did not go out in one tap
   if (r.street && r.locSource && r.locSource !== 'signs' && !r.locEdited) for (const w of gateOf(r).warn) out.push(['warn', w]);
-  const dup = sentBefore(r.plate, r.id);
-  if (dup) out.push(['warn', `A text about ${r.plate} was opened ${fmtMins((Date.now() - Date.parse(dup.sentAt || dup.createdAt)) / 60e3)} ago${dup.street ? ` (${where(dup)})` : ''}. Send again only if this is a new complaint.`]);
+  const dup = sentBefore(r), prev = dup?.prev, ago = prev && fmtMins((Date.now() - Date.parse(prev.sentAt || prev.createdAt)) / 60e3);
+  if (dup && !dup.near) out.push(['warn', `A text about ${r.plate} was opened ${ago} ago${prev.street ? ` (${where(prev)})` : ''}. Send again only if this is a new complaint.`]);
+  if (dup?.near) out.push(['warn', `A text about ${prev.plate} was opened ${ago} ago within ${TTReport.DUP_NEAR_M} m of here${prev.street ? ` (${where(prev)})` : ''}. This plate, ${r.plate}, is one character different: the same car read wrong once, or another car? Send only if it is another car.`]);
   out.push(r.photoKept ? ['ok', 'Full-size photo saved on this phone (Save photo in My reports).'] : ['warn', 'Photo not saved on this phone, so the text says "Photo not kept."']);
   if (r.timeSource) out.push(r.timeSource === 'photo' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (from the photo)`] : r.timeSource === 'camera' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (just now, with the phone's camera)`] : ['warn', `No capture time in this photo; using ${fmtWhen(r.observedAt)}. Fix it below if that's wrong.`]);
   out.push(...aiLines(r));
@@ -798,13 +813,15 @@ function stopLine(r) {
   const why = [];
   if (r._reading) why.push('Reading the plate…');
   else if (!r.plate) why.push('No plate read: type it below, or send without it.');
-  else if (r.plateUnsure) why.push('The plate is not sure: check it against the photo.');
+  else if (r.plateUnsure) why.push(r._stop === 'stale' && !r.plateTouched ? 'The plate was not read again after the photo, so it may be the car before: check it against the photo.' : 'The plate is not sure: check it against the photo.');
   // the tap stopped for the plate and the photo's own read settled it: say so, rather than "nothing to fix"
   else if (r._stop && !r.plateTouched) why.push(`${{ none: 'The camera had not read the plate before the tap', unsure: 'The camera was not sure of the plate', stale: 'The plate was not read again after the photo' }[r._stop]}. The photo reads ${r.plate}: check it against the photo.`);
   if (!r.street) why.push(r._locating ? 'Finding the block…' : 'No block: type the address.');
   else if (r.locSource === 'signs') why.push('The block was read from street signs: check it.');
   else if (r.locSource && !r.locEdited) why.push(...gateOf(r).warn);
-  if (sentBefore(r.plate, r.id)) why.push(`A text about ${r.plate} was already opened: send again only for a new complaint.`);
+  const dup = sentBefore(r);
+  if (dup && !dup.near) why.push(`A text about ${r.plate} was already opened: send again only for a new complaint.`);
+  else if (dup) why.push(`${r.plate} is one character off ${dup.prev.plate}, texted ${fmtMins((Date.now() - Date.parse(dup.prev.sentAt || dup.prev.createdAt)) / 60e3)} ago within ${TTReport.DUP_NEAR_M} m: the same car? Send only if it is another car.`);
   if (r.timeSource === 'file') why.push('The photo has no time in it: check "Seen at".');
   if (r._late) why.push('Messages did not open from that tap: tap Text 311.');
   if (!why.length && settings.review) why.push('"Let me check before texting" is on.');
