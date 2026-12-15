@@ -54,3 +54,103 @@ on a real phone.
 
 ## Changes after results were seen
 (none yet)
+
+## Faces, second measurement (2026-12-15)
+Written and committed alone, before any figure of this second measurement exists. It replaces the by-eye count of
+2026-12-10 as the face figure; that count stays in `HIDING-RESULTS.md` as history. A change made after a result was
+seen goes under "Changes after results were seen (faces, 2026-12-15)" at the end, with its reason.
+
+### Sets
+- **Tuning:** the 26 Commons street photos of 2026-12-10 (1280 px wide). They are the only photos anything may be
+  tuned on.
+- **Held out:** 30 other Commons street photos fetched on 2026-12-15, chosen by search rank (at most five per search)
+  before any detector ran on them. Photos that turn out to hold no people stay in the set. The worker who tunes never
+  opens, lists or runs anything on them.
+- Both sets stay outside this repository, each with a `SOURCE.md` naming every file's page and licence.
+
+### Labels
+- **What is labelled:** a box for every face at least 20 px high (in the photo as stored) whose eyes, nose or mouth
+  could show: front or profile. Backs of heads are not faces. A face behind glass, partly behind someone or
+  something, or in shadow is still a face if any of eyes, nose or mouth could show.
+- **Marks** on each box, any that apply: `profile` (turned so that only one eye could show), `partly-hidden` (part of
+  the face behind a person or object), `behind-glass`, `dark` (in shadow or night, hard to see).
+- **The box** runs from the top of the forehead (the hairline) to the bottom of the chin, and from ear to ear for a
+  front face (from the back of the cheek to the tip of the nose for a profile).
+- **How the boxes are made, for each photo:**
+  1. *Proposals:* one wide-open run of the app's own detector (`redact-worker.js`) with the face floor at 0.05 and the
+     widest tiling considered below (the whole picture, 640 px tiles, 320 px tiles enlarged to 640, and every one of
+     them also mirrored). Overlapping proposals are grouped; each group is shown as a numbered crop on a contact
+     sheet and accepted (it is a face by the rule above; its box is then corrected by eye if it is off) or rejected.
+  2. *Search:* every photo is then looked at in enlarged tiles (at least 1.5 times) with a pixel grid drawn on them,
+     for faces that got no proposal; those are boxed by hand from the grid.
+  3. A face that no setting finds is still a labelled face.
+- **Label file:** one JSON line per photo, `{ "file", "W", "H", "faces": [{ "x1", "y1", "x2", "y2", "marks": [...] }] }`,
+  in the photo's pixels. Photos with no labelled face have `"faces": []` and stay in the file.
+
+### Hidden
+- A labelled face is **hidden** when the middle of its box, the central 60% of its width (from 20% to 80%) and the
+  rows from 20% to 85% of its height (where eyes, nose and mouth are), lies fully inside the union of the automatic
+  covers (`TTRedact.fullyCovered`; plate and face covers together, as a record draws them). Anything less is
+  **left visible**. For each face left visible, the share of that middle region the covers hide is reported.
+- Covers a rider adds by hand are not part of any figure.
+
+### What may be tuned, on the tuning set only
+The face score floor, the face margins, the face tiling (tile size, overlap, an extra pass in which smaller tiles are
+enlarged to the detector's 640 px), a mirrored pass, and the merge rule. Nothing about plates: plate floor, margins,
+tiles and input size stay as they are.
+
+The settings tried, fixed now: every combination of
+- face floor in {0.3 (today), 0.2, 0.15, 0.1, 0.05};
+- passes in {today's (whole picture + 640 px tiles, overlap 0.25); + an enlarged pass (320 px tiles, overlap 0.25,
+  read at 640); + a mirrored pass (every region of the setting also read flipped left to right); + both};
+- margins in {today's (30% of the box's width each side, 50% of its height above, 25% below, at least 6 px);
+  today's, plus wider for low scores (a face box scoring under 0.5 grown 45% each side, 70% above, 35% below, at
+  least 8 px)}.
+That is 40 settings. The merge rule stays as it is (covers that overlap at all become their union): it already gives
+the most cover any merge rule can, so no other rule can hide more. All 40 are scored in Node from the boxes of one
+wide-open run (a box found by a pass carries the pass's name, so the boxes of any setting are a subset of that run's);
+nothing else is tried unless it is listed under "Changes after results were seen".
+
+### The choice
+- The setting that hides the most labelled tuning faces, subject to two caps fixed now:
+  1. the median share of a picture under automatic covers (over the 26 tuning photos) at most 8%;
+  2. the whole detect step (plates and faces) for one 1920 px wide photo at most 8 s, in headless Chromium on the
+     laptop used, with one thread (the worker's own setting). It is measured on the 26 tuning photos scaled to
+     1920 px wide and the median is used. A phone is several times slower than this laptop: the cap is a laptop
+     figure, not a phone figure.
+- Ties: the least median area covered, then the fastest.
+- Today's values stay if no setting hides more tuning faces than they do.
+
+### Held out
+- Labelled by a worker who built none of this, by the same label rules (its own wide-open proposals, its own sheets
+  and tiles), before the final values are run on it.
+- Then scored **once** with the final values, by the committed `tools/bench/hiding-score.mjs`, and reported whatever
+  it is: k of n faces left visible with a 95% Wilson interval, and the same by mark.
+- That worker also looks at every covered held-out picture and lists any face still showing eyes, nose or mouth
+  (labelled or not). The larger of the two counts of faces left visible is the headline.
+
+### Reported, least flattering first
+The held-out figure (k of n left visible, 95% Wilson interval, by mark); then the tuning figures with today's and with
+the final values (k of n left visible, by mark, each miss with the share of its middle covered); the median share of
+a picture covered; the median seconds per 1920 px photo.
+
+### What it still cannot show
+Phone photos, rain, heavy night, reflections in glass, crowds denser than these photos hold, faces under 20 px, and
+any rate for New York streets: both sets are Commons photos picked by search, from many cities, not a sample of what
+a rider's phone sees.
+
+## Changes after results were seen (faces, 2026-12-15)
+No change was made after a hiding figure was seen: the 40 settings, the caps and the choice rule were applied as
+written. Four departures from the label procedure were made while labelling, before any hiding figure existed:
+1. **Proposals shown from 0.2, not 0.05.** The wide-open run (floor 0.05) gave 5,370 grouped proposals on the 26
+   photos, almost all foliage, brick and lights; they cannot be judged one by one. The sheets and tiles show the
+   groups whose best box scores at least 0.2 and is at least 16 px high (925); faces below that were to be found by
+   the search by eye. The run itself, and the scoring, still use every box from 0.05.
+2. **Size rule in practice.** A detector box runs from the brows to the chin, so a proposal box at least 18 px high
+   was taken as a face at least 20 px high; one of 17 px or less was not labelled.
+3. **Printed faces** (posters, bus advertisements, a shop sign) are not labelled: they are not people in the street.
+4. **The search was not the same on every photo** (for time). All 1.6x tiles: f01 to f13 (f12 without its lowest
+   third, which holds legs and pavement). Some 1.6x tiles: f14 (lower half, and two of its three sheets), f19 (one
+   tile). The photo at its own size and the sheet: f15, f17, f18, f20, f22, f23, f24. **The sheet only, with no
+   search for faces that got no proposal: f16, f21, f25, f26.** On the last 13 photos a face of 20 to 25 px with no
+   proposal at 0.2 or above is more likely to have been missed than on the first 13.

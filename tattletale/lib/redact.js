@@ -22,9 +22,12 @@
   }
 
   // ---------- tuning: chosen on the photos that are not held out (tt-follow/FINDINGS.md) ----------
+  // face.small: the side of an extra pass of smaller tiles, each enlarged to the detector's S (0: none);
+  // face.mirror: every face region also read flipped left to right; face.low: wider margins for a low-score face.
+  // The face values were chosen on the 26 tuning photos by tools/bench/HIDING-SPEC.md (second measurement, 2026-12-15).
   const TUNE = {
     plate: { S: 384, tile: 768, overlap: 0.25, min: 0.05, grow: { x: 0.25, y: 0.45, px: 6 } },
-    face: { S: 640, tile: 640, overlap: 0.25, min: 0.3, grow: { x: 0.3, top: 0.5, bottom: 0.25, px: 6 } },
+    face: { S: 640, tile: 640, overlap: 0.25, min: 0.3, grow: { x: 0.3, top: 0.5, bottom: 0.25, px: 6 }, small: 320, smallOverlap: 0.25, mirror: false, low: { below: 0.5, grow: { x: 0.45, top: 0.7, bottom: 0.35, px: 8 } } },
     mergeIoU: 0, // covers that overlap at all become one (their union): more hidden, never less
   };
 
@@ -41,6 +44,19 @@
     if (Math.max(W, H) <= side * 1.15) return out;
     for (const y of starts(H, side, overlap)) for (const x of starts(W, side, overlap)) out.push({ x, y, w: Math.min(side, W - x), h: Math.min(side, H - y) });
     return out;
+  }
+  // every region the face detector reads, each named by its pass: 'base' (the whole picture and tile-px tiles),
+  // 'small' (small-px tiles, enlarged to S: a 20 px face is read at 40 px), and the same with '-m' when mirrored
+  function faceRegions(W, H, f) {
+    const base = tiles(W, H, f.tile, f.overlap).map(r => ({ ...r, pass: 'base' }));
+    const small = f.small > 0 ? tiles(W, H, f.small, f.smallOverlap ?? f.overlap).filter(r => !r.whole).map(r => ({ ...r, pass: 'small' })) : [];
+    const one = [...base, ...small];
+    return f.mirror ? [...one, ...one.map(r => ({ ...r, pass: r.pass + '-m', mirror: true }))] : one;
+  }
+  // a box found in a region that was read flipped left to right, put back where it is in the picture
+  function unmirror(b, region, W) {
+    const e = region.x + region.x + region.w;
+    return { ...b, x1: Math.max(0, e - b.x2), x2: Math.min(W, e - b.x1) };
   }
   // a region fitted into an S x S square, aspect kept, centred (the way both detectors are fed)
   function letterbox(rw, rh, S) {
@@ -78,6 +94,13 @@
       }
     }
     return res;
+  }
+  // the faces of one region (as faceRegions gives it), in picture pixels, each tagged with its pass. A mirrored region
+  // is decoded far from the picture's edges (so nothing is clipped while flipped), then flipped back and clipped.
+  function decodeFaceRegion(out, S, lb, region, min, W, H) {
+    if (!region.mirror) return decodeFaces(out, S, lb, region, min, W, H).map(b => ({ ...b, pass: region.pass }));
+    const FAR = 1e6, local = decodeFaces(out, S, lb, { ...region, x: FAR }, min, Infinity, H);
+    return local.map(b => unmirror({ ...b, x1: b.x1 - FAR + region.x, x2: b.x2 - FAR + region.x, pass: region.pass }, region, W)).filter(b => b.x2 - b.x1 >= 2);
   }
 
   // ---------- boxes ----------
@@ -129,7 +152,8 @@
   function planCovers(found, W, H, o = {}) {
     const t = o.tune || TUNE;
     const plates = (found.plates || []).filter(b => b.score >= t.plate.min).map(b => grow(b, t.plate.grow, W, H));
-    const faces = (found.faces || []).filter(b => b.score >= t.face.min).map(b => grow(b, t.face.grow, W, H));
+    const low = t.face.low, faceGrow = b => (low && b.score < low.below ? low.grow : t.face.grow);
+    const faces = (found.faces || []).filter(b => b.score >= t.face.min).map(({ pass, ...b }) => grow(b, faceGrow(b), W, H));
     const read = (found.readBoxes || []).map(b => grow({ ...b, kind: 'plate', score: 1 }, t.plate.grow, W, H));
     const auto = merge([...plates, ...read, ...faces]).map(b => ({ ...b, by: 'auto' }));
     const rider = (o.rider || []).map(n => fromNorm(n, W, H)).filter(b => area(b) > 0).map(b => ({ ...b, by: 'rider', kind: 'rider' }));
@@ -149,7 +173,7 @@
   // lower-cased file name without extension is divisible by 3 (the caller supplies the byte)
   const heldOut = firstByte => firstByte % 3 === 0;
 
-  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, letterbox, decodePlates, decodeFaces, STRIDES, area, iou, grow, merge, inside, fullyCovered, coveredShare, planCovers, toNorm, fromNorm, dragRect, heldOut };
+  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, faceRegions, unmirror, letterbox, decodePlates, decodeFaces, decodeFaceRegion, STRIDES, area, iou, grow, merge, inside, fullyCovered, coveredShare, planCovers, toNorm, fromNorm, dragRect, heldOut };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTRedact = api;
 })(typeof self !== 'undefined' ? self : this);
