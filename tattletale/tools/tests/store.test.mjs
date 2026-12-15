@@ -71,12 +71,49 @@ test('photos: remove() deletes the report, its photo and its re-check photos, an
   assert.ok(await s.getPhoto('a10')); assert.ok(await s.getPhoto('a10#k1'));
 });
 
-test('photos: a photo with no report (an abandoned draft) is dropped on start', async () => {
-  const s = make(); await s.init();
-  const b = new Blob(['x']);
+test('photos: a photo with no report (an abandoned draft) is dropped at a start-up a day after one first found it', async () => {
+  const ls = new MemLS(), s = make({ localStorage: ls }); await s.init();
+  const b = new Blob(['x']), t0 = Date.UTC(2026, 11, 15, 12);
   await s.save(report({ id: 'kept' })); await s.putPhoto('kept', b); await s.putPhoto('draft1', b); await s.putPhoto('draft1#k1', b);
-  assert.equal(await s.dropOrphanPhotos(), 2);
-  assert.ok(await s.getPhoto('kept')); assert.equal(await s.getPhoto('draft1'), null);
+  assert.equal(await s.dropOrphanPhotos(t0), 0, 'the first start-up that finds them only notes them');
+  assert.equal(await s.dropOrphanPhotos(t0 + S.GRACE - 1), 0);
+  assert.equal(await s.dropOrphanPhotos(t0 + S.GRACE), 2);
+  assert.ok(await s.getPhoto('kept')); assert.equal(await s.getPhoto('draft1'), null); assert.equal(await s.getPhoto('draft1#k1'), null);
+  assert.equal(ls.getItem(S.ORPHANS), null, 'nothing left to watch');
+});
+
+test('photos: a draft open in another tab keeps its photo through this tab\'s start-up, and its report is then saved with it', async () => {
+  const idb = new IDBFactory(), ls = new MemLS(), b = new Blob(['photo']);
+  const tab1 = make({ indexedDB: idb, localStorage: ls }); await tab1.init();
+  await tab1.putPhoto('d1', b); // the check screen: the photo is kept first, the report on Send
+  const tab2 = make({ indexedDB: idb, localStorage: ls }); await tab2.init();
+  assert.equal(await tab2.dropOrphanPhotos(), 0);
+  await tab1.save(report({ id: 'd1', photoKept: true }));
+  assert.ok(await tab2.getPhoto('d1'), 'the draft\'s photo was deleted by the other tab');
+  // a later start-up, more than a day on, finds it owned and forgets it
+  assert.equal(await tab2.dropOrphanPhotos(Date.now() + 2 * S.GRACE), 0); assert.equal(ls.getItem(S.ORPHANS), null);
+});
+
+test('photos: the clean-up reads the reports from the database, not from a tab\'s outdated copy', async () => {
+  const idb = new IDBFactory(), ls = new MemLS(), b = new Blob(['photo']);
+  const tab2 = make({ indexedDB: idb, localStorage: ls }); await tab2.init(); // its copy: no reports
+  const tab1 = make({ indexedDB: idb, localStorage: ls }); await tab1.init();
+  await tab1.putPhoto('r1', b); await tab1.save(report({ id: 'r1', photoKept: true }));
+  await tab2.dropOrphanPhotos(Date.now()); await tab2.dropOrphanPhotos(Date.now() + 2 * S.GRACE);
+  assert.ok(await tab2.getPhoto('r1'));
+});
+
+test('photos: ids that contain "#" and second looks named in rechecks are never taken for orphans; remove() takes only "#k" photos', async () => {
+  const ls = new MemLS(), s = make({ localStorage: ls }); await s.init();
+  const b = new Blob(['x']);
+  for (const id of ['a', 'a#b', 'x#k2']) { await s.save(report({ id })); await s.putPhoto(id, b); }
+  await s.putPhoto('a#b#k1', b); await s.putPhoto('x#k2#k1', b);
+  await s.save(report({ id: 'odd', rechecks: [{ at: '2026-12-01T00:00:00Z', photo: 'odd-look' }] })); await s.putPhoto('odd-look', b);
+  const t = Date.now(); await s.dropOrphanPhotos(t); assert.equal(await s.dropOrphanPhotos(t + 2 * S.GRACE), 0);
+  for (const k of ['a', 'a#b', 'x#k2', 'a#b#k1', 'x#k2#k1', 'odd-look']) assert.ok(await s.getPhoto(k), `${k} was dropped`);
+  await s.remove('a');
+  assert.equal(await s.getPhoto('a'), null);
+  assert.ok(await s.getPhoto('a#b'), 'removing report "a" deleted the photo of report "a#b"');
 });
 
 test('store: persist() is asked once, on the first save; all() hands out copies', async () => {

@@ -5,7 +5,10 @@
    A classic script: window.TTStore in the browser, module.exports under Node (tools/tests). */
 (function (root) {
   'use strict';
+  // VER stays 1: a higher version would lock every older release (a rollback) out of the database for good.
   const DB = 'tt-tattletale', VER = 1, REPORTS = 'tt-reports', PHOTOS = 'tt-photos', OLD_KEY = 'curb.reports.v1';
+  // photos found with no report, and when they were first found: deleted at a start-up a day later if still so
+  const ORPHANS = 'tt-orphan-photos', GRACE = 24 * 3600e3;
 
   const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
   const done = tx => new Promise((ok, no) => { tx.oncomplete = () => ok(); tx.onerror = () => no(tx.error); tx.onabort = () => no(tx.error || new Error('aborted')); });
@@ -100,14 +103,28 @@
         if (legacy || !db) return;
         try { const tx = db.transaction(PHOTOS, 'readwrite'); tx.objectStore(PHOTOS).delete(key); await done(tx); } catch {}
       },
-      // photos whose report is gone (a draft that was never saved, a crash mid-save)
-      async dropOrphanPhotos() {
+      // Photos whose report is gone (a draft that was never saved, a crash mid-save). A photo is kept before its report
+      // is saved (the check screen keeps it as soon as it is taken, the queue just before the draft), and that draft can
+      // be open in another tab, of this release or an older one. So a photo is deleted only when an earlier start-up,
+      // at least GRACE before, already found it with no report (the first sighting is noted in localStorage), and the
+      // reports are read from the database, not from this tab's copy, which another tab may have outdated.
+      async dropOrphanPhotos(now = Date.now()) {
         if (legacy || !db) return 0;
-        const ids = new Set(cache.map(r => r.id));
+        const reports = await req(db.transaction(REPORTS, 'readonly').objectStore(REPORTS).getAll());
+        const ids = new Set(reports.map(r => String(r.id))), refs = new Set();
+        for (const r of reports) for (const k of Array.isArray(r.rechecks) ? r.rechecks : []) if (k && k.photo) refs.add(String(k.photo));
+        const owned = k => ids.has(k) || refs.has(k) || (/#k\d+$/.test(k) && ids.has(k.replace(/#k\d+$/, '')));
+        let seen = {}; try { seen = JSON.parse((ls && ls.getItem(ORPHANS)) || '{}') || {}; } catch { seen = {}; }
         const tx = db.transaction(PHOTOS, 'readwrite'), os = tx.objectStore(PHOTOS);
-        const keys = await req(os.getAllKeys()); let n = 0;
-        for (const k of keys) if (!ids.has(String(k).split('#')[0])) { os.delete(k); n++; }
-        await done(tx); return n;
+        const keys = await req(os.getAllKeys()), next = {}; let n = 0;
+        for (const k of keys) {
+          const key = String(k); if (owned(key)) continue;
+          const first = Number(seen[key]) || now;
+          if (ls && now - first >= GRACE) { os.delete(k); n++; } else next[key] = first;
+        }
+        await done(tx);
+        try { if (ls) { if (Object.keys(next).length) ls.setItem(ORPHANS, JSON.stringify(next)); else ls.removeItem(ORPHANS); } } catch {}
+        return n;
       },
       persist() {
         if (askedPersist || !st || !st.persist) return; askedPersist = true;
@@ -121,13 +138,14 @@
       },
     };
     const KR = deps.IDBKeyRange || root.IDBKeyRange;
-    const rangeOf = id => KR.bound(id + '#', id + '#￿');
+    // a report's second-look photos, "<id>#k<n>" (not "<id>#<anything>": that could be another report's own id)
+    const rangeOf = id => KR.bound(id + '#k', id + '#k￿');
     function readOld() { try { const l = JSON.parse((ls && ls.getItem(OLD_KEY)) || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } }
     function writeOld() { try { ls.setItem(OLD_KEY, JSON.stringify(cache.slice(0, 400))); return true; } catch { onFull(); return false; } }
     return s;
   }
 
-  const api = { create, DB, REPORTS, PHOTOS, OLD_KEY };
+  const api = { create, DB, REPORTS, PHOTOS, OLD_KEY, ORPHANS, GRACE };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTStore = api;
 })(typeof self !== 'undefined' ? self : this);
