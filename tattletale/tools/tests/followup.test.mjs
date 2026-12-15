@@ -609,6 +609,18 @@ test('context from the city\'s data: the precinct\'s closings and the closings e
   const u = decodeURIComponent(F.precinctQueryUrl(c, after(27)));
   assert.match(u, /police_precinct='Precinct 5'/); assert.match(u, /descriptor='Blocked Bike Lane'/); assert.match(u, /created_date>'2025-11-21T/);
   assert.match(u, /\$group=resolution_description,case\(/);
+  // the bins count the seconds (TTReport.SECS_SQL, the study's formula): run as the server would on two wall-clock times
+  const sel = new URL(F.precinctQueryUrl(c, after(27))).searchParams.get('$select'), cases = [...sel.matchAll(/(\(date_diff_d[^<>]+)<(\d+),'([^']+)'/g)];
+  assert.deepEqual(cases.map(m => [m[1] === R.SECS_SQL, +m[2], m[3]]), [[true, 300, '0-4'], [true, 600, '5-9'], [true, 1800, '10-29'], [true, 3600, '30-59'], [true, 7200, '60-119'], [true, 10800, '120-179']]);
+  assert.match(sel, /,true,'180\+'\) as bin,count\(\*\) as n$/);
+  const at = s => { const [d, t] = s.split('T'), [y, mo, da] = d.split('-').map(Number), [h, mi, se] = t.split(':').map(Number); return { y, mo, da, h, mi, se }; };
+  const secs = new Function('closed_date', 'created_date', 'date_trunc_ymd', 'date_diff_d', 'date_extract_hh', 'date_extract_mm', 'date_extract_ss', `return ${cases[0][1]};`);
+  const binOf = (created, closed) => { const v = secs(at(closed), at(created), x => ({ ...x, h: 0, mi: 0, se: 0 }), (a, b) => (Date.UTC(a.y, a.mo - 1, a.da) - Date.UTC(b.y, b.mo - 1, b.da)) / 864e5, x => x.h, x => x.mi, x => x.se); return (cases.find(m => v < +m[2]) || [0, 0, 0, '180+'])[3]; };
+  assert.equal(binOf('2026-11-20T10:00:50', '2026-11-20T10:05:10'), '0-4', '4 minutes 20 seconds is under 5 minutes');
+  assert.equal(binOf('2026-11-20T10:00:01', '2026-11-20T10:30:00'), '10-29', '29 minutes 59 seconds');
+  assert.equal(binOf('2026-11-20T10:00:00', '2026-11-20T10:30:00'), '30-59');
+  assert.equal(binOf('2026-11-30T23:58:30', '2026-12-01T00:02:10'), '0-4', 'over a month end');
+  assert.equal(binOf('2026-11-20T10:00:00', '2026-11-20T13:00:00'), '180+');
   const p = F.parsePrecinct([
     { resolution_description: WORDS.gone, bin: '0-4', n: '30' }, { resolution_description: WORDS.gone, bin: '30-59', n: '20' },
     { resolution_description: WORDS.summons, bin: '60-119', n: '40' }, { resolution_description: WORDS.noAction, bin: '10-29', n: '10' },
@@ -630,9 +642,18 @@ test('context from the city\'s data: the precinct\'s closings and the closings e
     { unique_key: '3', intersection_street_1: 'BOWERY', intersection_street_2: 'GRAND STREET', latitude: '40.71830', longitude: '-73.99360' },
   ], c);
   assert.deepEqual(s, { others: 3, addresses: 2, maxM: 617 });
-  assert.equal(F.sameMinuteSentence(s), "NYPD's closing of this complaint was entered within 60 seconds of 3 other illegal-parking complaints in the same precinct, at 2 addresses up to 617 m from this one. (NYC Open Data)");
-  assert.equal(F.sameMinuteSentence({ others: 6, addresses: 6, maxM: 2140 }), "NYPD's closing of this complaint was entered within 60 seconds of 6 other illegal-parking complaints in the same precinct, at 6 addresses up to 2.1 km from this one. (NYC Open Data)");
-  assert.match(F.sameMinuteSentence({ others: 0, addresses: 0, maxM: null }), /^No other illegal-parking complaint/);
+  // every sentence carries how common it is (study table S19), so a shared minute does not read as unusual
+  const BASE = "For comparison, of NYPD's closings with no ticket of the kinds of complaint this app sends, logged December 2025 to November 2026,";
+  assert.equal(F.sameMinuteSentence(s), `NYPD's closing of this complaint was entered within 60 seconds of 3 other illegal-parking complaints in the same precinct, at 2 addresses up to 617 m from this one. ${BASE} about 15 in 100 had two or more others entered within 60 seconds in their precinct. (NYC Open Data)`);
+  assert.equal(F.sameMinuteSentence({ others: 6, addresses: 6, maxM: 2140 }), `NYPD's closing of this complaint was entered within 60 seconds of 6 other illegal-parking complaints in the same precinct, at 6 addresses up to 2.1 km from this one. ${BASE} about 4 in 100 had four or more others entered within 60 seconds in their precinct. (NYC Open Data)`);
+  assert.equal(F.sameMinuteSentence({ others: 1, addresses: 1, maxM: 80 }), `NYPD's closing of this complaint was entered within 60 seconds of 1 other illegal-parking complaint in the same precinct, at 1 address up to 80 m from this one. ${BASE} about 4 in 10 had at least one other entered within 60 seconds in their precinct. (NYC Open Data)`);
+  assert.match(F.sameMinuteSentence({ others: 2, addresses: 2, maxM: 80 }), /about 15 in 100 had two or more others/);
+  assert.match(F.sameMinuteSentence({ others: 4, addresses: 4, maxM: 80 }), /about 4 in 100 had four or more others/);
+  assert.equal(F.sameMinuteSentence({ others: 0, addresses: 0, maxM: null }), `No other illegal-parking complaint in this precinct had its closing entered within 60 seconds of this one. ${BASE} about 6 in 10 had no other closing entered within 60 seconds in their precinct. (NYC Open Data)`);
+  // the figures are S19's counts, and its four bins add up to its total
+  const S = F.SAME_MINUTE; assert.deepEqual([S.of, S.none, S.one, S.twoThree, S.fourUp], [413606, 256934, 93395, 48349, 14928]);
+  assert.equal(S.none + S.one + S.twoThree + S.fourUp, S.of);
+  assert.doesNotMatch(F.sameMinuteSentence(s) + F.sameMinuteSentence({ others: 0 }), /officer|nobody came|did not come|unusual|suspicious/i);
   assert.equal(F.precinctQueryUrl({ precinct: "O'Brien", descriptor: 'x' }, after(1)).includes(encodeURIComponent("'O''Brien'")), true, 'quotes are escaped');
   assert.equal(F.parsePrecinct([]).total, 0); assert.equal(F.precinctSentence(F.parsePrecinct([]), c), '');
 });
@@ -655,12 +676,23 @@ test('the offer of a second look: same spot, sent in the last day, not after a c
   assert.equal(F.nearbyOffer([closedDone], pos, after(1.2)), null, 'ticketed: nothing to prove');
   const seen = report(); F.riderClosed(seen, '2026-11-20T10:41', '', 'Police saw no criminal violation'); seen.rechecks = [look()];
   assert.equal(F.nearbyOffer([seen], pos, after(1.2)), null, 'already seen after the closing');
-  assert.equal(F.AFTER_SEND, 'If you pass this spot again within a day, the app offers a quick photo. If NYPD then closes the complaint with no ticket, a photo taken after the closing can show whether the car was still there.');
-  assert.doesNotMatch(F.AFTER_SEND, /proof|as gone|nothing was there/);
+  // what an early look usually is, and when a look is likelier to come after the closing (study table S18)
+  assert.equal(F.AFTER_SEND, 'If you pass this spot again within a day, the app offers a quick photo. A look in the first hour usually comes before NYPD closes the complaint, which by itself makes no record; one 2 to 3 hours after sending is more likely to come after the closing. If NYPD closes it with no ticket, a photo taken after the closing can show whether the car was still there.');
+  assert.doesNotMatch(F.AFTER_SEND + F.LOOK_NOW, /proof|as gone|nothing was there|officer|nobody came/);
+  assert.equal(F.LOOK_NOW, 'The city\'s data shows NYPD\'s closing about a day later. A photo, or "It\'s gone", from this spot now counts if it turns out to be after the closing and within 3 hours of it; one before the closing makes no record by itself. Of NYPD\'s closings with no ticket, 35% were entered within an hour of 311 logging the complaint, 57% within 2 hours and 69% within 3 (complaints logged December 2025 to November 2026).');
+  assert.deepEqual([F.CLOSED_BY.of, F.CLOSED_BY.h1, F.CLOSED_BY.h2, F.CLOSED_BY.h3], [415651, 146627, 236343, 287344], 'S18 (the 2-hour count from the same rows)');
+  // the offer says what a look now will usually be, while no closing is known; with one known it says nothing more
+  assert.equal(F.offerNote(F.nearbyOffer([r], pos, after(0.25))), "Now is usually before NYPD's closing", '15 minutes');
+  assert.equal(F.offerNote(F.nearbyOffer([r], pos, after(1.45))), "Now is usually before NYPD's closing", '87 minutes');
+  assert.equal(F.offerNote(F.nearbyOffer([r], pos, after(1.5))), "Now is often after NYPD's closing", '90 minutes');
+  assert.equal(F.offerNote(F.nearbyOffer([r], pos, after(3))), "Now is often after NYPD's closing", '3 hours');
+  assert.equal(F.offerNote(F.nearbyOffer([r], pos, after(3.1))), '', 'after 3 hours a look is often too late to count: nothing said');
+  const noted = report(); F.riderClosed(noted, '2026-11-20T10:41', '', 'Police saw no criminal violation');
+  const oc = F.nearbyOffer([noted], pos, after(0.9)); assert.equal(oc.closing, true); assert.equal(F.offerNote(oc), '', 'a closing is known: no guess about it');
+  assert.equal(F.nearbyOffer([r], pos, after(0.9)).closing, false);
   // a closing saved with an older label still allows the offer, as before
   const oldSeen = report(); F.riderClosed(oldSeen, '2026-11-20T10:41', '', 'x'); oldSeen.follow.riderClosed.result = 'Moved along, no ticket';
   assert.ok(F.nearbyOffer([oldSeen], pos, after(0.9)), 'an older label: offered after the closing');
-  assert.match(F.LOOK_NOW, /counts if it turns out to be after the closing\.$/);
 });
 
 test('a pooled row: no plate, photo, 311 number or exact place; the city key makes two riders\' rows one event', () => {

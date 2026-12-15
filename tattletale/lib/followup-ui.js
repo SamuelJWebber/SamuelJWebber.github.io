@@ -47,6 +47,8 @@
 .fu-offer .btn { padding: 6px 12px; }
 .fu-offer .btn:first-of-type { grid-column: 2; }
 .fu-offer .x { min-width: 44px; padding: 0; }
+/* when a look now is likely to fall (TTFollow.offerNote): in the free cell left of the buttons, so the line grows no taller */
+.fu-offer .fu-when { grid-column: 1; grid-row: 2; min-width: 0; font-size: .72rem; line-height: 1.2; color: var(--muted); }
 .fu-sum { display: grid; gap: 8px; }
 .fu-sum p { margin: 0; }
 .fu-modal .card { max-width: 640px; display: flex; flex-direction: column; padding: 0; gap: 0; overflow: hidden; }
@@ -288,7 +290,8 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (!o) { el.hidden = true; el.innerHTML = ''; offerKey = ''; return; }
     const key = `${o.r.id}:${Math.floor(o.agoMin / 5)}`; if (!force && key === offerKey && !el.hidden) return; offerKey = key;
     el.className = 'fu-offer'; el.hidden = false;
-    el.innerHTML = `<p>${esc(F.offerLine(o))}</p>${btn('photo', o.r.id, 'Photo', 'primary')}${btn('gone', o.r.id, 'Gone')}${btn('dismiss', o.r.id, '✕', 'x', ' aria-label="Not now, for this report"')}`;
+    const note = F.offerNote(o);
+    el.innerHTML = `<p>${esc(F.offerLine(o))}</p>${btn('photo', o.r.id, 'Photo', 'primary')}${btn('gone', o.r.id, 'Gone')}${btn('dismiss', o.r.id, '✕', 'x', ' aria-label="Not now, for this report"')}${note ? `<span class="fu-when" data-fu-when>${esc(note)}</span>` : ''}`;
   }
 
   // ---------- clicks ----------

@@ -203,9 +203,14 @@
   const OLD_LABELS = { 'Gone when police came': NO_CRIME, 'Moved along, no ticket': CORRECTED };
   const labelOf = s => (Object.prototype.hasOwnProperty.call(OLD_LABELS, s) ? OLD_LABELS[s] : s);
   // ---------- Stats: street complaints, apart from complaints logged at police station houses ----------
-  // Minutes from 311 logging a complaint to NYPD entering a result. Whole calendar days come from date_diff_d,
-  // so a closing after a month end is measured like any other (the earlier form left those complaints out).
-  const MINS_SQL = '(date_diff_d(date_trunc_ymd(closed_date),date_trunc_ymd(created_date))*1440+(date_extract_hh(closed_date)-date_extract_hh(created_date))*60+(date_extract_mm(closed_date)-date_extract_mm(created_date)))';
+  // Seconds from 311 logging a complaint to NYPD entering a result. Whole calendar days come from date_diff_d,
+  // so a closing after a month end is measured like any other (an earlier form left those complaints out). The
+  // seconds count: the form before 2026-12-15 compared clock minutes only, so a closing 4 minutes 20 seconds after
+  // logging (10:00:50 to 10:05:10) read as 5 minutes, and "within 5 minutes" missed 1,025 of 11,684 such closings in a
+  // year (research/closed-still-there/EVIDENCE-DESIGN.md, section 5, point 3). Character for character the formula
+  // the closings study sent to the city's server on 2026-12-15 (research/closed-still-there/soda.py, SECS; a test
+  // checks they stay the same). Compare it with seconds: <300 is "within 5 minutes".
+  const SECS_SQL = '(date_diff_d(date_trunc_ymd(closed_date),date_trunc_ymd(created_date))*86400+(date_extract_hh(closed_date)-date_extract_hh(created_date))*3600+(date_extract_mm(closed_date)-date_extract_mm(created_date))*60+(date_extract_ss(closed_date)-date_extract_ss(created_date)))';
   const STATION_M = 100;
   const circle = (s, m) => `within_circle(location,${(+s.lat).toFixed(5)},${(+s.lon).toFixed(5)},${m})`;
   // true for a complaint within m metres of any listed station house
@@ -226,8 +231,8 @@
     return `${SODA}?$select=${encodeURIComponent((s.zone ? s.zone + ' as zone,' : '') + 'resolution_description,status,count(*) as n')}&$where=${encodeURIComponent(s.where)}&$group=${encodeURIComponent((s.zone ? s.zone + ',' : '') + 'resolution_description,status')}&$limit=400`;
   }
   function timingUrl(o) {
-    const s = statsScope(o), m = MINS_SQL;
-    const sel = `${s.zone ? s.zone + ' as zone, ' : ''}count(*) as n, sum(case(${m}<5,1,true,0)) as f5, sum(case(${m}<10,1,true,0)) as f10, sum(case(${m}>=60,1,true,0)) as s1, sum(case(${m}>=180,1,true,0)) as s3`;
+    const s = statsScope(o), m = SECS_SQL;
+    const sel = `${s.zone ? s.zone + ' as zone, ' : ''}count(*) as n, sum(case(${m}<300,1,true,0)) as f5, sum(case(${m}<600,1,true,0)) as f10, sum(case(${m}>=3600,1,true,0)) as s1, sum(case(${m}>=10800,1,true,0)) as s3`;
     return `${SODA}?$select=${encodeURIComponent(sel)}&$where=${encodeURIComponent(s.where + ' AND closed_date IS NOT NULL')}${s.zone ? '&$group=' + encodeURIComponent(s.zone) : ''}`;
   }
   // rows -> { all, street, station }: each { total, buckets } (outcomes) or { n, f5, f10, s1, s3 } (timing).
@@ -336,7 +341,7 @@
     return [CSV_COLS.join(','), ...rs.map(r => CSV_COLS.map(c => q(r[c])).join(','))].join('\n');
   }
 
-  const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, MINS_SQL, STATION_M, atStations, stationsNear, statsScope, statsUrl, timingUrl, parseStats, parseTiming, pctText, timingSentences, outcomeSentence, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
+  const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, SECS_SQL, STATION_M, atStations, stationsNear, statsScope, statsUrl, timingUrl, parseStats, parseTiming, pctText, timingSentences, outcomeSentence, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
     where, streetName, weakPlace, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, readAfterShot, isSent, isTracked, DUP_MS, DUP_NEAR_M, oneCharOff, sentBefore, srDigits, confirmSent, migrateReport,
     bucket, NO_CRIME, CORRECTED, OLD_LABELS, labelOf, srQueryUrl, nearestQueryUrl, cityRecord, pickNearest, cityMismatch, toCSV, CSV_COLS };
   if (typeof module === 'object' && module.exports) module.exports = api;

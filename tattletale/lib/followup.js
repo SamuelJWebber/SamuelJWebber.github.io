@@ -684,8 +684,9 @@
 
   // ---------- context from the city's own data (D) ----------
   const q = s => String(s || '').replace(/'/g, "''");
+  // bins of whole minutes from logging to closing, counted with the seconds (TTReport.SECS_SQL): '0-4' is under 300 s
   const BINS = [[5, '0-4'], [10, '5-9'], [30, '10-29'], [60, '30-59'], [120, '60-119'], [180, '120-179']];
-  const binExpr = () => `case(${BINS.map(([m, l]) => `${R.MINS_SQL}<${m},'${l}'`).join(',')},true,'180+')`;
+  const binExpr = () => `case(${BINS.map(([m, l]) => `${R.SECS_SQL}<${m * 60},'${l}'`).join(',')},true,'180+')`;
   const BIN_ORDER = [...BINS.map(b => b[1]), '180+'];
   // how this precinct closed this kind of complaint over the last 12 months, by closing words and minutes to close
   function precinctQueryUrl(c, now) {
@@ -727,15 +728,49 @@
     let maxM = null; for (const x of others) { const d = metres({ lat: x.latitude, lon: x.longitude }, c); if (d != null && (maxM == null || d > maxM)) maxM = d; }
     return { others: others.length, addresses: addrs.size, maxM: maxM == null ? null : Math.round(maxM) };
   }
+  // How common that is: study table S19 (research/closed-still-there/STUDY-RESULTS.md, seen on the data, the city's
+  // table as it stood on 2026-12-15). Of NYPD's closings with no ticket (the four texts of NO_TICKET: "observed no
+  // criminal violation upon their arrival", "no evidence of a criminal violation at that time", "police action was not
+  // necessary", "corrected without the need to issue a summons") of the eight kinds of complaint the app sends, logged
+  // 2025-12-01 to 2026-11-30, with a precinct: how many had this many other illegal-parking closings entered in the
+  // same precinct within 60 seconds either way (the window of sameMinuteQueryUrl). A later measurement changes only this.
+  const SAME_MINUTE = { window: 'December 2025 to November 2026', of: 413606, none: 256934, one: 93395, twoThree: 48349, fourUp: 14928 };
+  // "about 4 in 10" (20% or more), "about 15 in 100" (less)
+  const aboutIn = (n, of) => { const v = of ? n / of : 0; return v >= 0.2 ? `about ${Math.round(v * 10)} in 10` : `about ${Math.round(v * 100)} in 100`; };
+  // the base rate for a count of others: the share with that many or more (the table's bins: 0, 1, 2-3, 4+)
+  function sameMinuteBase(others, b = SAME_MINUTE) {
+    const [n, what] = !others ? [b.none, 'no other closing'] : others === 1 ? [b.of - b.none, 'at least one other'] : others <= 3 ? [b.twoThree + b.fourUp, 'two or more others'] : [b.fourUp, 'four or more others'];
+    return `For comparison, of NYPD's closings with no ticket of the kinds of complaint this app sends, logged ${b.window}, ${aboutIn(n, b.of)} had ${what} entered within 60 seconds in their precinct.`;
+  }
   function sameMinuteSentence(s) {
     if (!s) return '';
-    if (!s.others) return 'No other illegal-parking complaint in this precinct had its closing entered within 60 seconds of this one. (NYC Open Data)';
+    if (!s.others) return `No other illegal-parking complaint in this precinct had its closing entered within 60 seconds of this one. ${sameMinuteBase(0)} (NYC Open Data)`;
     const far = s.maxM == null ? '' : s.maxM >= 1000 ? ` up to ${(s.maxM / 1000).toFixed(1)} km from this one` : ` up to ${s.maxM} m from this one`;
-    return `NYPD's closing of this complaint was entered within 60 seconds of ${plural(s.others, 'other illegal-parking complaint', 'other illegal-parking complaints')} in the same precinct, at ${plural(s.addresses, 'address', 'addresses')}${far}. (NYC Open Data)`;
+    return `NYPD's closing of this complaint was entered within 60 seconds of ${plural(s.others, 'other illegal-parking complaint', 'other illegal-parking complaints')} in the same precinct, at ${plural(s.addresses, 'address', 'addresses')}${far}. ${sameMinuteBase(s.others)} (NYC Open Data)`;
   }
 
+  // ---------- when NYPD enters these closings, and so when a look is likely to come after one ----------
+  // Study table S18 (research/closed-still-there/STUDY-RESULTS.md, seen on the data, the city's table as it stood on
+  // 2026-12-15): of NYPD's closings with no ticket (the four texts of NO_TICKET) of the eight kinds of complaint the app
+  // sends, logged 2025-12-01 to 2026-11-30, how many were entered within 1, 2 and 3 hours of 311 logging the complaint;
+  // half took 96.5 minutes or more (bike lane 67.5). The 2-hour count is not a cell of S18: it was counted afterwards on
+  // the same rows (EVIDENCE-DESIGN.md, section 5, point 6). The times run from 311's logging, which comes after the
+  // send: so "usually before the closing" is, if anything, understated for a look timed from the send.
+  // A later measurement changes only this.
+  const CLOSED_BY = { window: 'December 2025 to November 2026', of: 415651, h1: 146627, h2: 236343, h3: 287344, medianMin: 96.5 };
+  // the offer's note while no closing is known, by minutes since the send: under 90 (below the median) a look usually
+  // comes before NYPD's closing; from 90 minutes to 3 hours, often after it. After 3 hours nothing is said: a look then
+  // is often more than 3 hours after the closing, too late to count (AFTER.maxMin).
+  const OFFER_NOTE = { usuallyBeforeMin: 90, oftenAfterMaxMin: 180 };
+  function offerNote(o) {
+    if (!o || o.closing) return '';
+    return o.agoMin < OFFER_NOTE.usuallyBeforeMin ? "Now is usually before NYPD's closing" : o.agoMin <= OFFER_NOTE.oftenAfterMaxMin ? "Now is often after NYPD's closing" : '';
+  }
+  const pctOf = (n, of) => Math.round(100 * n / of);
+
   // ---------- the offer of a second look, on the Report screen ----------
-  // pos: the phone's fix now { lat, lon, acc }. -> { r, d, agoMin, limit } for the nearest report it applies to, or null
+  // pos: the phone's fix now { lat, lon, acc }. -> { r, d, agoMin, limit, closing } for the nearest report it applies
+  // to, or null (closing: a closing is known for it, the city's or the rider's note)
   function offerFor(r, pos, now) {
     if (!r || r.kind === 'idling' || !R.isTracked(r) || !hasPt(r) || follow(r).dismissed) return null;
     const s = sentMs(r), age = minsBetween(s, now); if (!(age >= OFFER.minMin && age <= OFFER.hours * 60)) return null;
@@ -745,7 +780,7 @@
       if (looks.some(x => x.at > cl.at && (x.seen === 'there' || x.seen === 'gone'))) return null;
     } else if (looks.length && minsBetween(looks[looks.length - 1].at, now) < OFFER.againMin) return null;
     const d = metres(r, pos), limit = spotLimit(r.acc, pos.acc);
-    return d != null && d <= limit ? { r, d: Math.round(d), agoMin: Math.round(age), limit } : null;
+    return d != null && d <= limit ? { r, d: Math.round(d), agoMin: Math.round(age), limit, closing: !!cl } : null;
   }
   function nearbyOffer(reports, pos, now) {
     if (!hasPt(pos) || !(accOf(pos.acc) != null && pos.acc <= OFFER.maxAccM)) return null;
@@ -754,9 +789,10 @@
   }
   // the rider is standing on the block: no borough, so the line stays short above the camera
   const offerLine = o => `${placeBlock({ ...o.r, borough: '' })}: you reported a car here ${fmtMin(o.agoMin)} ago. Still there?`;
-  const AFTER_SEND = 'If you pass this spot again within a day, the app offers a quick photo. If NYPD then closes the complaint with no ticket, a photo taken after the closing can show whether the car was still there.';
-  // under the look buttons while no closing is known: why a look now can count
-  const LOOK_NOW = "NYPD often closes a complaint within hours, but the city's data shows the closing about a day later. A photo, or \"It's gone\", from this spot now counts if it turns out to be after the closing.";
+  // after the send: when a look is likely to count (CLOSED_BY)
+  const AFTER_SEND = 'If you pass this spot again within a day, the app offers a quick photo. A look in the first hour usually comes before NYPD closes the complaint, which by itself makes no record; one 2 to 3 hours after sending is more likely to come after the closing. If NYPD closes it with no ticket, a photo taken after the closing can show whether the car was still there.';
+  // under the look buttons while no closing is known: why a look now can count, and when one is likely to
+  const LOOK_NOW = `The city's data shows NYPD's closing about a day later. A photo, or "It's gone", from this spot now counts if it turns out to be after the closing and within ${AFTER.maxMin / 60} hours of it; one before the closing makes no record by itself. Of NYPD's closings with no ticket, ${pctOf(CLOSED_BY.h1, CLOSED_BY.of)}% were entered within an hour of 311 logging the complaint, ${pctOf(CLOSED_BY.h2, CLOSED_BY.of)}% within 2 hours and ${pctOf(CLOSED_BY.h3, CLOSED_BY.of)}% within 3 (complaints logged ${CLOSED_BY.window}).`;
 
   // ---------- counting: records, and every later look after a closing (still there, gone, could not tell) ----------
   function tally(reports, ctx = {}) {
@@ -837,8 +873,8 @@
     labelKind, atOdds, PHRASES, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, NO_PLATE, UNCHECKED_BACK, photoGate, handOf, readBoxOf, GATE_WHY, leftOutText, HIDING, hidingWarning, TICK, SLOW, coverStatus, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
     checksOf, candidates, applyCheck, choose, unchoose, matchOf, neverPublished, closingOf, riderClosed, riderClosedWhy, RIDER_CLOSED_WHY, nextCheckAt, dueForCheck, queryUrl,
     decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
-    precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence,
-    offerFor, nearbyOffer, offerLine, AFTER_SEND, LOOK_NOW, NO_REF, hasRef, tally, summaryLine, poolRow, poolCSV, POOL_COLS, distBand, accBand };
+    precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence, SAME_MINUTE,
+    offerFor, nearbyOffer, offerLine, offerNote, OFFER_NOTE, CLOSED_BY, AFTER_SEND, LOOK_NOW, NO_REF, hasRef, tally, summaryLine, poolRow, poolCSV, POOL_COLS, distBand, accBand };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTFollow = api;
 })(typeof self !== 'undefined' ? self : this);
