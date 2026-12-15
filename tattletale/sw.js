@@ -1,5 +1,5 @@
 /* TattleTale NYC service worker: works offline after the first visit. */
-const VERSION = 'tt-v14';
+const VERSION = 'tt-v15';
 // The plate reader's five big files (28 MB as sent) have a cache of their own, so a new release of the app does not
 // download them again. ocr-worker.js fills it (it also reads from it, so the files are kept even when they were asked
 // for before this worker took charge of the page, as on a first visit). Change the name here and in ocr-worker.js

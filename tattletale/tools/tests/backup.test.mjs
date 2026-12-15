@@ -145,3 +145,41 @@ test('store.put keeps the report\'s own updatedAt; photoKeys lists what is store
   await s.putPhoto('p1', photo(3, 1)); await s.putPhoto('p1#k1', photo(3, 1));
   assert.deepEqual((await s.photoKeys()).sort(), ['p1', 'p1#k1']);
 });
+
+// ---------- today's fields, and damaged copies (2026-12-15) ----------
+const hex = n => n.toString(16).padStart(2, '0');
+const sha = async b => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()))].map(hex).join('');
+async function today() {
+  const s = await make();
+  const look = (h, extra) => ({ at: `2026-12-0${h}T16:00:00.000Z`, phoneAt: `2026-12-0${h}T16:00:06.000Z`, exifAt: `2026-12-0${h}T16:00:00.000Z`, timeSource: 'exif', lat: 40.7227, lon: -73.9982, acc: 6, locSource: 'exif', plate: 'TST1111', plateSure: true, seen: 'there', clock: { ok: true, skewS: 2 }, thumb: THUMB, ...extra });
+  await s.save(report({ id: 'f1', plate: 'TST1111', photoKept: true, thumb: THUMB, status: 'texted', ref: '311-61234567',
+    city: { key: '61239001', match: 'rider', created: '2026-12-01T08:15:00', closed: '2026-12-01T08:21:00', result: 'Gone when police came' },
+    follow: { v: 1, cands: [{ key: '61239001', created: '2026-12-01T08:15:00' }, { key: '61239002', created: '2026-12-01T09:15:00' }], pick: '61239001', note: { text: 'NYPD says gone', at: '2026-12-01T08:30:00.000Z' }, grade: 'closed-still-there',
+      record: { madeAt: '2026-12-02T10:00:00.000Z', look: '2026-12-02T16:00:00.000Z', withRef: true, covers: { first: [[1, 2, 30, 40]], second: [] }, hashes: { record: 'a'.repeat(64), first: 'b'.repeat(64), second: 'c'.repeat(64) } } },
+    rechecks: [look(2, { photo: 'f1#k1' }), look(3, { photo: 'f1#k2', seen: 'gone' }), look(4, { photo: '', seen: 'unsure', thumb: '' })] }));
+  await s.putPhoto('f1', photo(6000, 1)); await s.putPhoto('f1#k1', photo(3000, 2)); await s.putPhoto('f1#k2', photo(3500, 4));
+  return s;
+}
+
+test('today\'s fields: a copy carries follow (candidates, pick, note, record with covers and hashes), every second look and its photo, and brings them back the same', async () => {
+  const from = await today(), x = await B.buildExport(from, { toCSV: R.toCSV });
+  assert.equal(x.photos, 3);
+  const to = await make(), o = await B.importZip(to, x.blob);
+  assert.deepEqual([o.added, o.photos, o.lostPhotos, o.notSaved], [1, 3, 0, 0]);
+  assert.deepEqual(to.get('f1'), from.get('f1'));
+  for (const k of ['f1', 'f1#k1', 'f1#k2']) assert.equal(await sha(await to.getPhoto(k)), await sha(await from.getPhoto(k)), k);
+});
+
+test('damaged copy: one changed byte in a photo, or in the report list, or a file cut short, brings in nothing', async () => {
+  const x = await B.buildExport(await today()), z = new Uint8Array(await x.blob.arrayBuffer());
+  const at = (pat, from = 0) => { for (let i = from; i < z.length - pat.length; i++) if (pat.every((v, j) => z[i + j] === v)) return i; return -1; };
+  const flipped = (i, v) => { const c = z.slice(); c[i] = v; return new Blob([c]); };
+  const inPhoto = at(new Array(64).fill(2)); assert.ok(inPhoto > 0);
+  const inPlate = at([...new TextEncoder().encode('TST1111')]) + 6; assert.ok(inPlate > 6);
+  for (const [what, blob, msg] of [['a photo byte', flipped(inPhoto + 10, 3), /1 photo in it was changed/], ['a plate digit in the list', flipped(inPlate, '2'.charCodeAt(0)), /report list was changed/],
+    ['the end cut off', new Blob([z.slice(0, z.length - 30)]), /not a TattleTale copy/], ['cut in half', new Blob([z.slice(0, z.length >> 1)]), /not a TattleTale copy/]]) {
+    const to = await make();
+    await assert.rejects(B.importZip(to, blob), msg, what);
+    assert.equal(to.all().length, 0, what); assert.deepEqual(await to.photoKeys(), [], what);
+  }
+});
