@@ -309,7 +309,7 @@ try {
       const t = await panelText(page, 'fuW');
       assert.match(t, /Sent 3 hours ago\. The city publishes complaints once a day, about a day behind, so it cannot be there before \w{3} \w{3} \d+, \d+:\d\d [AP]M\. Open My reports after that and the app looks it up\./);
       assert.equal(await page.locator('[data-fu="check"][data-id="fuW"]').count(), 0, 'no look-up before the city can have it');
-      assert.match(t, /NYPD often closes a complaint within hours, but the city's data shows the closing about a day later/);
+      assert.match(t, /The city's data shows NYPD's closing about a day later\. A photo, or "It's gone", from this spot now counts if it turns out to be after the closing and within 3 hours of it; one before the closing makes no record by itself\. Of NYPD's closings with no ticket, 35% were entered within an hour of 311 logging the complaint, 57% within 2 hours and 69% within 3 \(complaints logged December 2025 to November 2026\)\./);
       // the look buttons come straight after the sentences, before anything else
       assert.ok(await page.evaluate(() => { const p = document.querySelector('[data-fu-panel="fuW"]'), l = p.querySelector('ul.checks'), b = p.querySelector('[data-fu="photo"]'); return !!(l.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) && l.nextElementSibling.contains(b); }), 'photo button right after the lines');
       await shot(page, 'wait-20h', card('fuW'));
@@ -324,10 +324,11 @@ try {
       const t = await panelText(page, 'fuW'); assert.match(t, /Closed: Other/); assert.doesNotMatch(t, /criminal violation/i);
       assert.equal(await page.locator('[data-fu="record"][data-id="fuW"]').count(), 0, 'no record from "Other"');
     });
-    await step('"311 never published it": two days, the last 79 hours on, nothing of any kind within 150 m', async () => {
+    await step('"Not found in the city\'s data": two days, the last 79 hours on, nothing of any kind within 150 m', async () => {
       await openReport(page, 'fuN'); assert.equal(await stateOf(page, 'fuN'), 'never-published');
       const t = await panelText(page, 'fuN');
-      assert.match(t, /311 never published it/); assert.match(t, /holds no illegal-parking complaint of any kind within 150 m of here in the 6 hours after\./); assert.match(t, /may be mistyped/);
+      assert.match(t, /Not found in the city's data/); assert.doesNotMatch(t, /never published/); assert.match(t, /holds no illegal-parking complaint of any kind within 150 m of here in the 6 hours after you opened the text to 311\./); assert.match(t, /may be mistyped/);
+      assert.equal(await page.locator('[data-open="fuN"] [data-fu-chip="never-published"]').innerText(), "Not found in the city's data");
       assert.ok(await page.locator('[data-open="fuN"] [data-fu-chip="never-published"]').count(), 'the chip in the list says so too');
       await shot(page, 'never-published', card('fuN'));
     });
@@ -515,7 +516,7 @@ try {
       assert.deepEqual(labels, [{ text: 'First photo, when reported', above: true }, { text: 'Second photo, after the closing', above: true }]);
       // the warning above the pictures: the measured misses in plain words, not small print
       const warn = page.locator('#fu-rec-warn');
-      assert.equal((await warn.innerText()).replace(/\s+/g, ' '), 'The app misses some faces, and it can miss a plate. On 30 street photos it had never seen, counted by someone who did not build it, it left 2 of 69 faces at least partly visible (both in shadow behind glass, like a driver behind a windshield). Look hardest at windshields and windows. It covered all 67 plates in daylight test photos where the plate was the main subject, the photos its plate detector was chosen on. Dark or rainy photos, and phone photos, were never measured. Check both pictures yourself. Tap a picture to see it full size. Drag across anything the app missed to cover it.');
+      assert.equal((await warn.innerText()).replace(/\s+/g, ' '), "The app often does not cover a face behind a windshield or a window, and it can miss a plate. In its test photos 4 of 8 such faces stayed visible, while every other face, 251 of them (most in photos it was tuned on), was covered. Before you share, look at the car's windshield and windows and cover any face you see. On 30 street photos it had never seen, counted by someone who did not build it, it left 2 of 69 faces at least partly visible (both in shadow behind glass). It covered all 67 plates in daylight test photos where the plate was the main subject, the photos its plate detector was chosen on. Dark or rainy photos, and phone photos, were never measured. Check both pictures yourself. Tap a picture to see it full size. Drag across anything the app missed to cover it.");
       assert.ok(await page.evaluate(() => { const w = document.querySelector('#fu-rec-warn'), c = document.querySelector('canvas[data-fu-slot]'); return parseFloat(getComputedStyle(w).fontSize) >= 14 && (w.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING); }), 'the warning is above the pictures, at 14 px or more');
       // Close can be reached from the bottom of the dialog
       await toBottom(page); assert.ok(await inView(page, '[data-fu="rec-close"]'), 'Close in view at the bottom of the dialog');

@@ -48,13 +48,18 @@ test('not yet: looked once after 20 hours and nothing there; says when it looks 
   assert.match(text(e), /Not in the city's data when looked at Sat Nov 21, 7:00 AM\. It is published once a day, about a day behind: the app looks again after Sun Nov 22, 3:00 AM\./);
 });
 
-test('"311 never published it": two different days, the last at least 72 hours on, and no complaint of any kind', () => {
+test('"Not found in the city\'s data": two different days, the last at least 72 hours on, and no complaint of any kind', () => {
   const r = report(); checked(r, [], 21); checked(r, [], 45);
   assert.equal(ev(r, 46).id, 'not-yet', 'two days but the last only 45 hours after sending');
   checked(r, [], 73);
   const e = ev(r, 74);
-  assert.equal(e.id, 'never-published'); assert.equal(e.tone, 'bad');
-  assert.match(text(e), /looked at on 3 different days \(Sat Nov 21, Sun Nov 22, Mon Nov 23\), the last 3 days after you sent it, and holds no illegal-parking complaint of any kind within 150 m of here in the 6 hours after\./);
+  // only what is known: nothing found by time and place after the text was opened; never "311 never published it"
+  assert.equal(e.id, 'never-published'); assert.equal(e.tone, 'warn'); assert.equal(e.title, "Not found in the city's data");
+  assert.equal(e.lines[0][1], "Not found by time and place: the city's data, looked at on 3 different days (Sat Nov 21, Sun Nov 22, Mon Nov 23), the last 3 days after you opened the text to 311, holds no illegal-parking complaint of any kind within 150 m of here in the 6 hours after you opened the text to 311.");
+  assert.match(e.lines[1][1], /^That can mean 311 did not file it as a service request or filed it at another place, or that it was sent more than 6 hours after you opened the text to 311, or not at all\. /);
+  assert.doesNotMatch(text(e), /never published|did not publish/i);
+  assert.match(text(ev({ ...JSON.parse(JSON.stringify(r)), channel: 'web' }, 74)), /after you opened the 311 website, holds no/);
+  const sum = F.summaryLine([r], { now: after(74) }); assert.match(sum.text, /1 report was not found in the city's data\./); assert.doesNotMatch(sum.text, /never published/);
   assert.match(text(e), /may be mistyped/);
   assert.doesNotMatch(text(e), /your number is missing/i);
   // the same 72 hours but both looks on one New York day: not enough
@@ -204,21 +209,25 @@ test('a closing is shown in the city\'s words, quoted word for word; the app\'s 
 
 test('the warning before sharing: no more than was measured, in plain words, from one constant', () => {
   const w = F.hidingWarning();
-  // the covers as they are now (third measurement, held out): 2 of 69, both in shadow behind glass; the rider is told
-  // where to look hardest
-  assert.deepEqual(w, ['The app misses some faces, and it can miss a plate.',
-    'On 30 street photos it had never seen, counted by someone who did not build it, it left 2 of 69 faces at least partly visible (both in shadow behind glass, like a driver behind a windshield). Look hardest at windshields and windows.',
+  // the case that matters first: across all three measurements 4 of 8 faces behind glass stayed visible, 0 of 251
+  // others; then the held-out figure (third measurement): 2 of 69, both in shadow behind glass
+  assert.deepEqual(w, ['The app often does not cover a face behind a windshield or a window, and it can miss a plate.',
+    "In its test photos 4 of 8 such faces stayed visible, while every other face, 251 of them (most in photos it was tuned on), was covered. Before you share, look at the car's windshield and windows and cover any face you see. On 30 street photos it had never seen, counted by someone who did not build it, it left 2 of 69 faces at least partly visible (both in shadow behind glass).",
     'It covered all 67 plates in daylight test photos where the plate was the main subject, the photos its plate detector was chosen on. Dark or rainy photos, and phone photos, were never measured.']);
+  assert.deepEqual(F.HIDING.glass, { left: 4, of: 8, otherLeft: 0, otherOf: 251, tuned: true });
+  assert.equal(F.HIDING.glass.of + F.HIDING.glass.otherOf, 259, 'all faces of the three measurements');
   // the plate line says what HIDING-RESULTS.md says weakens it; the old figures (5 of about 83, old settings; 1 of 93,
   // before the size limits) are gone, and so is the blacked-out sentence: no picture was more than a quarter covered
   assert.doesNotMatch(w.join(' '), /83|93|about \d+ faces|plates in test photos taken in daylight|black out|shop window/);
   // a later measurement changes the numbers only, and reads right for several faces and for photos the app had seen
-  const later = F.hidingWarning({ ...F.HIDING, faces: { ...F.HIDING.faces, left: 4, of: 150, photos: 60, unseen: false, outsider: false, missed: 'faces in profile and a driver behind a windshield', lookAt: '', blackMedianPct: 0 }, plates: { ...F.HIDING.plates, hidden: 140, of: 142, chosenOn: false } });
+  const later = F.hidingWarning({ ...F.HIDING, glass: null, faces: { ...F.HIDING.faces, left: 4, of: 150, photos: 60, unseen: false, outsider: false, missed: 'faces in profile and a driver behind a windshield', lookAt: '', blackMedianPct: 0 }, plates: { ...F.HIDING.plates, hidden: 140, of: 142, chosenOn: false } });
+  assert.equal(later[0], 'The app misses some faces, and it can miss a plate.');
   assert.equal(later[1], 'On 60 street photos, it left 4 of 150 faces at least partly visible (faces in profile and a driver behind a windshield).');
   assert.equal(later[2], 'It covered 140 of 142 plates in daylight test photos where the plate was the main subject. Dark or rainy photos, and phone photos, were never measured.');
+  assert.match(F.hidingWarning({ ...F.HIDING, glass: { left: 3, of: 10, otherLeft: 2, otherOf: 300 } })[1], /^In its test photos 3 of 10 such faces stayed visible, while 2 of 300 other faces did\. Before you share/);
   // covers that black out a lot are still said, after where to look
   const heavy = F.hidingWarning({ ...F.HIDING, faces: { ...F.HIDING.faces, lookAt: 'faces in profile', blackMedianPct: 12 } });
-  assert.match(heavy[1], /visible \(both in shadow behind glass, like a driver behind a windshield\)\. Look hardest at faces in profile\. Its covers also black out a lot: over 12% of the picture in half of them\.$/);
+  assert.match(heavy[1], /visible \(both in shadow behind glass\)\. Look hardest at faces in profile\. Its covers also black out a lot: over 12% of the picture in half of them\.$/);
   assert.equal(F.TICK, 'I looked at both pictures: no plate and no face shows');
 });
 
@@ -502,8 +511,9 @@ test('empty: no report sent yet; the summary says what the page will do', () => 
 });
 
 test('summary counts both kinds of look after a closing: still there and gone', () => {
-  const a = readyReport(), b = readyReport({ seen: 'gone', plate: '' }), c = readyReport({ seen: 'unsure' });
-  const far = readyReport({ lat: SPOT.lat + 0.002 }); // 220 m away: not a look at this spot
+  // each on its own city row (two reports on one row count that closing once: see the test of shared rows)
+  const a = readyReport(), b = readyReport({ seen: 'gone', plate: '' }, { unique_key: '61234568' }), c = readyReport({ seen: 'unsure' }, { unique_key: '61234569' });
+  const far = readyReport({ lat: SPOT.lat + 0.002 }, { unique_key: '61234570' }); // 220 m away: not a look at this spot
   const s = F.summaryLine([a, b, c, far, report()], { now: after(27) });
   assert.equal(s.tally.looks.there, 1); assert.equal(s.tally.looks.gone, 1); assert.equal(s.tally.looks.unsure, 1);
   // a row found by time and place and not picked is a possible match, counted apart, and the line is not red
@@ -513,11 +523,39 @@ test('summary counts both kinds of look after a closing: still there and gone', 
   // reports saved with the older labels count the same
   const old = [a, b, c].map(r => { const x = JSON.parse(JSON.stringify(r)); x.city.result = 'Gone when police came'; return x; });
   assert.deepEqual(F.summaryLine([...old, far], { now: after(27) }).tally.looksNoTicket, { there: 1, gone: 1, unsure: 1 });
-  assert.match(F.summaryLine([a, readyReport()], { now: after(27) }).text, /^2 possible matches \(city rows found by time and place, not yet picked as yours\): closed by NYPD with no ticket in the closing, and your photo after each closing shows a car still parked at the spot\./);
+  assert.match(F.summaryLine([a, readyReport({}, { unique_key: '61234571' })], { now: after(27) }).text, /^2 possible matches \(city rows found by time and place, not yet picked as yours\): closed by NYPD with no ticket in the closing, and your photo after each closing shows a car still parked at the spot\./);
   // picked by the rider: settled, said without doubt, in red
-  const p1 = readyReport(), p2 = readyReport(); F.choose(p1, '61234567'); F.choose(p2, '61234567');
+  const p1 = readyReport({}, { unique_key: '61234572' }), p2 = readyReport({}, { unique_key: '61234573' }); F.choose(p1, '61234572'); F.choose(p2, '61234573');
   const sp = F.summaryLine([p1, p2, a], { now: after(27) });
   assert.match(sp.text, /^2 reports closed by NYPD with no ticket in the closing, and your photo after each closing shows a car still parked at the spot\. 1 possible match \(a city row/); assert.equal(sp.tone, 'bad');
+});
+
+test('two of the rider\'s reports on one city row: both say so, neither is graded better than minor, the closing counts once', () => {
+  // two reports from the same block in the same hour, and only one row published: both match it by time and place
+  const a = readyReport(), b = readyReport({ plate: 'TST5678' }); b.plate = 'TST5678'; b.sentAt = '2026-11-20T15:05:00.000Z';
+  const list = [a, b], ea = F.evaluate(a, { now: after(27), reports: list }), eb = F.evaluate(b, { now: after(27), reports: list });
+  assert.equal(ea.id, 'ready'); assert.equal(eb.id, 'ready', 'both would make a record on their own');
+  assert.equal(a.city.key, b.city.key);
+  assert.ok(ea.lines.some(l => l[0] === 'warn' && l[1] === 'City row 61234567 is also the match of your report of Fri Nov 20, 10:05 AM, TST5678: one of them is not this complaint.'), text(ea));
+  assert.ok(eb.lines.some(l => l[1] === 'City row 61234567 is also the match of your report of Fri Nov 20, 10:00 AM, TST1234: one of them is not this complaint.'), text(eb));
+  assert.equal(ea.match.strong, false, 'no longer a strong match'); assert.ok(ea.lines.every(l => !/^Possible match/.test(l[1]) || l[0] === 'warn'));
+  const ga = F.grade(a, ea); assert.ok(ga.reasons.some(x => x.code === 'match-shared' && x.level === 'minor')); assert.notEqual(ga.grade, 'strong');
+  // the closing is counted once, and the record-ready report once
+  const t = F.summaryLine(list, { now: after(27) }).tally;
+  assert.equal(t.closed, 1); assert.equal(t.maybe + t.ready, 1); assert.equal(t.looks.there, 1); assert.equal(t.sent, 2);
+  // without the other reports (no index), nothing is said: the check needs the list
+  assert.ok(!text(F.evaluate(a, { now: after(27) })).includes('is also the match'));
+  // both picked as "mine": the pick is no longer 'ok', and both still say so
+  F.choose(a, '61234567'); F.choose(b, '61234567');
+  const pa = F.evaluate(a, { now: after(27), reports: list }), gp = F.grade(a, pa);
+  assert.equal(gp.reasons.find(x => x.code === 'match-rider').level, 'minor'); assert.ok(gp.reasons.some(x => x.code === 'match-shared')); assert.notEqual(gp.grade, 'strong');
+  assert.match(text(pa), /City row 61234567 is also the match of your report of Fri Nov 20, 10:05 AM, TST5678/);
+  // two reports, two rows: nothing is said, each closing counts
+  const c = readyReport(), d = readyReport({ plate: 'TST5678' }, { unique_key: '61234599' }); d.plate = 'TST5678';
+  const two = [c, d], ec = F.evaluate(c, { now: after(27), reports: two });
+  assert.ok(!text(ec).includes('is also the match')); assert.deepEqual(ec.shared, []); assert.equal(ec.match.strong, true);
+  assert.ok(!F.grade(c, ec).reasons.some(x => x.code === 'match-shared'));
+  const t2 = F.summaryLine(two, { now: after(27) }).tally; assert.equal(t2.closed, 2); assert.equal(t2.maybe, 2);
 });
 
 test('due for a city check: nothing before 20 hours, then about once a day, at most 3 a visit, stopping when settled', () => {

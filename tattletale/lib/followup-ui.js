@@ -21,7 +21,10 @@
   const now = () => (D.now ? D.now() : Date.now());
   const online = () => (D.online ? D.online() : navigator.onLine !== false);
   const esc = s => D.esc(s);
-  const ctx = () => ({ now: now(), online: online() });
+  // the rider's reports by city row (TTFollow.cityIndex), made once per task: two reports on one row say so
+  let idx = null;
+  const cityIdx = () => { if (!idx) { idx = F.cityIndex(D.store.all()); Promise.resolve().then(() => { idx = null; }); } return idx; };
+  const ctx = () => ({ now: now(), online: online(), cityIndex: cityIdx() });
   const within = (p, ms) => Promise.race([p, new Promise(ok => setTimeout(() => ok(null), ms))]);
   const $ = s => document.querySelector(s);
   const test = () => root.__curbTest || null;
@@ -169,7 +172,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     // a city row found by time and place is only a possible match until the rider picks it
     if (ev.id === 'ready') return ev.draft ? chip('bad', 'Closed, still there (draft)') : ev.match && ev.match.kind === 'time-place' ? chip('warn', 'Possible match: closed, still there') : chip('bad', 'Closed, and still there');
     if (ev.id === 'ambiguous') return chip('warn', 'Pick your city row');
-    if (ev.id === 'never-published') return chip('bad', '311 never published it');
+    if (ev.id === 'never-published') return chip('warn', F.NOT_FOUND);
     if (ev.id === 'open') return chip('warn', 'NYPD: open');
     if (['wait-city', 'not-yet'].includes(ev.id)) return chip('', 'City data: not yet');
     const c = r.city, cl = ev.closing;
@@ -204,6 +207,8 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
   function settleOutcome(r) {
     const c = r.city, label = c && R.labelOf(c.result);
     if (!(c && (c.match === 'rider' || c.match === 'sr') && c.closed && (!r.outcome || r.outcome === 'Waiting') && (D.outcomes || []).includes(label))) return;
+    // a row another of the rider's reports is on fills in nothing: one closing must not count twice (Stats, ticketed)
+    if (F.sharedOf(r, F.cityIndex(D.store.all())).length) return;
     r.outcome = label; r.follow = r.follow && typeof r.follow === 'object' ? r.follow : { v: F.VERSION }; r.follow.outcomeSet = label;
   }
   async function autoCheck() {

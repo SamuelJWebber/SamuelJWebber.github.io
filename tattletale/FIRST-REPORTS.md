@@ -55,7 +55,7 @@ The app is wrong if 311 files it under anything else, or replies that bus stops 
   tap **This one is mine** ("Not mine: show the choices again" takes it back).
 - The app is wrong if: 311's status page shows your complaint but the app offers no candidate two evenings later;
   the row you recognise as yours has another descriptor, a point more than 150 m from where you stood, or a closing
-  time before you sent it; or it says "311 never published it" for a complaint that 311's page shows.
+  time before you sent it; or it says "Not found in the city's data" for a complaint that 311's page shows.
 - If you pass the spot again within about three hours of NYPD closing it and the car is still there: **Still there:
   take a photo** (the Report screen offers it when you are back at the spot). When 311's message tells you it is
   closed before the city's data does, **311 told me it's closed** takes the time from the message. With the closing

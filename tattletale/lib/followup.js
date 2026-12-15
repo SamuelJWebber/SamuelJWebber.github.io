@@ -136,6 +136,10 @@
   // a rider who never got a 311 number (the text went, nobody answered) is never told to compare with one
   const hasRef = r => !!String(r && r.ref || '').trim();
   const NO_REF = "If 311 texts you a number, paste it in the 311 number box above and check it on 311's status page.";
+  // the send time the search rests on is when the text or the website was opened ("I sent it" does not move it)
+  const openedWhat = r => (r.channel === 'web' ? 'opened the 311 website' : 'opened the text to 311');
+  // a report the search never found: said as what is known, never as "311 never published it"
+  const NOT_FOUND = "Not found in the city's data";
 
   // ---------- places ----------
   const num = x => (x == null || x === '' || !isFinite(+x) ? null : +x);
@@ -229,6 +233,26 @@
     if (cands.length > 1) return { kind: 'ambiguous', n: cands.length, cands };
     return { kind: 'none', n: checked ? cands.length : null };
   }
+  // ---------- two of the rider's reports on one city row ----------
+  // The rider's reports by the city row each is matched to or picked for (r.city.key). Two reports on one row (the
+  // same block and hour, and only one row published; or the same row picked twice): at most one of them is that
+  // complaint, so each says so, its match is never graded better than 'minor', and the closing is counted once.
+  function cityIndex(reports) {
+    const m = new Map();
+    for (const x of reports || []) {
+      if (!x || x.kind === 'idling' || !R.isTracked(x) || !x.city || x.city.key == null || String(x.city.key) === '') continue;
+      const k = String(x.city.key); if (!m.has(k)) m.set(k, []);
+      m.get(k).push({ id: x.id, at: sentMs(x), plate: x.plate || '' });
+    }
+    return m;
+  }
+  // the other reports on this report's city row (ctx.cityIndex, or one made from ctx.reports)
+  function sharedOf(r, index) {
+    const k = r && r.city && r.city.key != null ? String(r.city.key) : '';
+    return k && index ? (index.get(k) || []).filter(x => x.id !== r.id) : [];
+  }
+  const indexOf = ctx => ctx.cityIndex || (ctx.reports ? cityIndex(ctx.reports) : null);
+  const sharedLine = (key, list) => `City row ${key} is also the match of your report of ${list.map(x => `${fmtAt(x.at)}${x.plate ? `, ${x.plate}` : ''}`).join(' and of ')}: ${list.length === 1 ? 'one of them is not this complaint' : 'at most one of them is this complaint'}.`;
   function neverPublished(r) {
     const cs = checksOf(r); if (!cs.length || r.city || cs.some(x => x.n > 0)) return false;
     return new Set(cs.map(x => nyDay(x.at))).size >= CITY.neverDays && cs[cs.length - 1].at - sentMs(r) >= CITY.finalH * 36e5;
@@ -322,8 +346,11 @@
       return ev;
     }
     const match = ev.match = matchOf(r), closing = ev.closing = closingOf(r), c = r.city;
-    if (match.kind === 'rider') say('ok', `City row ${c.key}: you said this is yours.`);
+    const shared = ev.shared = c ? sharedOf(r, indexOf(ctx)) : [];
+    if (shared.length) { match.shared = true; match.strong = false; }
+    if (match.kind === 'rider') say(shared.length ? 'warn' : 'ok', `City row ${c.key}: you said this is yours.`);
     else if (match.kind === 'time-place') say(match.strong ? 'ok' : 'warn', matchLine(match));
+    if (shared.length) say('warn', sharedLine(c.key, shared));
     if (!closing) {
       if (match.kind === 'ambiguous') {
         ev.id = 'ambiguous'; ev.title = 'Which complaint is yours?';
@@ -332,10 +359,12 @@
       }
       if (match.kind === 'none') {
         if (neverPublished(r)) {
-          ev.id = 'never-published'; ev.tone = 'bad'; ev.title = '311 never published it';
-          const days = [...new Set(cs.map(x => fmtDay(x.at)))];
-          say('bad', `The city's data was looked at on ${days.length} different days (${days.join(', ')}), the last ${fmtMin(minsBetween(s, last.at))} after you sent it, and holds no illegal-parking complaint of any kind within ${CITY.radiusM} m of here in the 6 hours after.`);
-          say('warn', `That can mean 311 did not file it as a service request, filed it at another place or time, or it was never sent. ${hasRef(r) ? "Look up your 311 number on 311's status page: if it shows an address and a status, compare them; if it shows nothing, the number may be mistyped." : `With no 311 number on this report the app cannot tell which. ${NO_REF}`}`);
+          // What is known is only this: nothing within the radius in the hours after the send time, which is when the
+          // text or the website was opened ("I sent it" does not move it). A complaint sent later is never found.
+          ev.id = 'never-published'; ev.tone = 'warn'; ev.title = NOT_FOUND;
+          const days = [...new Set(cs.map(x => fmtDay(x.at)))], opened = openedWhat(r);
+          say('warn', `Not found by time and place: the city's data, looked at on ${days.length} different days (${days.join(', ')}), the last ${fmtMin(minsBetween(s, last.at))} after you ${opened}, holds no illegal-parking complaint of any kind within ${CITY.radiusM} m of here in the ${CITY.afterH} hours after you ${opened}.`);
+          say('warn', `That can mean 311 did not file it as a service request or filed it at another place, or that it was sent more than ${CITY.afterH} hours after you ${opened}, or not at all. ${hasRef(r) ? "Look up your 311 number on 311's status page: if it shows an address and a status, compare them; if it shows nothing, the number may be mistyped." : `With no 311 number on this report the app cannot tell which. ${NO_REF}`}`);
           return withActions(ev, r, null);
         }
         const nextAt = nextCheckAt(r, now);
@@ -477,6 +506,11 @@
     else if (m.kind === 'time-place' && m.n == null) add('match-unknown', 'minor', `Matched by time and place by an older version of the app, which did not count the other candidates. ${settle}`);
     else if (m.kind === 'time-place') add('match-only-far', 'minor', `The only candidate, but logged ${m.mins != null ? fmtMin(Math.abs(m.mins)) + (m.mins < 0 ? ' before' : ' after') + ' the report' : 'at an unknown time'}${m.m != null ? ` and ${m.m} m away` : ''}. ${settle}`);
     else add('match-none', 'major', 'No city row is matched yet.');
+    // another of the rider's reports is on the same city row: never better than 'minor'
+    if (ev.shared && ev.shared.length && r.city) {
+      for (const o of out) if (o.code === 'match-rider') o.level = 'minor';
+      add('match-shared', 'minor', `City row ${r.city.key} is also matched to another of your reports, sent ${ev.shared.map(x => fmtAt(x.at)).join(' and ')}: ${ev.shared.length === 1 ? 'one of them is not this complaint' : 'at most one of them is this complaint'}.`);
+    }
     if (cl && cl.src === 'rider') add('closing-rider', 'minor', "Closing time entered by the rider from 311's message; the city has not published it yet.");
     // A car there later is at odds with "the condition was corrected" (it does not prove it false: the car may have
     // left and come back). The other closings with no ticket can be true with the car there: said as such.
@@ -590,25 +624,33 @@
   // limits: 1 of 93 on another 30 photos.
   // No picture was more than a quarter covered (the most 19%, the median 3%), so nothing is said about blacked-out area
   // (blackMedianPct 0); the second measurement's "over 12% in half of them" was before the size limits.
+  // Faces behind glass, across all three face measurements with the covers as they are now: the tuning set 1 of 1, the
+  // second set 1 of 5, the third (held-out) set 2 of 2, so 4 of 8 faces behind a windshield or a window stayed visible,
+  // against 0 of the 251 other faces (259 in all). The first two sets were used to tune the covers (tuned: true). A
+  // driver behind the windshield of the reported car is this app's own scene, so the warning leads with it.
   // Plates: all 67 plates in daylight test photos where the plate was the main subject; the plate detector was chosen
   // on those photos. Dark or rainy photos, and phone photos, were never measured.
   const HIDING = {
-    faces: { left: 2, of: 69, photos: 30, unseen: true, outsider: true, missed: 'both in shadow behind glass, like a driver behind a windshield', lookAt: 'windshields and windows', blackMedianPct: 0 },
+    faces: { left: 2, of: 69, photos: 30, unseen: true, outsider: true, missed: 'both in shadow behind glass', lookAt: '', blackMedianPct: 0 },
+    glass: { left: 4, of: 8, otherLeft: 0, otherOf: 251, tuned: true },
     plates: { hidden: 67, of: 67, daylight: true, mainSubject: true, chosenOn: true },
     never: 'Dark or rainy photos, and phone photos, were never measured.',
   };
   // the notice above the two pictures: plain words, the measured figures, what was missed, where to look, what was never
   // measured. "1 of 93 faces" and "3 of 93 faces" both read right; `missed` says what was missed, in the measurement's
-  // words; `lookAt` is where the rider should look hardest, because that is where the misses were.
+  // words; `lookAt` is where the rider should look hardest, because that is where the misses were. With `glass`, the
+  // warning leads with faces behind glass and tells the rider to look at the car's windshield and windows.
   function hidingWarning(h = HIDING) {
-    const f = h.faces, p = h.plates;
+    const f = h.faces, p = h.plates, g = h.glass;
     const where = `On ${f.photos} street photos${f.unseen ? ' it had never seen' : ''}${f.outsider ? ', counted by someone who did not build it' : ''}`;
     const look = f.lookAt ? ` Look hardest at ${f.lookAt}.` : '';
     const black = f.blackMedianPct ? ` Its covers also black out a lot: over ${f.blackMedianPct}% of the picture in half of them.` : '';
     const plates = p.hidden === p.of ? `all ${p.of} plates` : `${p.hidden} of ${p.of} plates`;
     const photos = `${p.daylight ? 'daylight ' : ''}test photos${p.mainSubject ? ' where the plate was the main subject' : ''}`;
-    return [`The app misses some faces, and it can miss a plate.`,
-      `${where}, it left ${f.left} of ${f.of} faces at least partly visible${f.missed ? ` (${f.missed})` : ''}.${look}${black}`,
+    const held = `${where}, it left ${f.left} of ${f.of} faces at least partly visible${f.missed ? ` (${f.missed})` : ''}.${look}${black}`;
+    const glass = g ? `In its test photos ${g.left} of ${g.of} such faces stayed visible, while ${g.otherLeft ? `${g.otherLeft} of ${g.otherOf} other faces did` : `every other face, ${g.otherOf} of them${g.tuned ? ' (most in photos it was tuned on)' : ''}, was covered`}. Before you share, look at the car's windshield and windows and cover any face you see. ` : '';
+    return [g ? 'The app often does not cover a face behind a windshield or a window, and it can miss a plate.' : 'The app misses some faces, and it can miss a plate.',
+      glass + held,
       `It covered ${plates} in ${photos}${p.chosenOn ? ', the photos its plate detector was chosen on' : ''}. ${h.never}`];
   }
   const TICK = 'I looked at both pictures: no plate and no face shows';
@@ -797,17 +839,21 @@
   // ---------- counting: records, and every later look after a closing (still there, gone, could not tell) ----------
   function tally(reports, ctx = {}) {
     const t = { reports: 0, sent: 0, ready: 0, maybe: 0, waiting: 0, choose: 0, never: 0, open: 0, closed: 0, looks: { there: 0, gone: 0, unsure: 0 }, looksNoTicket: { there: 0, gone: 0, unsure: 0 } };
+    // a city row two of the rider's reports are on is one closing: counted once (the first report on it)
+    const index = indexOf(ctx) || cityIndex(reports), counted = new Set();
     for (const r of reports || []) {
       if (!r || r.kind === 'idling') continue; t.reports++;
-      const ev = evaluate(r, ctx); if (!ev || ev.id === 'not-sent') continue;
+      const ev = evaluate(r, { ...ctx, cityIndex: index }); if (!ev || ev.id === 'not-sent') continue;
       t.sent++;
+      const cl0 = ev.closing, key = cl0 && cl0.key != null && String(cl0.key) !== '' ? String(cl0.key) : '', again = !!key && counted.has(key);
+      if (key) counted.add(key);
       // a record-ready report whose city row was found by time and place only, not picked: counted apart
-      if (ev.id === 'ready') { if (!ev.draft && ev.match && ev.match.kind === 'time-place') t.maybe++; else t.ready++; }
+      if (ev.id === 'ready') { if (again) { /* that closing is counted already */ } else if (!ev.draft && ev.match && ev.match.kind === 'time-place') t.maybe++; else t.ready++; }
       else if (ev.id === 'ambiguous') t.choose++;
       else if (ev.id === 'never-published') t.never++;
       else if (ev.id === 'open') t.open++;
       else if (['wait-city', 'not-yet'].includes(ev.id)) t.waiting++;
-      const cl = closingOf(r); if (!cl) continue;
+      const cl = closingOf(r); if (!cl || again) continue;
       t.closed++;
       for (const x of looksAfter(r, cl)) {
         if (!(x.afterMin > 0 && x.afterMin <= AFTER.maxMin) || (x.spot.known && !x.spot.same)) continue;
@@ -826,7 +872,7 @@
     if (n) out.push(`${plural(n, 're-check', 're-checks')} within ${AFTER.maxMin / 60} hours after a closing: ${[t.looks.there && `${t.looks.there} still there`, t.looks.gone && `${t.looks.gone} gone`, t.looks.unsure && `${t.looks.unsure} could not tell`].filter(Boolean).join(', ')}.`);
     if (t.choose) out.push(`${plural(t.choose, 'report needs', 'reports need')} you to pick its city row.`);
     if (t.waiting) out.push(`${plural(t.waiting, 'report is', 'reports are')} waiting for the city's data.`);
-    if (t.never) out.push(`311 never published ${plural(t.never, 'report', 'reports')}.`);
+    if (t.never) out.push(`${plural(t.never, 'report was', 'reports were')} not found in the city's data.`);
     return { tone: t.ready ? 'bad' : 'warn', text: out.join(' ') || 'Nothing new from the city.', tally: t };
   }
 
@@ -871,10 +917,10 @@
 
   const api = { FORMAT, VERSION, CITY, MATCH, SPOT, AFTER, OFFER, CLOCK, EXIF_AGREE_S, RIDER_DIFF_MIN, NO_TICKET, DONE, UNCLEAR_WHY, SEEN,
     labelKind, atOdds, PHRASES, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, NO_PLATE, UNCHECKED_BACK, photoGate, handOf, readBoxOf, GATE_WHY, leftOutText, HIDING, hidingWarning, TICK, SLOW, coverStatus, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
-    checksOf, candidates, applyCheck, choose, unchoose, matchOf, neverPublished, closingOf, riderClosed, riderClosedWhy, RIDER_CLOSED_WHY, nextCheckAt, dueForCheck, queryUrl,
+    checksOf, candidates, applyCheck, choose, unchoose, matchOf, cityIndex, sharedOf, neverPublished, closingOf, riderClosed, riderClosedWhy, RIDER_CLOSED_WHY, nextCheckAt, dueForCheck, queryUrl,
     decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
     precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence, SAME_MINUTE,
-    offerFor, nearbyOffer, offerLine, offerNote, OFFER_NOTE, CLOSED_BY, AFTER_SEND, LOOK_NOW, NO_REF, hasRef, tally, summaryLine, poolRow, poolCSV, POOL_COLS, distBand, accBand };
+    NOT_FOUND, offerFor, nearbyOffer, offerLine, offerNote, OFFER_NOTE, CLOSED_BY, AFTER_SEND, LOOK_NOW, NO_REF, hasRef, tally, summaryLine, poolRow, poolCSV, POOL_COLS, distBand, accBand };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTFollow = api;
 })(typeof self !== 'undefined' ? self : this);
