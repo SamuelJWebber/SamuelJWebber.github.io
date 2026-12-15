@@ -200,6 +200,14 @@ async function finishRecord(page) {
   return page.evaluate(() => { const r = window.__curbTest.record; return { name: r.name, text: r.text, facts: r.facts, plan: r.plan, size: r.size, times: r.times, textOnly: r.textOnly, hashes: r.hashes }; });
 }
 const closeModal = page => page.evaluate(() => { const b = document.querySelector('[data-fu="rec-close"]'); if (b) b.click(); });
+// true when the element's box is wholly on screen and, inside the record dialog, not scrolled out of its scrolling part
+const inView = (page, sel) => page.evaluate(sel => {
+  const el = document.querySelector(sel); if (!el) return false; const b = el.getBoundingClientRect(), sc = el.closest('.fu-scroll'), v = sc ? sc.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+  return b.height > 0 && b.top >= 0 && b.bottom <= innerHeight && b.top >= v.top - 1 && b.bottom <= v.bottom + 1 && b.left >= 0 && b.right <= innerWidth;
+}, sel);
+const toBottom = page => page.evaluate(() => { const s = document.querySelector('.fu-scroll'); s.scrollTop = s.scrollHeight; });
+const tick = async page => { await page.evaluate(() => { window.__curbTest.record = null; }); await page.check('#fu-rec-ok'); await page.waitForFunction(() => window.__curbTest.record && window.__curbTest.record.checked, null, { timeout: 60000 }); };
+const shareOff = page => page.evaluate(() => document.querySelector('[data-fu="rec-share"]').disabled);
 
 const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 try {
@@ -393,8 +401,37 @@ try {
       await page.locator('canvas[data-fu-slot="second"]').scrollIntoViewIfNeeded(); Object.assign(b, await page.locator('canvas[data-fu-slot="second"]').boundingBox());
       await drag(); assert.equal(await riders(), 1);
       await shot(page, 'record-preview');
-      const r = await finishRecord(page); notes.push(`${W}: record 2 made in ${r.times.make} ms: ${r.size} bytes, ${r.plan.width} x ${r.plan.height} px, grade ${r.facts.grade}`);
+      // the warning above the pictures: the measured misses in plain words, not small print
+      const warn = page.locator('#fu-rec-warn');
+      assert.equal((await warn.innerText()).replace(/\s+/g, ' '), 'The app misses some faces, and it can miss a plate. On 26 street photos it left 5 of about 83 faces partly visible: faces in profile, faces half behind another person, and a driver behind a windshield. It covered all 67 plates in test photos taken in daylight. Dark or rainy photos were never tested. Check both pictures yourself. Tap a picture to see it full size. Drag across anything the app missed to cover it.');
+      assert.ok(await page.evaluate(() => { const w = document.querySelector('#fu-rec-warn'), c = document.querySelector('canvas[data-fu-slot]'); return parseFloat(getComputedStyle(w).fontSize) >= 14 && (w.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING); }), 'the warning is above the pictures, at 14 px or more');
+      // Close can be reached from the bottom of the dialog
+      await toBottom(page); assert.ok(await inView(page, '[data-fu="rec-close"]'), 'Close in view at the bottom of the dialog');
+      // made before the tick: Share is off and says why; the picture does not say the covers were checked
+      assert.equal(await page.isChecked('#fu-rec-ok'), false);
+      let r = await finishRecord(page);
+      assert.equal(await shareOff(page), true, 'Share off before the tick'); assert.ok(await page.locator('#fu-rec-sharewhy').isVisible());
+      assert.ok(await inView(page, '[data-fu="rec-share"]'), 'the Share button is in view once the record is made');
+      assert.match(r.facts.footer, /covered by the app; the person who made it has not checked the covers/);
+      // ticked: the picture is made again, says who checked, and Share is on
+      await tick(page); r = await page.evaluate(() => ({ footer: window.__curbTest.record.facts.footer, text: window.__curbTest.record.text }));
+      assert.equal(await shareOff(page), false, 'Share on after the tick'); assert.equal(await page.locator('#fu-rec-sharewhy').isVisible(), false);
+      assert.match(r.footer, /covered by the app and checked by the person who made it/); assert.match(r.text, /checked by the person who made it/);
+      // a new cover clears the tick and the record made before it; so does an undo
+      const cv2 = page.locator('canvas[data-fu-slot="first"]'); await cv2.scrollIntoViewIfNeeded(); const b2 = await cv2.boundingBox();
+      await page.mouse.move(b2.x + 20, b2.y + 20); await page.mouse.down(); await page.mouse.move(b2.x + 60, b2.y + 50, { steps: 5 }); await page.mouse.up();
+      assert.equal(await page.isChecked('#fu-rec-ok'), false, 'a new cover clears the tick'); assert.equal(await page.locator('[data-fu="rec-share"]').count(), 0, 'and the record made before it');
+      await page.check('#fu-rec-ok'); // ticked with no record made: nothing is made until Make
+      await page.click('[data-fu="rec-undo"]'); assert.equal(await page.isChecked('#fu-rec-ok'), false, 'an undo clears the tick');
+      assert.equal(await riders(), 1, 'the undo took back only the new cover');
+      r = await finishRecord(page); assert.equal(await shareOff(page), true);
+      await tick(page); assert.equal(await shareOff(page), false);
+      const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-fu="rec-share"]')]);
+      assert.match(dl.suggestedFilename(), /^tattletale-record-61230020-\d{8}-\d{4}\.jpg$/, 'Share saves the record once ticked');
+      r = await page.evaluate(() => { const x = window.__curbTest.record; return { times: x.times, size: x.size, plan: x.plan, facts: { grade: x.facts.grade } }; });
+      notes.push(`${W}: record 2 made in ${r.times.make} ms: ${r.size} bytes, ${r.plan.width} x ${r.plan.height} px, grade ${r.facts.grade}`);
       await page.locator('#fu-rec-img').scrollIntoViewIfNeeded(); await shot(page, 'record-made');
+      await page.locator('[data-fu="rec-share"]').scrollIntoViewIfNeeded(); await shot(page, 'record-made-share');
       await saveRecord(page, 2);
     });
     await step('the exported picture: plate, painted face and the rider\'s area covered, caption strip gone, nothing identifying in the text', async () => {
@@ -413,6 +450,25 @@ try {
       assert.match(rec.text, /Look it up: NYC Open Data, 311 Service Requests, unique key 61230020 \(a possible match by time and place\)\./);
       const bytes = await recordBytes(page); assert.equal(REC.exifFree(bytes), true, 'no EXIF, XMP, IPTC or comment in the file');
       notes.push(`${W}: covers on the record: ${JSON.stringify(Object.fromEntries(Object.entries(job.covers).map(([k, v]) => [k, v.map(c => `${c.kind}:${Math.round(c.x2 - c.x1)}x${Math.round(c.y2 - c.y1)}`)])))}`);
+    });
+    await step('a tap on a preview opens it full size: moved around with a finger, a tap there covers, Back returns', async () => {
+      const before = await page.evaluate(() => window.__curbTest.recordJob.covers.first.filter(c => c.by === 'rider').length);
+      await page.locator('canvas[data-fu-slot="first"]').scrollIntoViewIfNeeded(); await page.locator('canvas[data-fu-slot="first"]').click();
+      await page.waitForSelector('#fu-zoom'); const z = await page.evaluate(() => window.__curbTest.zoom);
+      assert.equal(z.slot, 'first'); assert.ok(z.cssW >= z.w && z.cssW >= 2 * z.viewW, `full size: ${JSON.stringify(z)}`);
+      assert.equal(await page.evaluate(() => window.__curbTest.recordJob.covers.first.filter(c => c.by === 'rider').length), before, 'a tap on the preview is not a cover');
+      const moved = await page.evaluate(() => { const p = document.querySelector('#fu-zoom .pan'); p.scrollLeft = 700; p.scrollTop = 200; return [p.scrollLeft, p.scrollTop, getComputedStyle(p).touchAction]; });
+      assert.ok(moved[0] > 0 && moved[1] > 0, 'it can be moved around: ' + moved); assert.match(moved[2], /manipulation|pan-x pan-y/, "a finger moves the picture, not the page");
+      assert.ok(await inView(page, '[data-fu="zoom-close"]'), 'Back stays in view');
+      await shot(page, 'record-zoom');
+      const zb = await page.locator('#fu-zoom canvas').boundingBox(), zk = zb.width / z.w; // a tap where the finger moved to
+      await page.mouse.click(zb.x + 900 * zk, zb.y + 500 * zk);
+      assert.equal(await page.evaluate(() => window.__curbTest.zoom.riders), before + 1, 'a tap at full size covers');
+      const c = await page.evaluate(() => window.__curbTest.recordJob.covers.first.filter(c => c.by === 'rider').pop());
+      assert.ok(c.x1 < 900 && c.x2 > 900 && c.y1 < 500 && c.y2 > 500 && c.x2 - c.x1 >= 40, 'centred where tapped: ' + JSON.stringify(c));
+      await page.click('#fu-zoom [data-fu="rec-undo"]'); assert.equal(await page.evaluate(() => window.__curbTest.zoom.riders), before);
+      await page.click('[data-fu="zoom-close"]'); assert.equal(await page.locator('#fu-zoom').count(), 0);
+      assert.equal(await page.isChecked('#fu-rec-ok'), false, 'the covers changed: the tick is cleared');
     });
     await step('the rider picks the row and turns on the 311 number: the record says so', async () => {
       await closeModal(page); await openReport(page, 'fuM');
@@ -511,8 +567,10 @@ try {
       assert.ok((await B.page.locator('#fu-rec-reasons li').allInnerTexts()).some(x => /No photo is in this record: plates and faces could not be covered on this phone\./.test(x)));
       assert.match(await B.page.locator('#fu-rec-lines').innerText(), /\(the photo itself stays on the phone\)\./);
       await shot(B.page, 'detectors-blocked');
+      assert.equal(await B.page.locator('#fu-rec-ok').count(), 0, 'a text-only record needs no tick');
       const out = await finishRecord(B.page);
       assert.equal(out.textOnly, true); assert.deepEqual(out.plan.photos, {}, 'no photo drawn into the record');
+      assert.equal(await shareOff(B.page), false, 'and its Share is on');
       assert.match(out.text, /^Possible match: NYPD closed the complaint/); assert.ok(!out.text.includes('TST5555'));
       assert.match(JSON.stringify(out.facts), /A photo is left out: plates and faces could not be covered on this phone\./);
       await saveRecord(B.page, 5); await shot(B.page, 'detectors-blocked-made');

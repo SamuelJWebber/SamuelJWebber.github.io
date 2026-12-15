@@ -492,18 +492,33 @@
     if (cs.some(c => c.by === 'rider')) return { in: true, why: '', byRider: true };
     return { in: false, why: 'plate' };
   }
+  // ---------- how well the covers were measured (tools/bench/HIDING-RESULTS.md, seen on the data, on a laptop) ----------
+  // One place, so a later measurement changes one line. Faces: street photos, counted by eye by one person, and what the
+  // detector missed there. Plates: held-out photos, daylight only. Dark or rainy photos were never measured.
+  const HIDING = { facesLeft: 5, faces: 83, photos: 26, platesHidden: 67, plates: 67,
+    missed: 'faces in profile, faces half behind another person, and a driver behind a windshield' };
+  // the notice above the two pictures: plain words, the measured figures, what was missed, and what was never measured
+  function hidingWarning(h = HIDING) {
+    const plates = h.platesHidden === h.plates ? `all ${h.plates} plates` : `${h.platesHidden} of ${h.plates} plates`;
+    return [`The app misses some faces, and it can miss a plate.`,
+      `On ${h.photos} street photos it left ${h.facesLeft} of about ${h.faces} faces partly visible: ${h.missed}.`,
+      `It covered ${plates} in test photos taken in daylight. Dark or rainy photos were never tested.`];
+  }
+  const TICK = 'I looked at both pictures: no plate and no face shows';
+
   // the words in a left-out photo's place, on the record and in the dialog
   const leftOutText = why => (why === 'plate' ? `Left out: ${PLATE_NOT_FOUND.replace(' in it ', ' in this photo ')}.` : 'Left out: plates and faces could not be covered on this phone.');
 
   // ---------- the record's facts and its three lines (what it shows, what it rests on, what it does not show) ----------
   // extra: { reads, firstPhoto, withRef, covers: { first, second } (true when the picture is in),
-  //          why: { first, second } ('detectors' | 'plate' | 'nophoto': why a photo is out), context: { precinct, minute } }
+  //          why: { first, second } ('detectors' | 'plate' | 'nophoto': why a photo is out), context: { precinct, minute },
+  //          checked: the rider ticked that they looked at both pictures (the record says so only then) }
   function recordFacts(r, ev, extra = {}) {
     if (!ev || !ev.record) return null;
     const cl = ev.closing, x = ev.look, k = x.k, c = r.city || null, g = grade(r, ev, extra), v = R.VMAP[r.violation];
     const key = c && c.key ? String(c.key) : '';
     const reads = extra.reads || {}, n1 = normPlate((reads.first || { plate: r.plate }).plate), n2 = normPlate((reads.second || { plate: k.plate }).plate);
-    const plateLine = n1 && n2 && n1 === n2 ? 'Same plate read in both photos, hidden here.' : !n2 ? 'The plate could not be read in the second photo.' : !n1 ? 'The plate could not be read in the first photo.' : 'The app read different plates in the two photos.';
+    const plateLine = n1 && n2 && n1 === n2 ? 'Same plate read in both photos (the plate is not printed here).' : !n2 ? 'The plate could not be read in the second photo.' : !n1 ? 'The plate could not be read in the first photo.' : 'The app read different plates in the two photos.';
     const accTxt = [x.spot.acc1, x.spot.acc2].every(a => a != null) ? `GPS ±${Math.round(x.spot.acc1)} m and ±${Math.round(x.spot.acc2)} m` : 'GPS accuracy not recorded for every point';
     const ck = k.clock && isFinite(+k.clock.offsetMs) ? k.clock : null;
     const clockLine = ck ? `Phone clock checked against a web server ${fmtAt(ck.at)}: ${clockWords(ck)}.` : 'Phone clock not checked against a server.';
@@ -523,7 +538,10 @@
       plateLine, clockLine,
       timeLine: k.timeSource === 'exif' ? "Second photo's time from the camera's own record." : "Second photo's time from the phone's clock (the photo carries none of its own).",
       standing: 'A closing time is when NYPD entered a result. The city does not publish whether or when an officer came.',
-      footer: `Made on the rider's phone by TattleTale NYC. Not checked by anyone else. ${extra.covers && extra.covers.first === false && extra.covers.second === false ? 'It holds no photo.' : 'Plates and faces are covered.'}`,
+      // never "everything is hidden": the detectors miss some faces, so the record says who checked the covers
+      footer: extra.covers && extra.covers.first === false && extra.covers.second === false ? "Made on the rider's phone by TattleTale NYC. Not checked by anyone else. It holds no photo."
+        : extra.checked ? "Made on the rider's phone by TattleTale NYC. Plates and faces in it were covered by the app and checked by the person who made it; no one else has checked it."
+          : "Made on the rider's phone by TattleTale NYC. Plates and faces in it were covered by the app; the person who made it has not checked the covers, and no one else has.",
     };
     const out = s => !!(extra.covers && extra.covers[s] === false), why = s => (extra.why && extra.why[s]) || 'detectors';
     const noPhotos = out('first') && out('second'), secondOut = out('second'), phrase = closingPhrase(cl.label, cl.words);
@@ -686,7 +704,7 @@
   }
 
   const api = { FORMAT, VERSION, CITY, MATCH, SPOT, AFTER, OFFER, CLOCK, EXIF_AGREE_S, RIDER_DIFF_MIN, CONTRADICTED, DONE, UNCLEAR_WHY, SEEN,
-    labelKind, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, photoGate, leftOutText, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
+    labelKind, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, photoGate, leftOutText, HIDING, hidingWarning, TICK, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
     checksOf, candidates, applyCheck, choose, matchOf, neverPublished, closingOf, riderClosed, nextCheckAt, dueForCheck, queryUrl,
     decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
     precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence,

@@ -31,7 +31,7 @@
 .fu h3 { margin: 0; }
 .fu .fu-title { margin: 0; font: 800 1.02rem var(--font-display); }
 .fu .fu-title.bad { color: var(--bad); } .fu .fu-title.ok { color: var(--ok); }
-.fu .btn, .fu-offer .btn, .fu-modal .btn, .fu-sum .btn { min-height: 44px; }
+.fu .btn, .fu-offer .btn, .fu-modal .btn, .fu-zoom .btn, .fu-sum .btn { min-height: 44px; }
 .fu-cands { display: grid; gap: 6px; }
 .fu-cand { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; font-size: .85rem; }
 .fu-form { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
@@ -48,10 +48,25 @@
 @media (max-width: 520px) { .fu-offer p { grid-column: 1 / -1; } .fu-offer .btn:first-of-type { grid-column: 2; } }
 .fu-sum { display: grid; gap: 8px; }
 .fu-sum p { margin: 0; }
-.fu-modal .card { max-width: 640px; }
+.fu-modal .card { max-width: 640px; display: flex; flex-direction: column; padding: 0; gap: 0; overflow: hidden; }
+.fu-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 6px 14px; border-bottom: 1px solid var(--line); flex: none; }
+.fu-head h2 { margin: 0; font-size: 1.1rem; }
+.fu-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 10px 14px 14px; display: grid; gap: 10px; }
+.fu-scroll > p { margin: 0; }
+#fu-rec-body { display: grid; gap: 10px; }
+.fu-warn { display: grid; gap: 6px; font-size: .95rem; line-height: 1.4; }
+.fu-warn p { margin: 0; }
+label.fu-tick { font-size: .95rem; font-weight: 700; padding: 10px; border: 2px solid var(--warn); border-radius: 8px; }
+label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
+.fu-zoom { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; background: #000; }
+.fu-zoom .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; background: var(--card); flex: none; }
+.fu-zoom .bar p { margin: 0; flex: 1 1 100%; font-size: .85rem; }
+.fu-zoom .pan { flex: 1 1 auto; min-height: 0; overflow: auto; touch-action: pan-x pan-y pinch-zoom; overscroll-behavior: contain; }
+.fu-zoom canvas { display: block; max-width: none; height: auto; cursor: crosshair; }
 .fu-pics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 @media (max-width: 420px) { .fu-pics { grid-template-columns: 1fr; } }
 .fu-pic { display: grid; gap: 4px; font-size: .8rem; color: var(--muted); }
+.fu-pic .notice { color: var(--ink); }
 .fu-pic canvas { width: 100%; height: auto; display: block; border-radius: 6px; touch-action: none; cursor: crosshair; background: #000; }
 .fu-reasons { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: .85rem; }
 .fu-reasons li { display: grid; grid-template-columns: 22px 1fr; gap: 6px; }
@@ -268,6 +283,7 @@
     if (k === 'record') { openRecord(id); return; }
     if (k === 'rec-close') { closeRecord(); return; }
     if (k === 'rec-undo') { undoCover(); return; }
+    if (k === 'zoom-close') { closeZoom(); return; }
     if (k === 'rec-make') { makeRecord(); return; }
     if (k === 'rec-share') { shareRecord(); return; }
   }
@@ -338,7 +354,7 @@
     const rec = (r.follow && r.follow.record) || {}, rc = rec.covers || {};
     job = { id, k: ev.look.k, plate1: r.plate || '', rider: { first: [...(rc.first || [])], second: [...(rc.second || [])] }, stack: [], withRef: !!rec.withRef, pics: {}, found: {}, fail: '', t0: performance.now(), times: {} };
     const my = job;
-    modal(`<h2>Make the record</h2><p class="small" id="fu-rec-status" role="status">Covering plates and faces, on this phone…</p><div id="fu-rec-body"></div><div class="row">${btn('rec-close', id, 'Close')}</div>`);
+    modal(`<div class="fu-head"><h2>Make the record</h2>${btn('rec-close', id, 'Close')}</div><div class="fu-scroll"><p class="small" id="fu-rec-status" role="status">Covering plates and faces, on this phone…</p><div id="fu-rec-body"></div></div>`);
     for (const s of SLOTS) my.pics[s] = await loadPhoto(s === 'first' ? r.id : my.k.photo);
     // the first photo is read again, so the record can say whether both of the app's readers agree on its plate
     const first = my.pics.first.canvas ? await within(D.read(await createImageBitmap(my.pics.first.canvas), { maxSide: 1600, zoom: true }).catch(() => null), 20000) : null;
@@ -359,57 +375,113 @@
     drawRecordBody();
   }
   function closeRecord() { if (job && job.worker) job.worker.end(); if (job && job.url) URL.revokeObjectURL(job.url); job = null; $('#modal-root').innerHTML = ''; D.redraw(); }
+  // the record's photos hold at least one picture: the rider must say they looked before it can be shared
+  const needTick = () => !!job && !job.fail && SLOTS.some(s => gateOf(s).in);
   function factsNow(r) {
     const ev = F.evaluate(r, ctx()); if (!ev || !ev.record) return null;
     const cx = (r.follow || {}).ctx, g = gates();
     return F.recordFacts(r, ev, { reads: job.reads, firstPhoto: !!job.pics.first.blob, withRef: job.withRef, covers: { first: g.first.in, second: g.second.in }, why: { first: g.first.why, second: g.second.why },
-      context: cx && r.city && String(cx.key) === String(r.city.key) ? { precinct: cx.precinct, minute: cx.minute } : null });
+      checked: needTick() && job.checked, context: cx && r.city && String(cx.key) === String(r.city.key) ? { precinct: cx.precinct, minute: cx.minute } : null });
   }
+  // The dialog, top to bottom in the order a rider needs it: the warning and the two pictures, the covers, the tick,
+  // Make, the record with Share above it, and the long reasons last. Close stays at the top (.fu-head). Drawn again
+  // after every cover or undo: that clears the tick (it is never stored) and any record made before the change.
   function drawRecordBody() {
+    job.checked = false; job.out = null; if (job.url) { URL.revokeObjectURL(job.url); job.url = ''; }
     const r = D.store.get(job.id), facts = r && factsNow(r), body = $('#fu-rec-body'); if (!facts || !body) return;
     let h = '';
     if (job.fail) h += `<div class="notice bad" id="fu-rec-fail"><b>Plates and faces could not be covered on this phone</b> (${esc(job.fail)}). No photo goes into this record: it is made of text only.</div>`;
     else {
-      h += `<p class="small"><b>Look at both pictures before sharing.</b> No plate, face or anything else that identifies a person should be visible. Drag across anything the app missed to cover it.</p><div class="fu-pics">`;
+      const w = F.hidingWarning();
+      h += `<div class="notice warn fu-warn" id="fu-rec-warn"><p><b>${esc(w[0])}</b> ${esc(w[1])} ${esc(w[2])}</p><p><b>Check both pictures yourself.</b> Tap a picture to see it full size. Drag across anything the app missed to cover it.</p></div><div class="fu-pics">`;
       const g = gates();
       for (const s of SLOTS) {
         const p = job.pics[s], label = s === 'first' ? 'First photo, when reported' : 'Second photo, after the closing';
         const out = p.canvas && !g[s].in ? `<div class="notice bad small" data-fu-out="${s}">${esc(F.leftOutText(g[s].why))} ${esc(F.PLATE_BACK)}</div>` : '';
-        h += `<div class="fu-pic">${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered"></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}<span>${label}</span>${out}</div>`;
+        h += `<div class="fu-pic">${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered. Tap to see it full size; drag to cover."></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}<span>${label}</span>${out}</div>`;
       }
       h += `</div><div class="row">${btn('rec-undo', job.id, 'Undo my last cover', '', job.stack.length ? '' : ' disabled')}<span class="small muted" id="fu-rec-count">${coverCount()}</span></div>`;
+      if (needTick()) h += `<label class="cb fu-tick" for="fu-rec-ok"><input type="checkbox" id="fu-rec-ok"><span>${esc(F.TICK)}</span></label>`;
     }
     h += `<label class="cb small" for="fu-rec-ref"><input type="checkbox" id="fu-rec-ref"${job.withRef ? ' checked' : ''}><span>Print my 311 number on it (off: the city's own row key is printed, and anyone can look that up)</span></label>`;
-    h += `<div><span class="fu-grade ${esc(facts.grade)}" id="fu-rec-grade">Strength: ${esc(facts.grade)}</span><ul class="fu-reasons" id="fu-rec-reasons">${facts.reasons.map(x => `<li class="${x.level}"><span class="i">${x.level === 'ok' ? '✓' : x.level === 'major' ? '✕' : '!'}</span><span>${esc(x.text)}</span></li>`).join('')}</ul></div>`;
-    h += `<div class="fu-ctx" id="fu-rec-lines"><p>${esc(facts.shows)}</p><p>${esc(facts.restsOn)}</p><p>${esc(facts.notShown)}</p></div>`;
     h += `<div class="row">${btn('rec-make', job.id, job.fail ? 'Make the text-only record' : 'Make the record', 'primary')}</div><div class="fu-out" id="fu-rec-out"></div>`;
+    h += `<div><h3>How strong it is</h3><span class="fu-grade ${esc(facts.grade)}" id="fu-rec-grade">Strength: ${esc(facts.grade)}</span><ul class="fu-reasons" id="fu-rec-reasons">${facts.reasons.map(x => `<li class="${x.level}"><span class="i">${x.level === 'ok' ? '✓' : x.level === 'major' ? '✕' : '!'}</span><span>${esc(x.text)}</span></li>`).join('')}</ul></div>`;
+    h += `<div class="fu-ctx" id="fu-rec-lines"><p>${esc(facts.shows)}</p><p>${esc(facts.restsOn)}</p><p>${esc(facts.notShown)}</p></div>`;
     body.innerHTML = h;
     status(job.fail ? 'Text only: the reason is below.' : `Covered: ${coverCount()}. Ready ${(job.times.ready / 1000).toFixed(1)} s after you tapped.`);
-    $('#fu-rec-ref').onchange = e => { job.withRef = e.target.checked; };
+    $('#fu-rec-ref').onchange = e => { job.withRef = e.target.checked; if (job.out) makeRecord(); };
+    const ok = $('#fu-rec-ok'); if (ok) ok.onchange = e => { job.checked = e.target.checked; if (job.out) makeRecord(); else shareState(); };
     for (const cv of document.querySelectorAll('canvas[data-fu-slot]')) paintPreview(cv), bindDrag(cv);
-    if (test()) test().recordJob = { fail: job.fail, gates: gates(), times: { ...job.times }, found: JSON.parse(JSON.stringify(job.found)), sizes: Object.fromEntries(SLOTS.map(s => [s, job.pics[s].canvas ? { w: job.pics[s].canvas.width, h: job.pics[s].canvas.height, stored: job.pics[s].stored } : null])), covers: Object.fromEntries(SLOTS.map(s => [s, coversOf(s)])) };
+    paintZoom();
+    if (test()) test().recordJob = { fail: job.fail, gates: gates(), needTick: needTick(), times: { ...job.times }, found: JSON.parse(JSON.stringify(job.found)), sizes: Object.fromEntries(SLOTS.map(s => [s, job.pics[s].canvas ? { w: job.pics[s].canvas.width, h: job.pics[s].canvas.height, stored: job.pics[s].stored } : null])), covers: Object.fromEntries(SLOTS.map(s => [s, coversOf(s)])) };
   }
   const coverCount = () => SLOTS.map(s => { const cs = coversOf(s), a = cs.filter(x => x.by === 'auto').length, m = cs.length - a; return `${s === 'first' ? 'first photo' : 'second photo'} ${a} by the app${m ? ` + ${m} by you` : ''}`; }).join(', ');
   function paintPreview(cv) { const c = covered(cv.dataset.fuSlot, true); cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); }
+  // a cover of the rider's own, in picture pixels: kept as fractions, so it is redrawn at any size
+  function addCover(s, box, W, H) { job.rider[s].push(X.toNorm(box, W, H)); job.stack.push(s); drawRecordBody(); }
+  // On a preview a drag covers and a tap opens the picture at full size. A finger that moves under 10 px is a tap.
   function bindDrag(cv) {
-    let from = null;
+    let from = null, start = null, moved = false;
     const at = e => { const b = cv.getBoundingClientRect(); return [(e.clientX - b.left) * cv.width / b.width, (e.clientY - b.top) * cv.height / b.height]; };
-    cv.addEventListener('pointerdown', e => { from = at(e); cv.setPointerCapture && cv.setPointerCapture(e.pointerId); e.preventDefault(); });
+    cv.addEventListener('pointerdown', e => { from = at(e); start = [e.clientX, e.clientY]; moved = false; cv.setPointerCapture && cv.setPointerCapture(e.pointerId); e.preventDefault(); });
     cv.addEventListener('pointermove', e => {
-      if (!from) return; const [x, y] = at(e); paintPreview(cv);
+      if (!from) return;
+      if (!moved && Math.hypot(e.clientX - start[0], e.clientY - start[1]) < 10) return;
+      moved = true; const [x, y] = at(e); paintPreview(cv);
       const g = cv.getContext('2d'); g.lineWidth = Math.max(3, cv.width / 300); g.strokeStyle = '#ffd400'; g.strokeRect(from[0], from[1], x - from[0], y - from[1]);
     });
     const end = e => {
-      if (!from) return; const [x, y] = at(e), s = cv.dataset.fuSlot, W = cv.width, H = cv.height;
+      if (!from) return; const s = cv.dataset.fuSlot;
+      if (!moved) { from = null; openZoom(s); return; }
+      const [x, y] = at(e), W = cv.width, H = cv.height;
       const box = X.dragRect(from[0], from[1], x, y, W, H, Math.max(12, Math.round(W / 60))); from = null;
-      job.rider[s].push(X.toNorm(box, W, H)); job.stack.push(s);
-      drawRecordBody();
+      addCover(s, box, W, H);
     };
     cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', () => { from = null; paintPreview(cv); });
   }
   function undoCover() { if (!job || !job.stack.length) return; const s = job.stack.pop(); job.rider[s].pop(); drawRecordBody(); }
+
+  // ---------- one picture at full size: a finger moves around it (or pinches), a tap covers what the app missed ----------
+  // At 375 px a preview is about 340 px wide, so a face 20 px high in a 1600 px photo is 4 px on screen. Here the
+  // picture is shown one picture pixel to one screen pixel (CSS), at least twice the screen's width.
+  function openZoom(s) {
+    closeZoom(true);
+    const p = job && job.pics[s], root2 = $('#modal-root'); if (!p || !p.canvas || !root2) return;
+    const z = document.createElement('div'); z.className = 'fu-zoom'; z.id = 'fu-zoom'; z.dataset.slot = s;
+    z.setAttribute('role', 'dialog'); z.setAttribute('aria-modal', 'true'); z.setAttribute('aria-label', `${s === 'first' ? 'First' : 'Second'} photo at full size`);
+    z.innerHTML = `<div class="bar">${btn('zoom-close', job.id, 'Back to the record', 'primary')}${btn('rec-undo', job.id, 'Undo my last cover')}<p>${s === 'first' ? 'First' : 'Second'} photo, full size. Move around it with a finger. Tap anything the app missed to cover it.</p></div><div class="pan"><canvas aria-label="The photo at full size, covered. Tap to cover."></canvas></div>`;
+    root2.appendChild(z);
+    const cv = z.querySelector('canvas');
+    cv.addEventListener('click', e => {
+      if (!job) return; const b = cv.getBoundingClientRect(), x = (e.clientX - b.left) * cv.width / b.width, y = (e.clientY - b.top) * cv.height / b.height;
+      const half = Math.max(20, Math.round(Math.min(cv.width, cv.height) / 40));
+      addCover(s, X.dragRect(x - half, y - half, x + half, y + half, cv.width, cv.height), cv.width, cv.height);
+    });
+    paintZoom();
+  }
+  function paintZoom() {
+    const z = $('#fu-zoom'); if (!z || !job) return;
+    const s = z.dataset.slot, cv = z.querySelector('canvas'), c = covered(s, true), pan = z.querySelector('.pan');
+    cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0);
+    cv.style.width = `${Math.max(c.width, 2 * (pan.clientWidth || 375))}px`;
+    const u = z.querySelector('[data-fu="rec-undo"]'); if (u) u.disabled = !job.stack.length;
+    if (test()) test().zoom = { slot: s, w: c.width, cssW: Math.round(cv.getBoundingClientRect().width), viewW: pan.clientWidth, riders: job.rider[s].length };
+  }
+  function closeZoom(quiet) {
+    const z = $('#fu-zoom'); if (!z) return; const s = z.dataset.slot; z.remove();
+    if (test()) test().zoom = null;
+    if (!quiet) { const cv = document.querySelector(`canvas[data-fu-slot="${s}"]`); if (cv) cv.scrollIntoView({ block: 'center' }); }
+  }
+
+  // the Share button and the reason it is off, from the tick
+  function shareState() {
+    const b = $('[data-fu="rec-share"]'), why = $('#fu-rec-sharewhy'); if (!b || !job || !job.out) return;
+    const off = job.out.needTick && !job.out.checked; b.disabled = off; if (why) why.hidden = !off;
+  }
+  let makeSeq = 0;
   async function makeRecord() {
     if (!job) return; const my = job, r = D.store.get(my.id), facts = r && factsNow(r); if (!facts) return;
+    const seq = ++makeSeq, checked = needTick() && my.checked;
     const b = $('[data-fu="rec-make"]'); if (b) b.disabled = true; status('Making the picture…');
     const t0 = performance.now();
     const imgs = {}, missing = {}, g = gates();
@@ -418,21 +490,25 @@
     const blob = await T.toJpeg(canvas, 0.9), bytes = new Uint8Array(await blob.arrayBuffer());
     if (!T.exifFree(bytes)) { status('The picture came out carrying metadata it must not carry, so it was not kept and nothing can be shared.'); return; }
     const hashes = { record: await T.sha256Hex(bytes), first: my.pics.first.blob ? await T.sha256Hex(my.pics.first.blob) : '', second: my.pics.second.blob ? await T.sha256Hex(my.pics.second.blob) : '' };
+    if (job !== my || seq !== makeSeq) return; // closed, or made again since (a tick or untick while this one was made)
     const r2 = D.store.get(my.id); if (!r2) return;
     r2.follow = r2.follow && typeof r2.follow === 'object' ? r2.follow : { v: F.VERSION };
     r2.follow.record = { madeAt: madeAt.toISOString(), look: my.k.at, withRef: my.withRef, covers: { first: my.rider.first, second: my.rider.second }, reads: my.reads, firstPhoto: !!my.pics.first.blob, textOnly: !imgs.first && !imgs.second, why: my.fail || '', left: { first: g.first.why, second: g.second.why }, grade: facts.grade, hashes, app: D.appVersion || '' };
     await D.store.save(r2);
-    if (job !== my) return;
+    if (job !== my || seq !== makeSeq) return;
     my.times.make = Math.round(performance.now() - t0);
     if (my.url) URL.revokeObjectURL(my.url);
-    my.url = URL.createObjectURL(blob); my.out = { blob, name: T.fileName(facts, madeAt), text: T.textLines(facts) };
-    $('#fu-rec-out').innerHTML = `<p class="small"><b>The record</b>: ${esc(my.out.name)}, ${Math.round(blob.size / 1024)} KB, ${canvas.width} x ${canvas.height} px. Nothing has left the phone.</p><img id="fu-rec-img" src="${my.url}" alt="The record as a picture"><div class="row">${btn('rec-share', my.id, 'Share or save the record', 'primary')}</div><pre id="fu-rec-text">${esc(my.out.text)}</pre>`;
+    const need = !!(imgs.first || imgs.second);
+    my.url = URL.createObjectURL(blob); my.out = { blob, name: T.fileName(facts, madeAt), text: T.textLines(facts), needTick: need, checked };
+    $('#fu-rec-out').innerHTML = `<div class="row">${btn('rec-share', my.id, 'Share or save the record', 'primary')}</div>${need ? `<p class="notice warn small" id="fu-rec-sharewhy">To share it, tick "${esc(F.TICK)}" above.</p>` : ''}<p class="small"><b>The record</b>: ${esc(my.out.name)}, ${Math.round(blob.size / 1024)} KB, ${canvas.width} x ${canvas.height} px. Nothing has left the phone.</p><img id="fu-rec-img" src="${my.url}" alt="The record as a picture"><pre id="fu-rec-text">${esc(my.out.text)}</pre>`;
+    shareState();
+    const sb = $('[data-fu="rec-share"]'); if (sb && sb.scrollIntoView) sb.scrollIntoView({ block: 'nearest' });
     status(`Made in ${(my.times.make / 1000).toFixed(1)} s.`);
-    if (b) b.disabled = false;
-    if (test()) test().record = { blob, name: my.out.name, text: my.out.text, facts, plan: { width: plan.width, height: plan.height, photos: plan.photos }, size: blob.size, times: { ...my.times }, hashes, textOnly: !imgs.first && !imgs.second, exifFree: true };
+    if (b) { b.disabled = false; b.textContent = 'Make it again'; b.classList.remove('primary'); } // Share is the next step now
+    if (test()) test().record = { blob, name: my.out.name, text: my.out.text, facts, plan: { width: plan.width, height: plan.height, photos: plan.photos }, size: blob.size, times: { ...my.times }, hashes, textOnly: !imgs.first && !imgs.second, exifFree: true, needTick: need, checked };
   }
   async function shareRecord() {
-    if (!job || !job.out) return;
+    if (!job || !job.out || (job.out.needTick && !job.out.checked)) return; // the button is off until the rider ticks
     const how = await T.shareOrSave(job.out.blob, job.out.name, job.out.text, { navigator: test() ? {} : navigator, File, download: D.download });
     D.toast(how === 'shared' ? 'Shared' : how === 'downloaded' ? `Saved as ${job.out.name}` : 'Not shared');
   }

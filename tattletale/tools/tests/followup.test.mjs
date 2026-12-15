@@ -159,6 +159,15 @@ test('a closing is shown in the city\'s words, short and quoted; the app\'s labe
   assert.match(text(ev(none, 27)), /after 311 logged it, with no closing words\./);
 });
 
+test('the warning before sharing: the measured misses in plain words, from one constant', () => {
+  const w = F.hidingWarning();
+  assert.deepEqual(w, ['The app misses some faces, and it can miss a plate.', 'On 26 street photos it left 5 of about 83 faces partly visible: faces in profile, faces half behind another person, and a driver behind a windshield.', 'It covered all 67 plates in test photos taken in daylight. Dark or rainy photos were never tested.']);
+  // a later measurement changes one line
+  const later = F.hidingWarning({ ...F.HIDING, facesLeft: 9, faces: 150, photos: 60, platesHidden: 140, plates: 142 });
+  assert.match(later[1], /^On 60 street photos it left 9 of about 150 faces partly visible/); assert.match(later[2], /^It covered 140 of 142 plates/);
+  assert.equal(F.TICK, 'I looked at both pictures: no plate and no face shows');
+});
+
 test('the grade says a car there later is at odds with the closing words, not that it contradicts them', () => {
   const r = readyReport(), g = F.grade(r, ev(r, 27), {});
   assert.equal(g.reasons.find(x => x.code === 'label').text, 'NYPD closed it with words ("no violation observed on arrival") that a car still parked at the spot is at odds with.');
@@ -335,7 +344,11 @@ test('the record\'s facts: order, the three lines, no plate, the 311 number only
   assert.equal(f.source, 'NYC Open Data, 311 Service Requests, unique key 61234567 (a possible match by time and place).');
   assert.equal(f.closed, 'NYPD closed it Fri Nov 20, 10:41 AM, 38 minutes after 311 logged it.');
   assert.match(f.words, /^"The New York City Police Department responded to the complaint and observed no criminal violation upon their arrival\./);
-  assert.equal(f.plateLine, 'Same plate read in both photos, hidden here.');
+  assert.equal(f.plateLine, 'Same plate read in both photos (the plate is not printed here).');
+  // the record never says everything is hidden: the app covered, and the rider checked only when they ticked
+  assert.equal(f.footer, "Made on the rider's phone by TattleTale NYC. Plates and faces in it were covered by the app; the person who made it has not checked the covers, and no one else has.");
+  assert.equal(F.recordFacts(r, e, { reads, checked: true }).footer, "Made on the rider's phone by TattleTale NYC. Plates and faces in it were covered by the app and checked by the person who made it; no one else has checked it.");
+  assert.doesNotMatch(JSON.stringify(F.recordFacts(r, e, { reads, checked: true })), /hidden here|are covered\.|all hidden/i);
   assert.equal(f.shows, 'Shows: city row 61234567 closed by NYPD Fri Nov 20, 10:41 AM as "no violation observed on arrival", and a photo 23 minutes later at the same spot with the same plate read.');
   assert.equal(f.restsOn, "Rests on: the city's public row (NYC Open Data, 311 Service Requests, unique key 61234567); this phone's clock (checked against a server) and GPS; the app's plate read.");
   assert.equal(f.notShown, "Does not show: whether or when an officer came; whether the car left and came back between the closing and the photo; that the city row is the rider's own complaint (it was matched by time and place).");
