@@ -240,3 +240,57 @@ not lose here. The rider's own look before sharing stays the last check.
    was known, having read the label file and the rater's notes, and with the label boxes outlined on its enlarged
    crops. It could only add faces to the count, and it added none; a look made blind to the labels could have
    searched differently. No label, setting or score was changed.
+
+## Faces behind glass, fourth measurement: the plan (2026-12-15, written and committed before any result)
+Committed alone at about 15:15 New York time. Nothing below has been tried or scored.
+
+### Why
+With the covers as they are, every face left visible in three measurements is dark and behind glass: 4 of the 8
+labelled faces behind glass stayed visible (tuning set 1 of 1, second set 1 of 5, third set 2 of 2) against 0 of
+251 others. A driver behind the windshield of the reported car is the app's own scene. Eight faces, all of them
+already looked at, cannot carry a tuning and a test.
+
+### Sets
+- **Development (may be tuned on, never reported as a result):** the 8 labelled faces behind glass of the three
+  earlier sets, with their photos (26 + 30 + 30), and the other 251 labelled faces and the 222 labelled plates as
+  the things a change must not lose.
+- **Held out, to be made BEFORE any change is tried on it:** at least 40 public Commons photos showing a person
+  behind a windshield or a car window (searches such as "driver behind windshield", "taxi driver car", "driver
+  car window street", "bus driver windscreen", at most five per search, by search rank, none in an earlier set),
+  fetched with the plain `User-Agent`, kept outside the repository with their source list. Labelled by a rater who
+  builds nothing, by the label rules of the second measurement plus one mark, `reported-car` (the face is in the
+  car that fills the picture), before any changed covers run on them. Aim: at least 30 labelled faces behind glass.
+  Photos that turn out to hold no such face stay in (they count for the cost).
+- The baseline (today's covers, commit 9e72c71) is scored on the held-out set in the same single run as the chosen
+  change, so the result is a difference on photos neither was tuned on.
+
+### What may be tried, on the development photos only (this list is closed)
+1. **A lower face floor inside a car's glass.** A "glass region" is derived from each plate box the detectors or
+   the reader find: as wide as 7 plate widths centred on the plate, from 1 to 6 plate widths above it (a front or
+   rear window seen roughly head on). Inside it the face floor drops from 0.3 to one of {0.2, 0.15, 0.1}.
+2. **An enlarged pass there:** the glass region read again in 320 px tiles enlarged to 640, or in 200 px tiles
+   enlarged to 640.
+3. **Light and glare:** the glass region read again after a tone change: gamma 0.5 (lifts shadow), or its range
+   stretched between its 2nd and 98th percentiles, or both.
+4. **A rule that needs no detector:** when the reported car's plate is placed (the reader's box), cover a band
+   where heads sit behind the glass: 5 plate widths wide centred on the plate, from 2.5 to 4.5 plate widths above
+   it. Offered to the rider as covers of their own kind (drawn by the app, one tap removes them), not silently.
+Each is tried alone and with the ones before it. Nothing else changes (floors elsewhere, margins, size limits,
+merge). No new model file.
+
+### The choice (on development photos)
+The change that hides the most of the 8 development glass faces, among those that (a) leave none of the other 251
+labelled faces newly visible and all 222 plates hidden, (b) leave no development picture more than 25% covered that
+is not so today, and (c) keep the detect step for a 1920 px photo under 10 s on the laptop. Ties: least mean share
+covered, then fastest. With 8 faces this choice is weak by construction; the held-out set is the measurement.
+
+### Reported, least flattering first
+Held out: faces behind glass left visible, baseline against the chosen change (k of n, 95% Wilson interval, and
+the same counting photos instead of faces, since faces in one car are not independent); the same for faces marked
+`reported-car`; other faces left visible; pictures more than 25% covered; mean share covered; seconds per photo.
+The rater then looks through the covered pictures; the larger count is the headline. If the change does not lower
+the count of glass faces left visible on the held-out set, it is not shipped, and the warning stays as it is.
+
+### What it cannot show
+Night, rain, tinted glass, reflections of sky on the windshield, phone photos, and New York streets; rule 4's band
+is drawn for a car seen roughly head on and will miss a driver seen from the side.
