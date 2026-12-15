@@ -315,6 +315,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (k === 'record') { openRecord(id); return; }
     if (k === 'rec-close') { closeRecord(); return; }
     if (k === 'rec-undo') { undoCover(); return; }
+    if (k === 'rec-noplate') { if (job && SLOTS.includes(b.dataset.slot)) { job.noPlate[b.dataset.slot] = !job.noPlate[b.dataset.slot]; drawRecordBody(); } return; }
     if (k === 'zoom-close') { closeZoom(); return; }
     if (k === 'rec-make') { makeRecord(); return; }
     if (k === 'rec-share') { shareRecord(); return; }
@@ -364,15 +365,15 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
   const SLOTS = ['first', 'second'];
   // every cover of a picture: the detectors' plates and faces, the plate reader's own box (readBoxes), the rider's
   const coversOf = slot => { const p = job.pics[slot]; return p && p.canvas && job.found[slot] ? X.planCovers(job.found[slot], p.canvas.width, p.canvas.height, { rider: job.rider[slot] }) : []; };
-  // the same without the reader's box: the rule for a photo whose plate the reader did not place this time
-  const detectedOf = slot => { const p = job.pics[slot], f = job.found[slot]; return p && p.canvas && f ? X.planCovers({ plates: f.plates, faces: f.faces }, p.canvas.width, p.canvas.height, { rider: job.rider[slot] }) : []; };
-  // whether a photo goes into the record, and why not: the detectors failed (every photo out), none is kept, or the
-  // app read a plate in it and no cover lies on where the reader read it (F.photoGate)
+  // whether a photo goes into the record, and why not: the detectors failed (every photo out), none is kept, no cover
+  // lies on where the reader read the plate, or the app could not check the plate cover (F.photoGate). A photo the
+  // app could not check comes back only by the rider's hand in this dialog: a cover drawn on it now (job.stack holds
+  // the covers drawn since the dialog opened; those kept from before do not count), or "No plate shows in this photo".
   function gateOf(s) {
     const p = job.pics[s];
     if (job.fail) return { in: false, why: 'detectors' };
     if (!p || !p.canvas) return { in: false, why: 'nophoto' };
-    return F.photoGate(s === 'first' ? job.plate1 : job.k.plate, coversOf(s), job.readAt[s], detectedOf(s));
+    return F.photoGate(s === 'first' ? job.plate1 : job.k.plate, coversOf(s), job.readAt[s], { drawn: job.stack.includes(s), noPlate: !!job.noPlate[s] });
   }
   const gates = () => Object.fromEntries(SLOTS.map(s => [s, gateOf(s)]));
   const leftOutWhy = (s, g) => (g.why === 'nophoto' ? `Left out. ${job.pics[s].why}` : F.leftOutText(g.why));
@@ -387,7 +388,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const r = D.store.get(id), ev = r && F.evaluate(r, ctx()); if (!ev || !ev.record) { D.toast('No record can be made for this report yet.'); return; }
     if (job && job.worker) job.worker.end();
     const rec = (r.follow && r.follow.record) || {}, rc = rec.covers || {};
-    job = { id, k: ev.look.k, plate1: r.plate || '', rider: { first: [...(rc.first || [])], second: [...(rc.second || [])] }, stack: [], withRef: !!rec.withRef, pics: {}, found: {}, readAt: {}, fail: '', t0: performance.now(), times: {} };
+    job = { id, k: ev.look.k, plate1: r.plate || '', rider: { first: [...(rc.first || [])], second: [...(rc.second || [])] }, stack: [], noPlate: { first: false, second: false }, withRef: !!rec.withRef, pics: {}, found: {}, readAt: {}, fail: '', t0: performance.now(), times: {} };
     const my = job;
     modal(`<div class="fu-head"><h2>Make the record</h2>${btn('rec-close', id, 'Close')}</div><div class="fu-scroll"><p class="small" id="fu-rec-status" role="status">${esc(`Covering plates and faces, on this phone. ${F.SLOW}`)}</p><div id="fu-rec-body"></div></div>`);
     for (const s of SLOTS) my.pics[s] = await loadPhoto(s === 'first' ? r.id : my.k.photo);
@@ -429,7 +430,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
   function factsNow(r) {
     const ev = F.evaluate(r, ctx()); if (!ev || !ev.record) return null;
     const cx = (r.follow || {}).ctx, g = gates();
-    return F.recordFacts(r, ev, { reads: job.reads, firstPhoto: !!job.pics.first.blob, withRef: job.withRef, covers: { first: g.first.in, second: g.second.in }, why: { first: g.first.why, second: g.second.why },
+    return F.recordFacts(r, ev, { reads: job.reads, firstPhoto: !!job.pics.first.blob, withRef: job.withRef, covers: { first: g.first.in, second: g.second.in }, why: { first: g.first.why, second: g.second.why }, hand: { first: F.handOf(g.first), second: F.handOf(g.second) },
       checked: needTick() && job.checked, context: cx && r.city && String(cx.key) === String(r.city.key) ? { precinct: cx.precinct, minute: cx.minute } : null });
   }
   // The dialog, top to bottom in the order a rider needs it: the warning and the two pictures, the covers, the tick,
@@ -446,10 +447,13 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
       const g = gates();
       for (const s of SLOTS) {
         const p = job.pics[s], label = s === 'first' ? 'First photo, when reported' : 'Second photo, after the closing';
-        const out = p.canvas && !g[s].in ? `<div class="notice bad small" data-fu-out="${s}">${esc(F.leftOutText(g[s].why))} ${esc(F.PLATE_BACK)}</div>` : '';
-        // the reader did not place the plate this time: the photo's line says the cover could not be checked on it
+        const out = p.canvas && !g[s].in ? `<div class="notice bad small" data-fu-out="${s}">${esc(F.leftOutText(g[s].why))} ${esc(g[s].why === 'unchecked' ? F.UNCHECKED_BACK : F.PLATE_BACK)}</div>` : '';
+        // the app could not check the plate cover: the photo's line says why, and how it went in if it did
         const note = p.canvas && g[s].note ? `<div class="notice warn small" data-fu-note="${s}">${esc(g[s].note)}</div>` : '';
-        h += `<div class="fu-pic">${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered. Tap to see it full size; drag to cover."></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}<span>${label}</span>${note}${out}</div>`;
+        // the second way back, and the way to take it back
+        const np = p.canvas && ((!g[s].in && g[s].why === 'unchecked') || g[s].noPlate) ? `<div class="row">${btn('rec-noplate', job.id, job.noPlate[s] ? 'Take that back: a plate may show' : esc(F.NO_PLATE), '', ` data-slot="${s}"`)}</div>` : '';
+        // the label first: at 375 px the pictures stack, and a label under its picture reads as the next one's heading
+        h += `<div class="fu-pic" data-fu-pic="${s}"><span class="fu-pic-label">${label}</span>${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered. Tap to see it full size; drag to cover."></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}${note}${out}${np}</div>`;
       }
       h += `</div><div class="row">${btn('rec-undo', job.id, 'Undo my last cover', '', job.stack.length ? '' : ' disabled')}<span class="small muted" id="fu-rec-count">${coverCount()}</span></div>`;
       if (needTick()) h += `<label class="cb fu-tick" for="fu-rec-ok"><input type="checkbox" id="fu-rec-ok"><span>${esc(F.TICK)}</span></label>`;
@@ -545,7 +549,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const r2 = D.store.get(my.id); if (!r2) return;
     r2.follow = r2.follow && typeof r2.follow === 'object' ? r2.follow : { v: F.VERSION };
     const ev2 = F.evaluate(r2, ctx()), cl2 = ev2 && ev2.closing; // what the record rests on, to tell later when it is out of date
-    r2.follow.record = { madeAt: madeAt.toISOString(), closing: cl2 ? { src: cl2.src, at: cl2.at, key: String((r2.city || {}).key || ''), match: (ev2.match || {}).kind || '' } : null, look: my.k.at, withRef: my.withRef, covers: { first: my.rider.first, second: my.rider.second }, reads: my.reads, firstPhoto: !!my.pics.first.blob, textOnly: !imgs.first && !imgs.second, why: my.fail || '', left: { first: g.first.why, second: g.second.why }, grade: facts.grade, hashes, app: D.appVersion || '' };
+    r2.follow.record = { madeAt: madeAt.toISOString(), closing: cl2 ? { src: cl2.src, at: cl2.at, key: String((r2.city || {}).key || ''), match: (ev2.match || {}).kind || '' } : null, look: my.k.at, withRef: my.withRef, covers: { first: my.rider.first, second: my.rider.second }, reads: my.reads, firstPhoto: !!my.pics.first.blob, textOnly: !imgs.first && !imgs.second, why: my.fail || '', left: { first: g.first.why, second: g.second.why }, hand: { first: F.handOf(g.first), second: F.handOf(g.second) }, grade: facts.grade, hashes, app: D.appVersion || '' };
     await D.store.save(r2);
     if (job !== my || seq !== makeSeq) return;
     my.times.make = Math.round(performance.now() - t0);

@@ -591,29 +591,58 @@ try {
       assert.match(r.text, /Rider's 311 number: 311-12345678\./); assert.match(r.facts.notShown, /the rider chose it after comparing/);
       await saveRecord(page, 3); await closeModal(page);
     });
-    await step('a plate the app read but could not find to cover: that photo is left out, until the rider covers it', async () => {
+    await step('a plate the app read but cannot find now: that photo is out with the reason, until the rider covers it in this dialog', async () => {
       const r = base('fuNF', 15, 2); r.rechecks = [look(r, -0.2)]; const rows = [rowFor(r, { key: '61230040', closed: T0 - 40 * M })];
       await page.evaluate(list => window.__seed(list), [{ ...r, _photo: { plate: 'TST1234' }, _photo2: { plate: 'TST1234', noPlate: true }, _rows: rows, _at: iso(T0 - 0.1 * H) }]);
       await openReport(page, 'fuNF'); assert.equal(await stateOf(page, 'fuNF'), 'ready');
-      const job = await makeRecordFor(page, 'fuNF'); assert.equal(job.fail, '');
-      // the reader finds no plate in the second photo this time, so the rule before applies, and its line says so
-      assert.deepEqual(job.gates.second, { in: false, why: 'plate', on: 'any', note: FU.GATE_WHY.unread }, JSON.stringify([job.reads.second, job.covers.second]));
+      let job = await makeRecordFor(page, 'fuNF'); assert.equal(job.fail, '');
+      // the reader finds no plate in the second photo this time: out, the reason on screen, and the two ways back
+      assert.deepEqual(job.gates.second, { in: false, why: 'unchecked', on: 'unread', note: FU.GATE_WHY.unread }, JSON.stringify([job.reads.second, job.covers.second]));
       assert.equal(job.gates.first.in, true); assert.equal(job.gates.first.on, 'box', 'the first photo: the cover is tested where the reader read its plate');
       assert.equal(await page.locator('[data-fu-note="second"]').innerText(), FU.GATE_WHY.unread); assert.equal(await page.locator('[data-fu-note="first"]').count(), 0);
-      assert.equal(await page.locator('[data-fu-out="second"]').innerText(), 'Left out: the app read a plate in this photo but could not find it to cover. Drag across the plate to cover it yourself: a cover of your own puts the photo back in.');
-      assert.equal(await page.locator('[data-fu-out="first"]').count(), 0);
+      assert.equal(await page.locator('[data-fu-out="second"]').innerText(), `Left out: the app could not check that the plate in this photo is covered. ${FU.UNCHECKED_BACK}`);
+      assert.equal(await page.locator('[data-fu="rec-noplate"][data-slot="second"]').innerText(), 'No plate shows in this photo');
+      assert.equal(await page.locator('[data-fu-out="first"]').count(), 0); assert.equal(await page.locator('[data-fu="rec-noplate"][data-slot="first"]').count(), 0);
       await page.locator('[data-fu-out="second"]').scrollIntoViewIfNeeded(); await shot(page, 'record-plate-not-found');
       let out = await finishRecord(page);
       assert.ok(out.plan.photos.first && !out.plan.photos.second, 'only the first photo is drawn: ' + JSON.stringify(out.plan.photos));
-      assert.equal(out.facts.coverNote, 'The second photo is left out: the app read a plate in it but could not find it to cover.');
+      assert.equal(out.facts.coverNote, 'The second photo is left out: the app could not check that its plate is covered.');
       assert.ok(out.facts.reasons.some(x => x.code === 'photo-left-out'), JSON.stringify(out.facts.reasons));
-      // a cover of the rider's own on that photo puts it back
+      // way back 1: a cover the rider draws on that photo now
       const cv = page.locator('canvas[data-fu-slot="second"]'); await cv.scrollIntoViewIfNeeded(); const b = await cv.boundingBox(), k = b.width / job.sizes.second.w;
       await page.mouse.move(b.x + PLATE[0] * k, b.y + PLATE[1] * k); await page.mouse.down(); await page.mouse.move(b.x + PLATE[2] * k, b.y + PLATE[3] * k, { steps: 6 }); await page.mouse.up();
-      assert.deepEqual(await page.evaluate(() => window.__curbTest.recordJob.gates.second), { in: true, why: '', byRider: true, on: 'any', note: `${FU.GATE_WHY.unread} It is in because you covered something in it: check that the plate is under a cover.` });
+      assert.deepEqual(await page.evaluate(() => window.__curbTest.recordJob.gates.second), { in: true, why: '', on: 'unread', byRider: true, note: `${FU.GATE_WHY.unread} It is in because you drew a cover on it now: check that the plate is under it.` });
       assert.equal(await page.locator('[data-fu-out="second"]').count(), 0, 'the notice is gone');
-      assert.match(await page.locator('[data-fu-note="second"]').innerText(), /check that the plate is under a cover\.$/);
+      assert.match(await page.locator('[data-fu-note="second"]').innerText(), /check that the plate is under it\.$/);
       out = await finishRecord(page); assert.ok(out.plan.photos.second, 'the second photo is back in');
+      assert.equal(out.facts.coverNote, 'The app could not check the plate cover in the second photo: the person who made it covered the plate by hand.');
+      assert.ok(out.text.split('\n').includes(out.facts.coverNote), 'and in the text');
+      assert.deepEqual(await page.evaluate(() => store.get('fuNF').follow.record.hand), { first: '', second: 'cover' });
+      // a cover kept from that session does not count the next time: the photo is out again until the rider acts again
+      await closeModal(page); await openReport(page, 'fuNF'); job = await makeRecordFor(page, 'fuNF');
+      assert.equal(job.covers.second.filter(c => c.by === 'rider').length, 1, 'the cover was kept'); assert.equal(job.gates.second.in, false, 'but it does not put the photo back in');
+      await closeModal(page);
+    });
+    await step('another car\'s plate covered is not enough; "No plate shows in this photo" is the other way back, and can be taken back', async () => {
+      const r = base('fuOC', 17, 2); r.rechecks = [look(r, -0.2)]; const rows = [rowFor(r, { key: '61230041', closed: T0 - 40 * M })];
+      // the second photo: the reported car with no plate showing, another car's plate beside it
+      await page.evaluate(list => window.__seed(list), [{ ...r, _photo: { plate: 'TST1234' }, _photo2: { plate: 'TST1234', noPlate: true, other: 'TST9876' }, _rows: rows, _at: iso(T0 - 0.1 * H) }]);
+      await openReport(page, 'fuOC'); const job = await makeRecordFor(page, 'fuOC'); assert.equal(job.fail, '');
+      assert.ok(job.covers.second.some(c => c.by === 'auto' && (c.kind === 'plate' || c.kind === 'mixed') && meets(c, OTHER)), 'the other car\'s plate is covered: ' + JSON.stringify(job.covers.second));
+      assert.equal(job.gates.second.in, false, 'and that does not let the photo in: ' + JSON.stringify([job.gates.second, job.reads.second]));
+      assert.equal(job.gates.second.why, 'unchecked'); assert.ok(['other', 'unread'].includes(job.gates.second.on), job.gates.second.on);
+      // way back 2: the rider says no plate shows
+      await page.click('[data-fu="rec-noplate"][data-slot="second"]');
+      let g = await page.evaluate(() => window.__curbTest.recordJob.gates.second);
+      assert.equal(g.in, true); assert.equal(g.noPlate, true); assert.match(await page.locator('[data-fu-note="second"]').innerText(), /It is in because you said no plate shows in it\.$/);
+      await page.locator('[data-fu-pic="second"]').scrollIntoViewIfNeeded(); await shot(page, 'record-no-plate-said');
+      const out = await finishRecord(page); assert.ok(out.plan.photos.second);
+      assert.equal(out.facts.coverNote, 'The app could not check the plate cover in the second photo: the person who made it says no plate shows in the second photo.');
+      assert.deepEqual(await page.evaluate(() => store.get('fuOC').follow.record.hand), { first: '', second: 'noplate' });
+      // taken back: out again, and the record made before it is gone
+      await page.click('[data-fu="rec-noplate"][data-slot="second"]');
+      g = await page.evaluate(() => window.__curbTest.recordJob.gates.second); assert.equal(g.in, false);
+      assert.equal(await page.locator('[data-fu="rec-share"]').count(), 0);
       await closeModal(page);
     });
     await step('"It\'s gone" in one tap: recorded, agrees with the closing, counted', async () => {

@@ -116,6 +116,8 @@
     const lines = [facts.headline];
     if (facts.draft) lines.push(facts.draft);
     lines.push(`Place: ${facts.place}`, facts.reported, facts.logged, facts.closed, `NYPD's words: ${facts.words}`, facts.photo2, facts.plateLine);
+    // a photo left out, or put in by the rider's own hand after the app could not check its plate cover
+    if (facts.coverNote) lines.push(facts.coverNote);
     if (facts.source) lines.push(`Look it up: ${facts.source}`);
     if (facts.ref) lines.push(facts.ref);
     lines.push(`Strength: ${facts.grade}${(facts.reasons || []).some(r => r.level !== 'ok') ? ` (${facts.reasons.filter(r => r.level !== 'ok').map(r => r.text.replace(/\.$/, '')).join('; ')})` : ''}.`);
