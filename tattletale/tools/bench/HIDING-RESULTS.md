@@ -17,10 +17,36 @@ phone. Least flattering figure first.
 
 ## Faces, second measurement (2026-12-15, by HIDING-SPEC.md "Faces, second measurement")
 
-### Held out (30 photos, labelled by a worker who built none of this): NOT YET MEASURED
-- Faces left visible with the final values: **_____ of _____** (95% interval _____ to _____), by mark: _____.
-- Faces still showing eyes, nose or mouth on the covered pictures, by eye: _____. Headline (the larger): _____.
-- Labelled by: _____, on _____. Scored once, with `hiding-score.mjs` at commit _____.
+### Held out (30 photos, labelled by a worker who built none of this; seen on the data, one rater)
+- **Faces left visible with the final values: 1 of 93 (1.1%; 95% interval 0.2 to 5.8%).** Two of the 30 files turned
+  out to be one photograph in two gradings; counting it once, with the darker copy kept, **1 of 84 (0.2 to 6.4%)**
+  (0 of 84 with the lighter copy kept). By mark: no mark 0 of 38, profile 0 of 23, partly hidden 0 of 12, dark 1 of
+  25 (0.7 to 19.5%), behind glass 1 of 5. The intervals by mark are wide: 12 partly hidden faces allow up to 24%.
+- Faces still showing eyes, nose or mouth on the covered pictures, by eye (all 30 looked at, enlarged where people
+  are): 1, the same face; no face the labels had missed was found showing. Headline (the larger): **1 of 93**.
+- **The face left:** a dim face behind a dark shop window, 22 px high, in the darker grading of a rainy New York street
+  photo. The detector scores it 0.21 there, under the 0.3 floor; in the lighter grading of the same photo it scores
+  0.77 and is hidden. Like the tuning set's one miss (a driver behind a windscreen), it is dark and behind glass.
+- **What the tuning bought on photos it never saw:** with the values before 2026-12-15, 4 of 93 were left (4.3%; 1.7
+  to 10.5%): a couple cheek to cheek (both faces), a face behind a raised hand, and the shop-window face. Partly
+  hidden went from 3 of 12 to 0 of 12.
+- **What it cost, worse than on the tuning set:** the median share of a picture under covers went from 6.1% to
+  **12.0%, above the 8% cap the values were chosen under** (7.0% on the tuning photos). 9 of the 30 pictures are more
+  than half covered (5 before). Three pictures with no person in them are covered entirely (two views of parked
+  cars from above, a close-up of a wet bike-lane marking) and a fourth, a motion-blurred street sweeper, 94% (4%
+  before). The 13 photos with no labelled face have a median of 11.0% covered (4.1% before). Median seconds per
+  1920 px photo: 5.0 (2.0 before; both estimated from the runs' time per detector read, not measured at 1920 px), 6
+  of 30 over 8 s.
+- Labelled by: an Opus worker that built none of the covers, on 2026-12-15, from the detector's wide-open proposals
+  (825 shown, at least 0.2 and 16 px high; 91 accepted, 13 of them with a redrawn box) and a search by eye of every
+  1.6x tile of all 30 photos plus closer crops of every crowd; 2 faces added by hand; 93 faces on 17 photos (13 hold
+  none); 3 printed faces (posters) kept apart and not counted. The label file's SHA-256 was recorded before the final
+  values were run on these photos. Scored once, with `hiding-score.mjs` at commit 55bd77a (branch at 1257978); the
+  values before 2026-12-15 were scored from the same labels and the wide-open run's boxes.
+- **What it cannot show:** one rater, and 93 faces, so a rate of a few percent cannot be told from zero; Commons
+  photos picked by search, mostly daylight or dusk, from many cities, none from a phone held by a rider; faces under
+  20 px (the crowd photos hold many of 15 to 19 px, not counted, though almost all happen to be under a cover); heavy
+  night, glare and reflections; any time on a phone.
 
 ### Tuning set (26 photos, 97 labelled faces on 18 of them; seen on the data, laptop, headless Chromium)
 These figures were tuned on: they say how the choice was made, not how well it hides on new photos.
