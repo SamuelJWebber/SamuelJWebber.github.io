@@ -340,16 +340,21 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
   function startWorker() {
     return new Promise((ok, no) => {
       let w; try { w = new Worker(D.redactWorker || 'redact-worker.js'); } catch (err) { no(err); return; }
-      const pend = new Map(); let seq = 0;
-      const api = { end: () => w.terminate(), detect: bitmap => new Promise((res, rej) => { const id = ++seq; pend.set(id, { res, rej }); w.postMessage({ type: 'detect', id, bitmap }, [bitmap]); }) };
-      const timer = setTimeout(() => { w.terminate(); no(new Error('the detectors took over a minute to load')); }, 60000);
+      const pend = new Map(); let seq = 0, dead = null;
+      // A worker that dies, before or after loading, or a detect that errors: every detect still waiting is rejected
+      // (and any later one at once), so the dialog fails closed to the text-only record with the reason instead of
+      // staying on "Covering plates and faces..." for good.
+      const die = err => { if (!dead) dead = err; clearTimeout(timer); w.terminate(); no(dead); for (const p of pend.values()) p.rej(dead); pend.clear(); };
+      const api = { end: () => w.terminate(), detect: bitmap => new Promise((res, rej) => { if (dead) { rej(dead); return; } const id = ++seq; pend.set(id, { res, rej }); w.postMessage({ type: 'detect', id, bitmap }, [bitmap]); }) };
+      const timer = setTimeout(() => die(new Error('the detectors took over a minute to load')), 60000);
       w.onmessage = e => {
         const m = e.data;
         if (m.type === 'ready') { clearTimeout(timer); api.loadMs = m.ms; ok(api); }
-        else if (m.type === 'error' && m.id == null) { clearTimeout(timer); w.terminate(); no(new Error(m.message)); }
-        else { const p = pend.get(m.id); if (p) { pend.delete(m.id); if (m.type === 'result') p.res(m); else p.rej(new Error(m.message)); } }
+        else if (m.type === 'error') die(new Error(m.message || 'the detectors failed'));
+        else { const p = pend.get(m.id); if (p) { pend.delete(m.id); p.res(m); } }
       };
-      w.onerror = e => { clearTimeout(timer); w.terminate(); no(new Error(e.message || 'the detector worker stopped')); };
+      w.onerror = e => { if (e && e.preventDefault) e.preventDefault(); die(new Error((e && e.message) || 'the detector worker stopped')); };
+      w.onmessageerror = () => die(new Error('the detector worker sent a message that could not be read'));
       w.postMessage({ type: 'init' });
     });
   }
@@ -465,6 +470,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     body.innerHTML = h;
     status(job.fail ? 'Text only: the reason is below.' : `Covered: ${coverCount()}. Ready ${(job.times.ready / 1000).toFixed(1)} s after you tapped.`);
     $('#fu-rec-ref').onchange = e => { job.withRef = e.target.checked; if (job.out) makeRecord(); };
+    // a tick or untick makes the picture again (it says who checked): Share is off at once until the new one is made
     const ok = $('#fu-rec-ok'); if (ok) ok.onchange = e => { job.checked = e.target.checked; if (job.out) makeRecord(); else shareState(); };
     for (const cv of document.querySelectorAll('canvas[data-fu-slot]')) paintPreview(cv), bindDrag(cv);
     paintZoom();
@@ -531,12 +537,15 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
   // the Share button and the reason it is off, from the tick
   function shareState() {
     const b = $('[data-fu="rec-share"]'), why = $('#fu-rec-sharewhy'); if (!b || !job || !job.out) return;
-    const off = job.out.needTick && !job.out.checked; b.disabled = off; if (why) why.hidden = !off;
+    // stale: being made again (or that failed): what is on screen is not what would be shared
+    const off = !!job.out.stale || (job.out.needTick && !job.out.checked); b.disabled = off; if (why) why.hidden = !(job.out.needTick && !job.out.checked);
   }
   let makeSeq = 0;
   async function makeRecord() {
     if (!job) return; const my = job, r = D.store.get(my.id), facts = r && factsNow(r); if (!facts) return;
     const seq = ++makeSeq, checked = needTick() && my.checked;
+    // the record made before is out of date from this moment: Share off now, and it stays off if this one fails
+    if (my.out) { my.out.stale = true; shareState(); }
     const b = $('[data-fu="rec-make"]'); if (b) b.disabled = true; status('Making the picture…');
     const t0 = performance.now();
     const imgs = {}, missing = {}, g = gates();
@@ -564,7 +573,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (test()) test().record = { blob, name: my.out.name, text: my.out.text, facts, plan: { width: plan.width, height: plan.height, photos: plan.photos }, size: blob.size, times: { ...my.times }, hashes, textOnly: !imgs.first && !imgs.second, exifFree: true, needTick: need, checked };
   }
   async function shareRecord() {
-    if (!job || !job.out || (job.out.needTick && !job.out.checked)) return; // the button is off until the rider ticks
+    if (!job || !job.out || job.out.stale || (job.out.needTick && !job.out.checked)) return; // the button is off until the rider ticks
     const how = await T.shareOrSave(job.out.blob, job.out.name, job.out.text, { navigator: test() ? {} : navigator, File, download: D.download });
     D.toast(how === 'shared' ? 'Shared' : how === 'downloaded' ? `Saved as ${job.out.name}` : 'Not shared');
   }

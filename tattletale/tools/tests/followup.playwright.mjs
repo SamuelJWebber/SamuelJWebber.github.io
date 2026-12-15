@@ -36,6 +36,12 @@ let blockFace = false;
 // [x1, y1, x2, y2]: the plate detector's boxes over this part of a picture are dropped, as if it had missed that plate.
 // redact-worker.js is then served wrapped: the wrapper filters its results and loads the real file (?real=1).
 let dropPlates = null;
+// true: redact-worker.js is served wrapped so that it loads, says it is ready, and then dies on the first detect
+let killWorker = false;
+const killWrapper = `importScripts('redact-worker.js?real=1');
+const real = self.onmessage;
+self.onmessage = e => { if (e.data && e.data.type === 'detect') throw new Error('test: the detector worker died after loading'); return real(e); };
+`;
 const dropWrapper = d => `const DROP = ${JSON.stringify(d)}, post = self.postMessage.bind(self), hit = b => b.x1 < DROP[2] && b.x2 > DROP[0] && b.y1 < DROP[3] && b.y2 > DROP[1];
 self.postMessage = (m, t) => post(m && m.type === 'result' ? { ...m, plates: (m.plates || []).filter(b => !hit(b)) } : m, t);
 importScripts('redact-worker.js?real=1');
@@ -44,6 +50,7 @@ const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'), name = decodeURIComponent(u.pathname), file = path.resolve(APP, '.' + (name.endsWith('/') ? name + 'index.html' : name));
   if (!(file + path.sep).startsWith(APP + path.sep)) { res.writeHead(403); res.end(); return; }
   if (blockFace && name.endsWith('/models/face-det.onnx')) { res.writeHead(404); res.end(); return; }
+  if (killWorker && name.endsWith('/redact-worker.js') && !u.searchParams.has('real')) { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(killWrapper); return; }
   if (dropPlates && name.endsWith('/redact-worker.js') && !u.searchParams.has('real')) { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(dropWrapper(dropPlates)); return; }
   fs.readFile(file, (err, buf) => { if (err) { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream' }); res.end(buf); });
 });
@@ -501,6 +508,10 @@ try {
       await page.locator('canvas[data-fu-slot="second"]').scrollIntoViewIfNeeded(); Object.assign(b, await page.locator('canvas[data-fu-slot="second"]').boundingBox());
       await drag(); assert.equal(await riders(), 1);
       await shot(page, 'record-preview');
+      // each photo's label comes before its picture: at 375 px they stack, and a label under its picture would read as
+      // the heading of the next one
+      const labels = await page.evaluate(() => [...document.querySelectorAll('.fu-pic')].map(p => { const l = p.querySelector('.fu-pic-label'), c = p.querySelector('canvas'); return { text: l && l.textContent, above: !!(l && c) && l.getBoundingClientRect().bottom <= c.getBoundingClientRect().top + 1 }; }));
+      assert.deepEqual(labels, [{ text: 'First photo, when reported', above: true }, { text: 'Second photo, after the closing', above: true }]);
       // the warning above the pictures: the measured misses in plain words, not small print
       const warn = page.locator('#fu-rec-warn');
       assert.equal((await warn.innerText()).replace(/\s+/g, ' '), 'The app misses some faces, and it can miss a plate. On 30 street photos it had never seen, counted by someone who did not build it, it left 1 of 93 faces at least partly visible (a dim face behind a shop window). Its covers also black out a lot: over 12% of the picture in half of them. It covered all 67 plates in daylight test photos where the plate was the main subject, the photos its plate detector was chosen on. Dark or rainy photos, and phone photos, were never measured. Check both pictures yourself. Tap a picture to see it full size. Drag across anything the app missed to cover it.');
@@ -525,6 +536,14 @@ try {
       await page.click('[data-fu="rec-undo"]'); assert.equal(await page.isChecked('#fu-rec-ok'), false, 'an undo clears the tick');
       assert.equal(await riders(), 1, 'the undo took back only the new cover');
       r = await finishRecord(page); assert.equal(await shareOff(page), true);
+      await tick(page); assert.equal(await shareOff(page), false);
+      // unticked: Share is off at once, before the picture is made again; and it stays off when the picture made
+      // again fails its metadata check
+      await page.evaluate(() => { window.__exifFree = TTRecord.exifFree; TTRecord.exifFree = () => false; });
+      assert.equal(await page.evaluate(() => { document.querySelector('#fu-rec-ok').click(); return document.querySelector('[data-fu="rec-share"]').disabled; }), true, 'Share off at once on untick');
+      await page.waitForFunction(() => /carrying metadata/.test(document.querySelector('#fu-rec-status').textContent), null, { timeout: 30000 });
+      assert.equal(await shareOff(page), true, 'still off after the failed remake');
+      await page.evaluate(() => { TTRecord.exifFree = window.__exifFree; });
       await tick(page); assert.equal(await shareOff(page), false);
       const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-fu="rec-share"]')]);
       assert.match(dl.suggestedFilename(), /^tattletale-record-61230020-\d{8}-\d{4}\.jpg$/, 'Share saves the record once ticked');
@@ -755,6 +774,25 @@ try {
     });
     await step('two cars: no uncaught page errors', async () => { assert.deepEqual(C.errors, []); });
     await C.ctx.close(); dropPlates = null;
+
+    // ======== the detector worker dies after it loaded: the dialog fails closed, never hangs ========
+    killWorker = true;
+    const K = await phone(w, h, { serviceWorkers: 'block' }); current = K.page;
+    await step('the detector worker dies after loading: the waiting detect is rejected, and the record is text only with the reason', async () => {
+      T0 = Date.now(); const r = base('fuK', 22, 2); r.rechecks = [look(r, -0.2)]; const rows = [rowFor(r, { key: '61230060', closed: T0 - 40 * M })];
+      await K.page.evaluate(list => window.__seed(list), [{ ...r, _photo: { plate: 'TST1234' }, _photo2: { plate: 'TST1234' }, _rows: rows, _at: iso(T0 - 0.1 * H) }]);
+      await openReport(K.page, 'fuK'); await K.page.evaluate(() => { window.__curbTest.recordJob = null; });
+      await K.page.click('[data-fu="record"][data-id="fuK"]');
+      // before the fix this never came: the dialog stayed on "Covering plates and faces..." for good
+      await K.page.waitForFunction(() => window.__curbTest.recordJob, null, { timeout: 90000 });
+      const job = await K.page.evaluate(() => window.__curbTest.recordJob);
+      assert.match(job.fail, /detector worker died after loading/, job.fail); assert.ok(job.times.load >= 0, 'it had loaded first: ' + JSON.stringify(job.times));
+      assert.match(await K.page.locator('#fu-rec-fail').innerText(), /No photo goes into this record: it is made of text only\./);
+      assert.equal(await K.page.locator('canvas[data-fu-slot]').count(), 0, 'no preview of an uncovered photo');
+      const out = await finishRecord(K.page); assert.equal(out.textOnly, true);
+      await closeModal(K.page);
+    });
+    await K.ctx.close(); killWorker = false;
   }
 } finally { await browser.close(); server.close(); server.closeAllConnections?.(); }
 
