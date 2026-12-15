@@ -162,7 +162,8 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (!r || r.kind === 'idling' || !R.isTracked(r)) return '';
     const ev = F.evaluate(r, ctx()); if (!ev) return '';
     const chip = (cls, t) => `<span class="chip${cls ? ' ' + cls : ''}" data-fu-chip="${esc(ev.id)}">${esc(t)}</span>`;
-    if (ev.id === 'ready') return chip('bad', ev.draft ? 'Closed, still there (draft)' : 'Closed, and still there');
+    // a city row found by time and place is only a possible match until the rider picks it
+    if (ev.id === 'ready') return ev.draft ? chip('bad', 'Closed, still there (draft)') : ev.match && ev.match.kind === 'time-place' ? chip('warn', 'Possible match: closed, still there') : chip('bad', 'Closed, and still there');
     if (ev.id === 'ambiguous') return chip('warn', 'Pick your city row');
     if (ev.id === 'never-published') return chip('bad', '311 never published it');
     if (ev.id === 'open') return chip('warn', 'NYPD: open');
@@ -266,7 +267,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     r.rechecks = [...(r.rechecks || []), k];
     await D.store.save(r);
     const ev = F.evaluate(r, ctx());
-    D.toast(seen === 'gone' ? `Noted: gone at ${F.fmtAt(at)}` : seen === 'unsure' ? `Noted: couldn't tell, ${F.fmtAt(at)}` : ev && ev.id === 'ready' ? 'Closed, and still there: the record can be made' : plate && F.normPlate(plate) === F.normPlate(r.plate) ? `Same plate read, ${F.fmtAt(at)}` : plate ? `Read another plate, ${F.fmtAt(at)}` : `Saved, ${F.fmtAt(at)}; the plate could not be read`);
+    D.toast(seen === 'gone' ? `Noted: gone at ${F.fmtAt(at)}` : seen === 'unsure' ? `Noted: couldn't tell, ${F.fmtAt(at)}` : ev && ev.id === 'ready' ? `${ev.title}: the record can be made` : plate && F.normPlate(plate) === F.normPlate(r.plate) ? `Same plate read, ${F.fmtAt(at)}` : plate ? `Read another plate, ${F.fmtAt(at)}` : `Saved, ${F.fmtAt(at)}; the plate could not be read`);
     if (test()) test().look = { id, k: { ...k, thumb: !!k.thumb } };
     D.redraw(); offer(true);
   }

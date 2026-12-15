@@ -140,10 +140,13 @@ test('closed as gone, a photo only from before the closing: it shows the car N m
 test('ready: closed with no ticket and a photo after it at the same spot; the headline says what is known and no more', () => {
   const r = readyReport();
   const e = ev(r, 27); assert.equal(e.id, 'ready'); assert.equal(e.record, true); assert.deepEqual(e.actions, ['record']);
+  // found by time and place, not picked: the title says "possible match" and is not red
+  assert.equal(e.title, 'Possible match: closed, and still there'); assert.equal(e.tone, 'warn');
   assert.equal(e.headline, 'Possible match: NYPD closed the complaint as "observed no criminal violation upon their arrival". The closing does not say the car had gone; a photo 23 minutes later shows the car still parked at the spot.');
   assert.match(text(e), /Your photo Fri Nov 20, 11:04 AM, 23 minutes after the closing, at the same spot \(6 m from the report\), the same plate read\./);
   // the rider's own pick drops "Possible match"
-  F.choose(r, '61234567'); assert.equal(ev(r, 27).headline, 'NYPD closed this complaint as "observed no criminal violation upon their arrival". The closing does not say the car had gone; a photo 23 minutes later shows the car still parked at the spot.');
+  F.choose(r, '61234567'); assert.equal(ev(r, 27).title, 'Closed, and still there'); assert.equal(ev(r, 27).tone, 'bad');
+  assert.equal(ev(r, 27).headline, 'NYPD closed this complaint as "observed no criminal violation upon their arrival". The closing does not say the car had gone; a photo 23 minutes later shows the car still parked at the spot.');
   // the city's other wordings: "at odds with" only where the words say the condition was corrected
   const h = words => ev(readyReport({}, { resolution_description: words }), 27).headline;
   assert.equal(h(WORDS.noEvidence), 'Possible match: NYPD closed the complaint as "observed no evidence of a criminal violation at that time". The closing does not say the car had gone; a photo 23 minutes later shows the car still parked at the spot.');
@@ -431,12 +434,18 @@ test('summary counts both kinds of look after a closing: still there and gone', 
   const far = readyReport({ lat: SPOT.lat + 0.002 }); // 220 m away: not a look at this spot
   const s = F.summaryLine([a, b, c, far, report()], { now: after(27) });
   assert.equal(s.tally.looks.there, 1); assert.equal(s.tally.looks.gone, 1); assert.equal(s.tally.looks.unsure, 1);
-  assert.match(s.text, /^1 report closed by NYPD with no ticket in the closing, and your photo after the closing shows a car still parked at the spot\. 3 re-checks within 3 hours after a closing: 1 still there, 1 gone, 1 could not tell\./);
+  // a row found by time and place and not picked is a possible match, counted apart, and the line is not red
+  assert.match(s.text, /^1 possible match \(a city row found by time and place, not yet picked as yours\): closed by NYPD with no ticket in the closing, and your photo after the closing shows a car still parked at the spot\. 3 re-checks within 3 hours after a closing: 1 still there, 1 gone, 1 could not tell\./);
+  assert.equal(s.tally.ready, 0); assert.equal(s.tally.maybe, 1); assert.equal(s.tone, 'warn');
   assert.deepEqual(s.tally.looksNoTicket, { there: 1, gone: 1, unsure: 1 });
   // reports saved with the older labels count the same
   const old = [a, b, c].map(r => { const x = JSON.parse(JSON.stringify(r)); x.city.result = 'Gone when police came'; return x; });
   assert.deepEqual(F.summaryLine([...old, far], { now: after(27) }).tally.looksNoTicket, { there: 1, gone: 1, unsure: 1 });
-  assert.match(F.summaryLine([a, readyReport()], { now: after(27) }).text, /^2 reports closed by NYPD with no ticket in the closing, and your photo after each closing shows a car still parked at the spot\./);
+  assert.match(F.summaryLine([a, readyReport()], { now: after(27) }).text, /^2 possible matches \(city rows found by time and place, not yet picked as yours\): closed by NYPD with no ticket in the closing, and your photo after each closing shows a car still parked at the spot\./);
+  // picked by the rider: settled, said without doubt, in red
+  const p1 = readyReport(), p2 = readyReport(); F.choose(p1, '61234567'); F.choose(p2, '61234567');
+  const sp = F.summaryLine([p1, p2, a], { now: after(27) });
+  assert.match(sp.text, /^2 reports closed by NYPD with no ticket in the closing, and your photo after each closing shows a car still parked at the spot\. 1 possible match \(a city row/); assert.equal(sp.tone, 'bad');
 });
 
 test('due for a city check: nothing before 20 hours, then about once a day, at most 3 a visit, stopping when settled', () => {
@@ -463,9 +472,19 @@ test('due for a city check: nothing before 20 hours, then about once a day, at m
 test('the grade: strong only with every reason met; each missing one is named', () => {
   const reads = { first: { plate: 'TST1234', sure: true }, second: { plate: 'TST1234', sure: true } };
   const r = readyReport(); let e = ev(r, 27), g = F.grade(r, e, { reads });
-  assert.equal(g.grade, 'strong', JSON.stringify(g.reasons));
-  assert.deepEqual(g.reasons.map(x => x.code), ['match-only-close', 'label', 'spot-ok', 'plate-both-sure', 'time-exif', 'clock-ok', 'gap-close']);
-  const codes = (over, extra = { reads }) => { const s = readyReport(over); return F.grade(s, ev(s, 27), extra); };
+  // a match by time and place only is never settled: at most "fair" before the rider picks the row, and the line
+  // says what would settle it
+  assert.equal(g.grade, 'fair', JSON.stringify(g.reasons));
+  assert.deepEqual(g.reasons.map(x => `${x.level}:${x.code}`), ['minor:match-only-close', 'ok:label', 'ok:spot-ok', 'ok:plate-both-sure', 'ok:time-exif', 'ok:clock-ok', 'ok:gap-close']);
+  assert.equal(g.reasons[0].text, 'The only illegal-parking complaint the city logged within 150 m in that time, 3 minutes after the report and 3 m away. Matched by time and place only: it is settled when you compare it with your 311 number on 311\'s status page and tap "This one is mine".');
+  const nr = report({ ref: '' }); checked(nr, [row()], 26); nr.rechecks = [look()];
+  assert.match(F.grade(nr, ev(nr, 27), { reads }).reasons[0].text, /it is settled when you compare it with what you sent and tap "This one is mine"\.$/);
+  for (const x of [F.recordFacts(r, e, { reads }), F.grade(r, e, { reads })]) assert.notEqual(x.grade, 'strong', 'not "strong" before the pick');
+  // after the pick it may be strong
+  F.choose(r, '61234567'); e = ev(r, 27); g = F.grade(r, e, { reads });
+  assert.equal(g.grade, 'strong', JSON.stringify(g.reasons)); assert.equal(F.recordFacts(r, e, { reads }).grade, 'strong');
+  assert.deepEqual(g.reasons.map(x => x.code), ['match-rider', 'label', 'spot-ok', 'plate-both-sure', 'time-exif', 'clock-ok', 'gap-close']);
+  const codes = (over, extra = { reads }) => { const s = readyReport(over); F.choose(s, '61234567'); return F.grade(s, ev(s, 27), extra); };
   let x = codes({ clock: null }); assert.equal(x.grade, 'fair'); assert.ok(x.reasons.some(o => o.code === 'clock-unchecked' && o.level === 'minor'));
   x = codes({ clock: { offsetMs: 300e3, at: '2026-11-20T16:04:10.000Z' } }); assert.equal(x.grade, 'weak'); assert.match(x.reasons.find(o => o.code === 'clock-wrong').text, /the phone was 300 s fast/);
   x = codes({ timeSource: 'phone', exifAt: '' }); assert.ok(x.reasons.some(o => o.code === 'time-phone'));
@@ -577,7 +596,7 @@ test('a pooled row: no plate, photo, 311 number or exact place; the city key mak
   const row1 = F.poolRow(r, { now: after(27), appVersion: 'tt-v15' });
   assert.equal(row1.event, 'nyc-311/erm2-nwe9/61234567'); assert.equal(row1.city_key, '61234567'); assert.equal(row1.precinct, '5');
   assert.equal(row1.seen, 'there'); assert.equal(row1.seen_after_close_min, 23); assert.equal(row1.distance_band, '0-15 m'); assert.equal(row1.accuracy_band, '0-10 m');
-  assert.equal(row1.same_plate, 'yes'); assert.equal(row1.match, 'time-place'); assert.equal(row1.candidates, 1); assert.equal(row1.grade, 'strong');
+  assert.equal(row1.same_plate, 'yes'); assert.equal(row1.match, 'time-place'); assert.equal(row1.candidates, 1); assert.equal(row1.grade, 'fair', 'a possible match is never strong');
   assert.equal(row1.clock_checked, 'yes'); assert.equal(row1.time_source, 'camera'); assert.equal(row1.sha256_photo2, 'c'.repeat(64)); assert.equal(row1.record_made, true);
   const flat = JSON.stringify(row1);
   for (const bad of ['TST1234', '311-12345678', '12345678', '40.7226', '-73.998', 'data:image', 'BROADWAY', 'Spring']) assert.ok(!flat.includes(bad), bad);

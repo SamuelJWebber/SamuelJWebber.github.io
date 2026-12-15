@@ -449,6 +449,11 @@ try {
       assert.doesNotMatch(t, /"Gone when police came"|half within/i);
       assert.match(t, /You entered .+ from 311's message; the city's record says .+, 7 minutes later\. The city's time is used\./);
       assert.match(t, /Possible match, not confirmed: city row 61230020 is the only illegal-parking complaint/);
+      // found by time and place, not picked: title, chip and summary say "possible match", and none is red
+      assert.equal(await page.locator('[data-fu-panel="fuM"] .fu-title').innerText(), 'Possible match: closed, and still there');
+      assert.equal(await page.locator('[data-fu-panel="fuM"] .fu-title.bad').count(), 0);
+      assert.equal(await page.locator('[data-open="fuM"] [data-fu-chip="ready"]').innerText(), 'Possible match: closed, still there');
+      assert.match(await page.locator('#fu-sum').innerText(), /1 possible match \(a city row found by time and place, not yet picked as yours\): closed by NYPD with no ticket/);
       // the record made from the rider's note is said to be out of date, not shown as the finished record
       assert.match(await page.locator('[data-fu-panel="fuM"] [data-fu-stale]').innerText(), /is out of date: it was a draft from your note of 311's message, and the city has now published its own closing\. Make it again before you share it\./);
       assert.equal(await page.locator('[data-fu="record"][data-id="fuM"]').innerText(), 'Make the record again');
@@ -462,7 +467,9 @@ try {
       const job = await makeRecordFor(page, 'fuM'); assert.equal(job.fail, '');
       notes.push(`${W}: record 2 (worker started again, files from the cache) ready ${job.times.ready} ms, detectors loaded in ${job.times.load} ms`);
       const grade = await page.locator('#fu-rec-grade').innerText(), reasons = await page.locator('#fu-rec-reasons li').allInnerTexts(), lines = await page.locator('#fu-rec-lines').innerText();
-      assert.match(grade, /^Strength: (strong|fair|weak)$/); assert.ok(reasons.length >= 6, reasons.join(' | '));
+      // a match by time and place only, not picked: never "strong", and the line says what would settle it
+      assert.match(grade, /^Strength: (fair|weak)$/); assert.ok(reasons.length >= 6, reasons.join(' | '));
+      assert.ok(reasons.some(x => /Matched by time and place only: it is settled when you compare it with your 311 number on 311's status page and tap "This one is mine"\./.test(x)), reasons.join(' | '));
       assert.ok(reasons.some(x => /only illegal-parking complaint/.test(x)) && reasons.some(x => /Second photo \d+ m from the report's point/.test(x)) && reasons.some(x => /clock was checked against a web server/.test(x)), reasons.join(' | '));
       assert.match(lines, /^Shows: city row 61230020 closed by NYPD/); assert.match(lines, /Rests on: the city's public row \(NYC Open Data, 311 Service Requests, unique key 61230020\)/);
       assert.match(lines, /Does not show: whether or when an officer came; whether the car left and came back/);
@@ -550,7 +557,14 @@ try {
       await openReport(page, 'fuM'); assert.equal(await page.locator('[data-fu-panel="fuM"] [data-fu-stale]').count(), 0, 'made from the city\'s closing: not out of date');
       await page.click('[data-fu="pick"][data-id="fuM"][data-key="61230020"]'); await page.waitForFunction(() => store.get('fuM').city.match === 'rider');
       await openReport(page, 'fuM'); assert.match(await page.locator('[data-fu-panel="fuM"] [data-fu-stale]').innerText(), /the city's closing, or the city row it rests on, has changed since/);
+      // picked: settled, said without doubt
+      assert.equal(await page.locator('[data-fu-panel="fuM"] .fu-title.bad').innerText(), 'Closed, and still there');
+      assert.equal(await page.locator('[data-open="fuM"] [data-fu-chip="ready"]').innerText(), 'Closed, and still there');
+      assert.doesNotMatch(await page.locator('#fu-sum').innerText(), /possible match/);
       await makeRecordFor(page, 'fuM');
+      const pickedGrade = await page.locator('#fu-rec-grade').innerText(), pickedReasons = await page.locator('#fu-rec-reasons li').allInnerTexts();
+      assert.ok(pickedReasons.some(x => /^✓\s*You picked this city row as yours\.$/.test(x)), pickedReasons.join(' | ')); assert.ok(!pickedReasons.some(x => /Matched by time and place only/.test(x)));
+      notes.push(`${W}: after the pick the record's grade is ${pickedGrade}`);
       assert.equal(await page.evaluate(() => window.__curbTest.recordJob.covers.second.filter(c => c.by === 'rider').length), 1, 'the rider\'s cover was kept on the report');
       await page.check('#fu-rec-ref'); const r = await finishRecord(page);
       assert.match(r.facts.headline, /^NYPD closed this complaint as "observed no criminal violation upon their arrival"\. The closing does not say the car had gone; a photo 2\d minutes later shows the car still parked at the spot\.$/);

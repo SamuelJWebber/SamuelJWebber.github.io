@@ -362,7 +362,10 @@
     const photoNow = worth ? `A photo from the same spot now, ${fmtMin(sinceClose)} after the closing, would still count.` : `It is now ${fmtMin(sinceClose)} after the closing. A photo now would show the spot today, not at the closing: over ${AFTER.maxMin / 60} hours the car could have left and come back, so the app makes no record from it.`;
     ev.worth = worth;
     if (d.pick) {
-      ev.id = 'ready'; ev.tone = 'bad'; ev.title = 'Closed, and still there'; ev.record = true; ev.look = d.pick;
+      // a city row found by time and place is only a possible match until the rider picks it: the title says so
+      const maybe = !ev.draft && match.kind === 'time-place';
+      ev.id = 'ready'; ev.tone = maybe ? 'warn' : 'bad'; ev.record = true; ev.look = d.pick;
+      ev.title = ev.draft ? 'Closed, and still there (draft)' : maybe ? 'Possible match: closed, and still there' : 'Closed, and still there';
       say('ok', lookLine(r, d.pick, closing)); // a tick: the photo counts (the title says what it means, in red)
       ev.headline = headline(r, ev);
       ev.actions.push('record');
@@ -452,10 +455,13 @@
   function grade(r, ev, rec = {}) {
     const out = [], add = (code, level, text) => out.push({ code, level, text });
     const m = ev.match || { kind: 'none' }, cl = ev.closing, x = ev.look, k = x ? x.k : {};
+    // A row found by time and place is a possible match until the rider picks it: never better than 'minor', so a
+    // record is at most "fair" before the pick, and the line says what would settle it.
+    const settle = `Matched by time and place only: it is settled when you compare it with ${hasRef(r) ? 'your 311 number on 311\'s status page' : 'what you sent'} and tap "This one is mine".`;
     if (m.kind === 'rider') add('match-rider', 'ok', 'You picked this city row as yours.');
-    else if (m.kind === 'time-place' && m.strong) add('match-only-close', 'ok', `The only illegal-parking complaint the city logged within ${CITY.radiusM} m in that time, ${fmtMin(Math.abs(m.mins))} ${m.mins < 0 ? 'before' : 'after'} the report and ${m.m} m away.`);
-    else if (m.kind === 'time-place' && m.n == null) add('match-unknown', 'minor', 'Matched by time and place by an older version of the app, which did not count the other candidates.');
-    else if (m.kind === 'time-place') add('match-only-far', 'minor', `The only candidate, but logged ${m.mins != null ? fmtMin(Math.abs(m.mins)) + (m.mins < 0 ? ' before' : ' after') + ' the report' : 'at an unknown time'}${m.m != null ? ` and ${m.m} m away` : ''}.`);
+    else if (m.kind === 'time-place' && m.strong) add('match-only-close', 'minor', `The only illegal-parking complaint the city logged within ${CITY.radiusM} m in that time, ${fmtMin(Math.abs(m.mins))} ${m.mins < 0 ? 'before' : 'after'} the report and ${m.m} m away. ${settle}`);
+    else if (m.kind === 'time-place' && m.n == null) add('match-unknown', 'minor', `Matched by time and place by an older version of the app, which did not count the other candidates. ${settle}`);
+    else if (m.kind === 'time-place') add('match-only-far', 'minor', `The only candidate, but logged ${m.mins != null ? fmtMin(Math.abs(m.mins)) + (m.mins < 0 ? ' before' : ' after') + ' the report' : 'at an unknown time'}${m.m != null ? ` and ${m.m} m away` : ''}. ${settle}`);
     else add('match-none', 'major', 'No city row is matched yet.');
     if (cl && cl.src === 'rider') add('closing-rider', 'minor', "Closing time entered by the rider from 311's message; the city has not published it yet.");
     // A car there later is at odds with "the condition was corrected" (it does not prove it false: the car may have
@@ -705,12 +711,13 @@
 
   // ---------- counting: records, and every later look after a closing (still there, gone, could not tell) ----------
   function tally(reports, ctx = {}) {
-    const t = { reports: 0, sent: 0, ready: 0, waiting: 0, choose: 0, never: 0, open: 0, closed: 0, looks: { there: 0, gone: 0, unsure: 0 }, looksNoTicket: { there: 0, gone: 0, unsure: 0 } };
+    const t = { reports: 0, sent: 0, ready: 0, maybe: 0, waiting: 0, choose: 0, never: 0, open: 0, closed: 0, looks: { there: 0, gone: 0, unsure: 0 }, looksNoTicket: { there: 0, gone: 0, unsure: 0 } };
     for (const r of reports || []) {
       if (!r || r.kind === 'idling') continue; t.reports++;
       const ev = evaluate(r, ctx); if (!ev || ev.id === 'not-sent') continue;
       t.sent++;
-      if (ev.id === 'ready') t.ready++;
+      // a record-ready report whose city row was found by time and place only, not picked: counted apart
+      if (ev.id === 'ready') { if (!ev.draft && ev.match && ev.match.kind === 'time-place') t.maybe++; else t.ready++; }
       else if (ev.id === 'ambiguous') t.choose++;
       else if (ev.id === 'never-published') t.never++;
       else if (ev.id === 'open') t.open++;
@@ -729,6 +736,7 @@
     const t = tally(reports, ctx), out = [];
     if (!t.sent) return { tone: 'warn', empty: true, text: "No report has gone to 311 yet. Once one has, this page follows it: when NYPD closes it, the city's time and words appear here, and a look at the same spot afterwards shows whether the car was still there." };
     if (t.ready) out.push(`${plural(t.ready, 'report', 'reports')} closed by NYPD with no ticket in the closing, and your photo after ${t.ready === 1 ? 'the' : 'each'} closing shows a car still parked at the spot.`);
+    if (t.maybe) out.push(`${plural(t.maybe, 'possible match', 'possible matches')} (${t.maybe === 1 ? 'a city row' : 'city rows'} found by time and place, not yet picked as yours): closed by NYPD with no ticket in the closing, and your photo after ${t.maybe === 1 ? 'the' : 'each'} closing shows a car still parked at the spot.`);
     const n = t.looks.there + t.looks.gone + t.looks.unsure;
     if (n) out.push(`${plural(n, 're-check', 're-checks')} within ${AFTER.maxMin / 60} hours after a closing: ${[t.looks.there && `${t.looks.there} still there`, t.looks.gone && `${t.looks.gone} gone`, t.looks.unsure && `${t.looks.unsure} could not tell`].filter(Boolean).join(', ')}.`);
     if (t.choose) out.push(`${plural(t.choose, 'report needs', 'reports need')} you to pick its city row.`);

@@ -20,7 +20,7 @@ test('the plan: 1080 px wide, in the brief\'s order, photos side by side with th
   assert.equal(p.width, 1080); assert.ok(p.height > 1200 && p.height < 4000, `${p.height}`);
   const texts = p.ops.filter(o => o.t === 'text').map(o => o.text), all = texts.join(' ');
   const at = s => { const i = all.indexOf(s); assert.ok(i >= 0, s); return i; };
-  const order = ['TATTLETALE NYC', 'Possible match: NYPD closed', 'PLACE', 'Broadway, Manhattan', 'COMPLAINT', '311 logged it', 'unique key 61234567', 'CLOSING', 'NYPD closed it', '"The New York City Police', 'PHOTOS', 'First photo', 'Same plate read in both photos', 'STRENGTH: STRONG', 'Shows:', 'Rests on:', 'Does not show:', 'A closing time is when NYPD', 'Made on the rider\'s phone'];
+  const order = ['TATTLETALE NYC', 'Possible match: NYPD closed', 'PLACE', 'Broadway, Manhattan', 'COMPLAINT', '311 logged it', 'unique key 61234567', 'CLOSING', 'NYPD closed it', '"The New York City Police', 'PHOTOS', 'First photo', 'Same plate read in both photos', 'STRENGTH: FAIR', 'Shows:', 'Rests on:', 'Does not show:', 'A closing time is when NYPD', 'Made on the rider\'s phone'];
   for (let i = 1; i < order.length; i++) assert.ok(at(order[i - 1]) < at(order[i]), `${order[i - 1]} before ${order[i]}`);
   const imgs = p.ops.filter(o => o.t === 'img');
   assert.equal(imgs.length, 2); assert.equal(imgs[0].y, imgs[1].y, 'side by side'); assert.ok(imgs[1].x > imgs[0].x + imgs[0].w);
@@ -51,11 +51,11 @@ test('text for the share sheet: the same facts, the city key to look it up, no p
   assert.doesNotMatch(t, /at odds|gone when police came|moved along/i);
   assert.ok(lines.includes('Place: Broadway, Manhattan, between Spring St and Broome St'));
   assert.ok(lines.some(l => /^Look it up: NYC Open Data, 311 Service Requests, unique key 61234567/.test(l)));
-  assert.ok(lines.includes('Strength: strong.'));
+  assert.ok(lines.some(l => l.startsWith('Strength: fair (The only illegal-parking complaint') && /tap "This one is mine"\)\.$/.test(l)), 'a possible match: fair, and what would settle it');
   assert.ok(lines.some(l => l.startsWith('Does not show: whether or when an officer came')));
   assert.doesNotMatch(t, /TST1234|311-12345678|40\.72/);
   const weak = T.textLines(facts({ clock: null, plate: '' }, { reads: { first: reads.first, second: { plate: '', sure: false } } }));
-  assert.match(weak, /Strength: weak \(The plate could not be read in the second photo; The phone's clock was not checked against a server when the photo was taken\)\./);
+  assert.match(weak, /Strength: weak \(The only illegal-parking complaint .+ tap "This one is mine"; The plate could not be read in the second photo; The phone's clock was not checked against a server when the photo was taken\)\./);
   assert.equal(T.textLines(null), '');
 });
 
