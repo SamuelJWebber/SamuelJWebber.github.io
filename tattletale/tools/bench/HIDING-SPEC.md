@@ -174,3 +174,61 @@ held-out figure was seen. Departures, all made before any held-out figure existe
 10. **The values before 2026-12-15** were scored on the held-out labels from the wide-open run's boxes (its whole
    picture and 640 px passes, floor 0.3, today's margins), not from a run of their own. This is the only second
    score; the final values were scored once, from their own run.
+
+## Faces and plates, third measurement (2026-12-15): boxes of impossible size
+Written and committed alone at about 13:25 New York time, before any figure of this third measurement exists.
+
+### Why
+The second measurement's held-out result came with a cost the tuning photos had not shown: the median picture 12.0%
+covered (cap 8%), 9 of 30 pictures more than half covered, three pictures with no person in them covered entirely.
+After that result was reported, the recorded boxes of those 30 photos were looked at (2026-12-15, about 13:15). What
+was seen, and it is the only thing known when this is written:
+- it is not the merge rule: with no merging at all the same pictures stay 50 to 92% covered (on the tuning photos,
+  joining covers only above an overlap of 0.3 moves the median from 7.0% to 6.2% and the worst picture from 33% to
+  16%, the same faces hidden);
+- it is a few boxes of impossible size: "faces" about 920 x 800 px in a 1280 x 1877 picture from the whole-picture
+  pass (scores 0.43 to 0.70); "faces" about 290 x 350 px, each filling its 320 px enlarged tile (scores 0.30 to
+  0.40); one "plate" 752 x 733 px, square, score 0.78.
+No rule below has been scored on anything yet.
+
+### Sets
+- **Development:** the 26 tuning photos (97 labelled faces) and the 30 photos held out in the second measurement
+  (93 labelled faces). Those 30 are no longer held out: their boxes have been looked at. Every later figure on them
+  is "seen on the data, tuned on". For plates: the 222 OpenALPR photos and their recorded boxes of 2026-12-10.
+- **Held out:** 30 other Commons street photos fetched 2026-12-15 13:17 New York time, by search rank (at most five
+  per search), before any detector ran on them; none is in an earlier set; they stay outside this repository with
+  their source list. Labelled by a rater who builds nothing, by the label rules of the second measurement, before
+  the final values are run on them; then scored once with the final values and reported whatever it is.
+
+### What may be tuned, on the development photos and the plate boxes only
+A box is dropped before it is grown and drawn when its size is not one a face or a plate can have there:
+- (a) **a face box from the enlarged pass** whose longer side is more than a share `s` of the tile's side (320 px in
+  the picture): `s` in {0.4, 0.5, 0.6, 0.75}. (That pass exists to enlarge small faces; a face that fills its tile
+  is also read by the other passes.)
+- (b) **a very large face box from the other passes**: longer side more than a share `g` of the picture's shorter
+  side, kept only when its score is at least `q`: `g` in {0.25, 0.35, 0.5}, `q` in {0.6, 0.8, never kept}.
+- (c) **a plate box that is both large and too tall for a plate**: area more than a share `a` of the picture and
+  height more than `t` times its width: `a` in {0.03, 0.06}, `t` in {0.8, 0.9}.
+- (d) **the merge rule**: covers joined when they overlap at all (today), or only above an overlap (IoU) of 0.3.
+That is 4 x 9 x 4 x 2 = 288 settings, plus today's values (none of the rules). A box the plate reader itself read
+(`readBoxes`) is never dropped. Nothing else changes: floors, margins, passes and tiles stay as the second
+measurement left them.
+
+### The choice
+Among the settings that (1) leave no labelled development face visible that today's values hide (today: 1 of 97 and
+1 of 93 left visible) and (2) leave every one of the 222 labelled plates fully inside the plate covers alone, as
+today: the one with the fewest development pictures (of 56) more than 25% covered; then the lowest mean share of a
+picture covered over the 56; then, on a tie, the setting that drops the fewest boxes (the largest `s`, `g`, `a`, `t`
+and the lowest `q`), merge rule as today before the other. If no setting passes (1) and (2), nothing changes.
+
+### Reported
+Development (marked "tuned on"): for today's values and the chosen ones, faces left visible on each set, plates
+hidden of 222, pictures more than 25% and more than 50% covered, median and mean share covered; what each rule
+alone buys. Held out, least flattering first: faces left visible (k of n, 95% Wilson interval, by mark; the larger
+of the script's count and the rater's look through the covered pictures), pictures more than 25% and more than
+50% covered, median and mean share covered.
+
+### What it cannot show
+A rate for phone photos, night, rain or New York streets; whether a real face of impossible size (a person a hand's
+width from the lens) is ever dropped: no development photo holds one, so rule (b) is judged only by what it does
+not lose here. The rider's own look before sharing stays the last check.
