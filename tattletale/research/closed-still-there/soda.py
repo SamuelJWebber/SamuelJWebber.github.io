@@ -5,11 +5,19 @@ usage:  python soda.py WORKDIR rows [AFTER_KEY]   one page of W12 rows (50,000),
         python soda.py WORKDIR years [YEAR]       S5/S15 grouped by year (one year if YEAR is given)
         python soda.py WORKDIR texts [YEAR]       S8 month x exact closing text (one year if YEAR is given)
         python soda.py WORKDIR doi                S21 DOI check on 2020-01-01 to 2022-08-30
+        python soda.py WORKDIR count [NAME]       W12: rows, closed rows, lowest and highest key (is paging complete?)
+        python soda.py WORKDIR check              W12 by descriptor, counted by the server (a second way for S1, S15)
 
 Rules it enforces: only data.cityofnewyork.us, plain GET, User-Agent "tattletale-nyc", no token; at least 4 s between
 requests (also across runs); at most 60 requests in WORKDIR/requests.log; a STOP file after the first 403 or 429; a
 503 is retried once after 60 s. Every request is logged: time, number, status, bytes, URL. Bodies stream to
 WORKDIR/raw/NN-name.(csv|json).
+
+Added 2026-12-15, before the first request of that day: a body that is cut short (time-out, dropped connection, or a
+CSV that does not end in a line break) is not a page. Its file is renamed NN-name.csv.partial, which analyze.py does
+not read, the caller gets status 0, and it is retried once after 60 s like a 503. As found, such a body was logged as
+200 and rows-all took the short page for the last one: that is how the download of 2026-12-10 ended at its 7th
+request without an error. Also added: the commands count and check.
 """
 import os
 import sys
@@ -91,6 +99,20 @@ def doi_url():
     return url_for('json', {'$select': sel, '$where': where(WD), '$group': 'g', '$limit': 10})
 
 
+def count_url():
+    return url_for('json', {'$select': 'count(*) as n,count(closed_date) as nc,min(unique_key) as kmin,'
+                                       'max(unique_key) as kmax', '$where': where(W12), '$limit': 10})
+
+
+def check_url():
+    s = lambda cond: f"sum(case({cond},1,true,0))"
+    sel = (f"{DESC} as d,count(*) as n,count(closed_date) as nc,{s(SECS + '<0')} as neg,{s(SECS + '<60')} as u1,"
+           f"{s(SECS + '<120')} as u2,{s(SECS + '<300')} as u5,{s(SECS + '>=10800')} as o3h,"
+           f"{s('date_extract_ss(closed_date)=0')} as cs0,{s('date_extract_ss(created_date)=0')} as ks0,"
+           + s(_U + " like '%RESPONDED TO THE COMPLAINT%'") + " as vis")
+    return url_for('json', {'$select': sel, '$where': where(W12), '$group': 'd', '$limit': 50})
+
+
 def get(workdir, name, url):
     """One logged GET. Returns (status, bytes, path). Refuses past the cap, after a STOP, or off the domain."""
     assert url.startswith(BASE), url
@@ -125,19 +147,29 @@ def get(workdir, name, url):
         open(path, 'wb').write(body)
     except Exception as e:  # network error: logged, counts against the cap
         err = repr(e)[:200]
+    if not err and status == 200 and path.endswith('.csv'):
+        with open(path, 'rb') as f:
+            f.seek(0, os.SEEK_END)
+            if f.tell():
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) != b'\n':
+                    err = 'body does not end in a line break'
+    if err and os.path.exists(path):  # cut short: not a page
+        os.replace(path, path + '.partial')
+        path += '.partial'
     open(last, 'w').write(str(time.time()))
     with open(log, 'a', encoding='utf-8', newline='\n') as f:
         f.write(f"{t0}\t{nn}\t{status}\t{size}\t{url}{chr(9) + 'ERR ' + err if err else ''}\n")
     if status in (403, 429):
         open(stop, 'w', encoding='utf-8').write(f'{status} at {t0} on request {nn}\n')
     print(f'{nn} {status} {size} bytes -> {os.path.basename(path)} {err}', flush=True)
-    return status, size, path
+    return (0 if err else status), size, path
 
 
 def polite(workdir, name, url):
-    """get(), and one retry after 60 s on a 503."""
+    """get(), and one retry after 60 s on a 503 or on a body that was cut short (status 0)."""
     st, size, path = get(workdir, name, url)
-    if st == 503:
+    if st in (503, 0):
         time.sleep(60)
         st, size, path = get(workdir, name + '-retry', url)
     return st, size, path
@@ -170,8 +202,12 @@ def main():
         polite(workdir, f"texts{'-' + arg if arg else ''}", texts_url(int(arg) if arg else None))
     elif cmd == 'doi':
         polite(workdir, 'doi', doi_url())
+    elif cmd == 'count':
+        polite(workdir, arg or 'count', count_url())
+    elif cmd == 'check':
+        polite(workdir, 'check', check_url())
     elif cmd == 'show':
-        for u in (rows_url('0'), years_url(), texts_url(), doi_url()):
+        for u in (rows_url('0'), years_url(), texts_url(), doi_url(), count_url(), check_url()):
             print(len(u), u[:300], '...')
     else:
         sys.exit(__doc__)
