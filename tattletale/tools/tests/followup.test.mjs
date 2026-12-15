@@ -157,6 +157,10 @@ test('a closing is shown in the city\'s words, short and quoted; the app\'s labe
   }
   // each standard wording has a short form drawn from it; anything else is quoted from its own first sentence
   assert.equal(F.closingPhrase('Ticketed', WORDS.summons), 'police issued a summons');
+  // the longer wording the city used on 2026-12-12 (seen live): the same short form, and the record keeps every word
+  const long = readyReport({}, { resolution_description: WORDS.goneLong }), el = ev(long, 27);
+  assert.equal(el.id, 'ready'); assert.match(el.headline, /as "no violation observed on arrival"\./);
+  assert.equal(F.recordFacts(long, el, {}).words, `"${WORDS.goneLong}"`);
   assert.equal(F.closingPhrase('Sent to another agency', WORDS.agency), "not under NYPD's jurisdiction");
   assert.equal(F.closingPhrase('Reviewed, no details', WORDS.reviewed), 'reviewed your complaint and provided additional information below');
   assert.equal(F.closingPhrase('Other', 'The New York City Police Department responded to the complaint and found the vehicle was an authorized vehicle with a valid placard on the dashboard. Thank you.'), 'found the vehicle was an authorized vehicle with a valid placard on…');
