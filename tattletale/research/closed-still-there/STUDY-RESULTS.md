@@ -13,8 +13,8 @@ to 2026-11-30. "The eight" are the kinds of complaint the app files. Shares are 
 1. **Closings within minutes are rare.** The eight: under 1 minute 0.25% (1,390 of 558,410), under 2 minutes 0.75%
    (4,178), under 5 minutes 2.1% (11,684). Hydrant 0.48% under 5 minutes (844 of 175,146), bike lane 1.6% (312 of
    19,883), sidewalk 8.7% (7,879 of 90,691). 27.7% (154,672) took 3 hours or more; the middle one took 88 minutes.
-2. **Two thirds of the fast ones are at police station houses**: within 100 m of the seven listed, 23.5% under 5
-   minutes (7,633 of 32,451); elsewhere 0.77% (4,029 of 522,635), or 0.68% without the 77 busiest places.
+2. **Two thirds of those under 5 minutes (7,633 of 11,684) are within 100 m of seven police station houses**:
+   23.5% of closings there (of 32,451); elsewhere 0.77% (4,029 of 522,635), 0.68% without the 77 busiest places.
 3. **"Police responded" entered within 2 minutes of logging, away from station houses: 0.19%** (970 of 514,327;
    under 1 minute 285, under 5 minutes 3,782), in 71 of 77 precincts. It cannot show that nobody came.
 4. **Results are entered in batches.** One precinct, within 60 seconds: at 10 or more places 12 times, at 5 or more
@@ -45,6 +45,20 @@ server's own count of the window, before and after the download (629,843 complai
 and in the rows); every descriptor's counts against one grouped request; the closing codes against the exact texts
 coded here; the 2026 rows against the server's bands. No difference in any of them.
 
+## Against earlier work (S21, S22)
+- **DOI 2024, Tables 12 and 13.** On 2020-01-01 to 2022-08-30 this table gives 2.9% closed in 5 minutes or less
+  (22,147 of 775,269), 6.7% in 10 (51,886) and 17.1% in 20 (132,344). The report's rows (2.1, 5.6, 15.3) are
+  nearer these running totals (3.6 points apart in all) than the separate bands 2.9, 3.8, 10.4 (7.4 points). Read
+  as running totals, the three rows cannot be added, and "nearly a quarter in 20 minutes or less" is not what
+  this table gives. For placards (Table 13) the two readings are equally far, 6.1 points each. All of this takes
+  "N minutes or less" as up to N:00; taken as whole minutes the totals are 3.6%, 7.6% and 18.2%, and the running
+  totals are again the nearer. The report's window began 2019-06-16, which this table does not hold, so the check
+  is not like for like.
+- **Streetsblog 2021** reported blocked-bike-lane closings in under 5 minutes rising from 1% to 6% between 2016
+  and 2021. This table: 4.5% in 2020 (373 of 8,255), 6.2% in 2021 (822 of 13,362), then 1.1% in 2025 and 1.6% in
+  2026. The 78th Precinct, which the article put at 16% for its own set of complaint kinds, has 2.5% in this
+  window (300 of 11,949, the eight).
+
 ## Readings and Deviations
 - Reading 1, Reading 2 (2026-12-10, dated by a file time, committed 2026-12-15 before any table): choices the spec
   left open; table S23 added. Reading 3 (2026-12-15, before the code ran on a real row): nine points, in the spec.
@@ -55,7 +69,7 @@ coded here; the 2026 rows against the server's bands. No difference in any of th
   end; the checks. Effect: the tables the server counts (S5, S8, S9 by year, S15 by year, S21, S22) were seen about
   fifteen minutes before the row tables were computed. What changed in `analyze.py` in between, all in the commit
   history: the "shows / cannot show" notes, the checks section, less memory. No rule of a table and no figure:
-  the self-test on hand-made rows gave the same 75 answers before and after.
+  every check the self-test held before still passed after.
 - **Deviation 3** (2026-12-15 14:07, before any row was fetched): the rows were fetched one month of logging at a
   time, not paged across the year. Reason: the year-wide page (request 06) got no byte in 300 seconds. Same rows,
   same limits; the total equals the server's count.
@@ -69,8 +83,12 @@ coded here; the 2026 rows against the server's bands. No difference in any of th
   were not rewritten after seeing this; S8's table of exact texts lets a reader regroup them.
 
 ## Scripts
-`soda.py` (the requests; `selftest_soda.py`, no network), `analyze.py` (the tables; `selftest.py`, sixteen hand-made
-rows, 75 checks), `second_way.py`. Both self-tests pass: fixture-proven. Raw rows are not in this repository.
+`soda.py` (the requests; `selftest_soda.py`, no network), `analyze.py` (the tables; `selftest.py`, seventeen
+hand-made rows whose answers were worked out by hand, 76 checks), `second_way.py`. Both self-tests pass:
+fixture-proven. Sixteen deliberate breakages of `analyze.py` (a threshold, a window, a radius, a code order, one at
+a time) each make `selftest.py` fail; two of them, the 100 m station radius and the 150 m search radius, did not
+until a row was moved and a row was added on 2026-12-15 after the tables were computed (the analysis itself was
+not changed by that). Raw rows are not in this repository.
 To reproduce: `python soda.py WORKDIR count count-before`, `check`, `years`, `texts`, `doi`, `rows-months`,
 `count count-after`; then `python analyze.py WORKDIR ../../geo/station-houses.json`.
 

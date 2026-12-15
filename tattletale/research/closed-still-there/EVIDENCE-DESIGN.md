@@ -133,7 +133,9 @@ change is proposed.
    precincts with the highest shares (114th 13.4%, 108th 12.9%, 94th 11.1%) are the three whose station houses hold
    most of the fast closings (3,007, 2,729 and 1,370 under 5 minutes within 100 m of them, against 3,083, 2,858
    and 1,445 in the whole precinct). *Proposal:* leave the listed station houses out of this sentence too, as the
-   Stats page does, and say so in it. As it stands the record quotes a precinct figure that is mostly one address.
+   Stats page does, and say so in it. In those precincts the figure for the eight together is mostly one address.
+   The sentence is per descriptor, and S3 and S10 do not split by descriptor, so how far this holds for each
+   descriptor is unverified.
 3. **"Within 5 minutes" in `lib/report.js`** (`MINS_SQL` compares clock minutes and drops the seconds). Not in the
    spec, looked at afterwards on the same rows: the app's rule counts 10,659 of the eight's closings; exact seconds
    give 11,684 (S1). It never counts one that took 5 minutes or more, and misses 1,025 (8.8%) that took less.
