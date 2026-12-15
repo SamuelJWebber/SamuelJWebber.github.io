@@ -309,7 +309,7 @@ try {
       const t = await panelText(page, 'fuW');
       assert.match(t, /Sent 3 hours ago\. The city publishes complaints once a day, about a day behind, so it cannot be there before \w{3} \w{3} \d+, \d+:\d\d [AP]M\. Open My reports after that and the app looks it up\./);
       assert.equal(await page.locator('[data-fu="check"][data-id="fuW"]').count(), 0, 'no look-up before the city can have it');
-      assert.match(t, /NYPD often closes a complaint within hours, but the city's data shows the closing about a day later/);
+      assert.match(t, /The city's data shows NYPD's closing about a day later\. A photo, or "It's gone", from this spot now counts if it turns out to be after the closing and within 3 hours of it; one before the closing makes no record by itself\. Of NYPD's closings with no ticket, 35% were entered within an hour of 311 logging the complaint, 57% within 2 hours and 69% within 3 \(complaints logged December 2025 to November 2026\)\./);
       // the look buttons come straight after the sentences, before anything else
       assert.ok(await page.evaluate(() => { const p = document.querySelector('[data-fu-panel="fuW"]'), l = p.querySelector('ul.checks'), b = p.querySelector('[data-fu="photo"]'); return !!(l.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) && l.nextElementSibling.contains(b); }), 'photo button right after the lines');
       await shot(page, 'wait-20h', card('fuW'));
