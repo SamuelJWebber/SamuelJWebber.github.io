@@ -457,9 +457,9 @@ function sentBefore(plate, id) { if (!plate) return null; const now = Date.now()
 // Messages opens only from a tap the browser still counts as the rider's (about 5 s in Chrome): after that, the
 // check screen's own button opens it instead of a text that never appeared
 const tapStillCounts = () => !navigator.userActivation || navigator.userActivation.isActive;
-// A tap waits up to this long (the burst included) for what it lacks that more looking can bring: the second frame
-// that agrees on the plate already read, or a fresh GPS fix after the page was away. Nothing else changes: the plate
-// must still be sure and the place sure.
+// A tap waits up to this long (the burst included) for what it lacks that more looking can bring: a read of the same
+// plate after the photo, sure (the second frame that agrees), or a fresh GPS fix after the page was away. Nothing else
+// changes: the plate must still be sure and the place sure.
 const TAP_WAIT_MS = 1800;
 let tapBusy = false;
 async function onViolationTap(vkey, btn) {
@@ -473,20 +473,30 @@ async function tapReport(vkey) {
   if (!cam.on) { startLocation(); const ok = await startCamera(); if (!ok) { toast('Camera is off. Pick a photo instead, or allow the camera in your browser settings.'); return; } await sleep(600); }
   const lp0 = livePlate();
   const { best: frame, rest } = await sharpFrame();
+  const shotAt = Date.now();
   // only the plate already read before the photo may be confirmed after it, so the photo shows the car that was read
   const plateNow = () => { const l = livePlate(); return l && lp0 && l.plate === lp0.plate ? l : null; };
-  const plateHope = () => !!lp0 && lp0.unsure && !lp0.rivals && !lp0.small && ocr.full;
+  // A one tap needs that plate read again after the photo, and sure. A read from before it may be the car before:
+  // it stays on screen up to 3 s while the phone swings to the next car (smeared frames are skipped, not counted).
+  const sureNow = () => { const l = plateNow(); return !!l && !l.unsure && l.ts > shotAt; };
+  const plateHope = () => !!lp0 && !lp0.rivals && !lp0.small && ocr.full;
   const placeOK = () => !!liveGate()?.ok;
-  while (Date.now() - t0 < TAP_WAIT_MS && !settings.review && isPhone() && !(plateNow() && !plateNow().unsure && placeOK())
-    && ((plateNow() && !plateNow().unsure) || plateHope()) && (placeOK() || fixComing())) await sleep(80);
+  while (Date.now() - t0 < TAP_WAIT_MS && !settings.review && isPhone() && !(sureNow() && placeOK())
+    && (sureNow() || plateHope()) && (placeOK() || fixComing())) await sleep(80);
   const lp = plateNow() || lp0, fix = liveFix();
   let c = canvasFrom(frame, 1920);
   lastShot = { canvas: c, box: null, full: frame };
   const r = newReport(vkey, { place: here.place, lat: fix?.lat ?? here.lat, lon: fix?.lon ?? here.lon, plate: lp?.plate, state: lp?.state || 'NY', thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7), fix });
   r.plateUnsure = !!lp?.unsure; if (lp?.rivals) r.plateNote = 'rivals'; else if (lp && !ocr.full) r.plateNote = 'partial'; else if (lp?.small) r.plateNote = 'small';
-  if (lp) r._read = { plate: lp.plate, score: +lp.score.toFixed(2), agree: lp.agree, unsure: lp.unsure, via: 'live', waitedMs: Date.now() - t0 };
+  if (lp) r._read = { plate: lp.plate, score: +lp.score.toFixed(2), agree: lp.agree, unsure: lp.unsure, via: 'live', waitedMs: Date.now() - t0, after: sureNow() };
   const gate = TTReport.sendGate(r, TTReport.fixOf(r), Date.now());
-  const ready = r.street && r.plate && !r.plateUnsure && gate.ok && isPhone() && !settings.review && !sentBefore(r.plate, r.id);
+  const others = !!r.street && gate.ok && isPhone() && !settings.review && !sentBefore(r.plate, r.id);
+  // a sure plate not read again after the photo, when nothing else stops the tap: the photo is read instead (below)
+  const stale = !!r.plate && !r.plateUnsure && !sureNow() && others;
+  if (stale) r.plateUnsure = true;
+  // why this tap did not open the text in one go, for the check screen's first line (stopLine)
+  r._stop = !lp ? 'none' : stale ? 'stale' : lp.unsure ? 'unsure' : '';
+  const ready = !!r.plate && !r.plateUnsure && others;
   if (ready) {
     await within(keepPhoto(r, c), Math.max(800, 4200 - (Date.now() - t0)));
     if (tapStillCounts()) {
@@ -610,8 +620,8 @@ function showSentBar(r) {
   // 311 may answer the text with "please use the website": the same report goes there, no second one is made
   $('#sent-web').onclick = async () => {
     const l = store.get(r.id) || r; bar.remove();
-    await copyText(webDescription(l)); l.status = 'opened'; l.channel = 'web'; l.sentAt = new Date().toISOString(); store.save(l);
-    showWebSteps(l, 'report');
+    const copied = await copyQuiet(webDescription(l)); l.status = 'opened'; l.channel = 'web'; l.sentAt = new Date().toISOString(); store.save(l);
+    showWebSteps(l, 'report', copied);
   };
 }
 
@@ -781,6 +791,8 @@ function stopLine(r) {
   if (r._reading) why.push('Reading the plate…');
   else if (!r.plate) why.push('No plate read: type it below, or send without it.');
   else if (r.plateUnsure) why.push('The plate is not sure: check it against the photo.');
+  // the tap stopped for the plate and the photo's own read settled it: say so, rather than "nothing to fix"
+  else if (r._stop && !r.plateTouched) why.push(`${{ none: 'The camera had not read the plate before the tap', unsure: 'The camera was not sure of the plate', stale: 'The plate was not read again after the photo' }[r._stop]}. The photo reads ${r.plate}: check it against the photo.`);
   if (!r.street) why.push(r._locating ? 'Finding the block…' : 'No block: type the address.');
   else if (r.locSource === 'signs') why.push('The block was read from street signs: check it.');
   else if (r.locSource && !r.locEdited) why.push(...gateOf(r).warn);
@@ -866,32 +878,40 @@ document.addEventListener('click', async e => {
   if (act === 'web') {
     if (!draft.street) { toast('Add the address first.'); return; }
     recaption(draft);
-    noteTruth(draft); await copyText(webDescription(draft)); draft.status = 'opened'; draft.channel = 'web'; draft.sentAt = new Date().toISOString(); store.save(clean(draft));
-    showWebSteps(draft);
+    noteTruth(draft); const copied = await copyQuiet(webDescription(draft)); draft.status = 'opened'; draft.channel = 'web'; draft.sentAt = new Date().toISOString(); store.save(clean(draft));
+    showWebSteps(draft, 'log', copied);
   }
   if (act === 'save') { recaption(draft); noteTruth(draft); draft.status = 'logged'; store.save(clean(draft)); const q = qCtx && qCtx.id === draft.id; draft = null; toast('Saved to My reports'); if (q) queueAdvance('skip'); else go('log'); }
 });
 // a bad read the rider then corrected: the plate they typed is what the picture really shows
 function noteTruth(d) { if (d && d._missId && d.plateTouched && d.plate) misses.setTruth(d._missId, d.plate, d.plateState).catch(() => {}); }
-function clean(r) { const { _reading, _noPlate, _locating, _pick, _ai, _res, _read, _missId, _late, aiFirst, aiAltBy, plateTouched, plateUnsure, fromPhoto, aiCands, aiNote, aiAltPlate, locEdited, ...rest } = r; return rest; }
+function clean(r) { const { _reading, _noPlate, _locating, _pick, _ai, _res, _read, _missId, _late, _stop, aiFirst, aiAltBy, plateTouched, plateUnsure, fromPhoto, aiCands, aiNote, aiAltPlate, locEdited, ...rest } = r; return rest; }
 // the address for 311's address search: a corner, or a house number and street, never "between" (TTReport.where says that)
 const webAddress = r => r.where === 'intersection' ? where(r) : `${r.houseNumber ? r.houseNumber + ' ' : ''}${TTReport.streetName(r.street)}, ${titleCase(r.borough)}`;
-function showWebSteps(r, back = 'log') {
+// the description on the clipboard, quietly: the steps below say whether it worked (copyText's own box would be
+// replaced by them at once)
+async function copyQuiet(text) { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } }
+// In the order the rider does it: save the photo here, open the form, fill it in, come back and say it went.
+function showWebSteps(r, back = 'log', copied = true) {
   const v = VMAP[r.violation];
   $('#modal-root').innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="311 website steps"><div class="card">
     <h2>File on the 311 website</h2>
-    <p class="small">The description is copied. On 311's form:</p>
+    <p class="small">${copied ? 'The description is copied.' : 'Copy the description first: press and hold it below, then Copy.'}${r.photoKept ? ' Save the photo here first, so the form can attach it, then open the form.' : ''}</p>
+    ${copied ? '' : `<textarea id="web-desc" class="small" readonly rows="4" style="width:100%">${esc(webDescription(r))}</textarea>`}
+    <div class="row">${r.photoKept ? '<button class="btn" type="button" id="web-photo">1. Save photo</button>' : ''}<a class="btn primary" href="${LINK_311}" target="_blank" rel="noopener" id="open-311">${r.photoKept ? '2. ' : ''}Open 311 form</a></div>
+    <p class="small" style="margin:0">On 311's form:</p>
     <ol class="small" style="margin:0;padding-left:20px;display:grid;gap:4px">
       <li>Problem Detail: <b>${esc(v.detail)}</b></li>
       ${r.violation === 'permit' ? '<li>If 311 asks what the car was doing, pick it</li>' : ''}
       <li>Date/Time Observed: use the calendar, ${esc(fmtShort(r.observedAt))}</li>
       <li>Description: paste</li>
       <li>Address: tap the search icon, type <b>${esc(webAddress(r))}</b>, pick the match</li>
-      ${r.photoKept ? '<li>Attach the photo: tap Save photo here first, then add it on the form</li>' : ''}
+      ${r.photoKept ? '<li>Attach the photo you saved</li>' : ''}
       <li>Stay anonymous or add your email to get the result</li>
-      <li>Submit, then add the 311 number in My reports</li>
+      <li>Submit, then come back here</li>
     </ol>
-    <div class="row"><a class="btn primary" href="${LINK_311}" target="_blank" rel="noopener" id="open-311">Open 311 form</a>${r.photoKept ? '<button class="btn" type="button" id="web-photo">Save photo</button>' : ''}<button class="btn" type="button" id="web-done">I submitted it</button><button class="btn" type="button" id="web-close">Not yet</button></div>
+    <div class="row"><button class="btn" type="button" id="web-done">I submitted it</button><button class="btn" type="button" id="web-close">Not yet</button></div>
+    <p class="small muted" style="margin:0">311's number for it goes in My reports.</p>
   </div></div>`;
   $('#web-photo') && ($('#web-photo').onclick = () => savePhoto(r.id, photoName(r)));
   const close = sent => { if (sent) { const l = store.get(r.id); if (l) store.save(TTReport.confirmSent(l)); } $('#modal-root').innerHTML = ''; draft = null; go(back); };
@@ -1326,9 +1346,9 @@ function editorHTML(r) {
     <div class="grid2"><label class="f" for="e-ref">${r.kind === 'idling' ? 'DEP complaint #' : '311 number'}<input id="e-ref" class="mono" value="${esc(r.ref || '')}"${r.kind === 'idling' ? '' : ' placeholder="311-12345678"'} autocomplete="off"></label>
     <label class="f" for="e-out">What happened<select id="e-out">${outs.map(o => `<option${(r.outcome || 'Waiting') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label></div>
     <label class="f" for="e-notes">Notes${r.kind === 'idling' ? ' (summons #, reward amount)' : ''}<input id="e-notes" value="${esc(r.notes || '')}"></label>
-    ${r.status === 'opened' ? `<div class="notice warn small">${r.channel === 'web' ? 'The 311 website was opened' : 'Messages was opened'} ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}, but the app can't see whether you pressed ${r.channel === 'web' ? 'Submit' : 'Send'}. Paste the 311 number, or tap "I sent it".</div>` : ''}
+    ${r.status === 'opened' ? `<div class="notice warn small">${r.channel === 'web' ? 'The 311 website was opened' : 'Messages was opened'} ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}, but the app can't see whether you pressed ${r.channel === 'web' ? 'Submit' : 'Send'}. Paste the 311 number, or tap "I sent it" or "I didn't send it".</div>` : ''}
     ${TTFollowUI.panelHTML(r)}
-    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Edit and resend</button>` : ''}<a class="btn small" href="https://portal.311.nyc.gov/check-status/" target="_blank" rel="noopener">Check status on 311</a><button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
+    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button><button class="btn small" type="button" data-log="unsent" data-id="${esc(r.id)}">I didn't send it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Edit and resend</button>` : ''}<a class="btn small" href="https://portal.311.nyc.gov/check-status/" target="_blank" rel="noopener">Check status on 311</a><button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
   </div>`;
 }
 document.addEventListener('click', e => {
@@ -1343,6 +1363,8 @@ document.addEventListener('click', e => {
     store.save(r); openId = null; toast('Saved'); renderLog();
   }
   if (b.dataset.log === 'sent') { store.save(TTReport.confirmSent(r)); toast('Marked as sent'); renderLog(); }
+  // as the bar's "I didn't send it": kept with its photo, as saved only, and no longer followed in the city's data
+  if (b.dataset.log === 'unsent') { r.status = 'logged'; delete r.sentAt; store.save(r); toast('Kept in My reports as saved, not sent'); renderLog(); }
   if (b.dataset.log === 'photo') savePhoto(r.id, photoName(r));
   if (b.dataset.log === 'resend') { draft = r; draft.locEdited = true; lastShot = null; go('result'); }
   if (b.dataset.log === 'del') { if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete'; return; } store.remove(r.id); openId = null; renderLog(); }
