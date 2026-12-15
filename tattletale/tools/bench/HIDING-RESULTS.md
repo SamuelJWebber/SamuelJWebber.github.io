@@ -33,8 +33,16 @@ Scored in Node from the wide-open boxes already recorded; the covers the app shi
 - Rule 1 alone hides one more (a taxi driver behind his windshield, at any floor from 0.2 down). The other three
   stay visible at every floor: for a driver behind a food truck's windshield and a driver seen through a side
   window the detector gives no box at all there, and the dim face behind a shop window has no plate under it, so
-  no glass region. A lower floor is not enough; rules 2 to 4 (an enlarged pass, a tone change, the band that needs
-  no detector) are not scored: 2 and 3 are not written, and 4 needs the reader's box, which the recorded runs lack.
+  no glass region. A lower floor is not enough.
+- Rule 4, the band over where heads sit (with rule 1), scored the same way at 15:18, the reader's box stood in for
+  by the detector's plate boxes scoring 0.5 or more (the recorded runs hold no reader box): 3 of 8 left at both
+  band sizes tried (2.5 to 4.5 plate widths above the plate, 5 wide; and 1.5 to 5 above, 6 wide), the same three;
+  pictures more than 25% covered 4 -> 5 and 4 -> 8, mean share 7.9% -> 9.2% and 10.3% (this baseline counts the
+  stand-in plate boxes as covered too). The three faces it cannot reach are not above a plate seen head on: a
+  driver behind a food truck's windshield (no plate found under him), a face behind a shop window (no car), a
+  driver seen through a side window. **So neither cheap rule fixes the misses seen so far**; rules 2 and 3 (an
+  enlarged pass and a tone change inside the glass) are not written. The held-out set (35 photos, being labelled)
+  is the measurement that decides; nothing is shipped from this section.
 
 ## Faces and plates, third measurement (2026-12-15): boxes of impossible size
 By `HIDING-SPEC.md`, "Faces and plates, third measurement"; the rules were committed (d362da3, 13:19 New York time)
