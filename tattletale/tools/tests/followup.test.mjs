@@ -181,12 +181,17 @@ test('a closing is shown in the city\'s words, quoted word for word; the app\'s 
   assert.match(text(ev(none, 27)), /after 311 logged it, with no closing words\./);
 });
 
-test('the warning before sharing: the measured misses in plain words, from one constant', () => {
+test('the warning before sharing: no more than was measured, in plain words, from one constant', () => {
   const w = F.hidingWarning();
-  assert.deepEqual(w, ['The app misses some faces, and it can miss a plate.', 'On 26 street photos it left 5 of about 83 faces partly visible: faces in profile, faces half behind another person, and a driver behind a windshield.', 'It covered all 67 plates in test photos taken in daylight. Dark or rainy photos were never tested.']);
-  // a later measurement changes one line
-  const later = F.hidingWarning({ ...F.HIDING, facesLeft: 9, faces: 150, photos: 60, platesHidden: 140, plates: 142 });
-  assert.match(later[1], /^On 60 street photos it left 9 of about 150 faces partly visible/); assert.match(later[2], /^It covered 140 of 142 plates/);
+  assert.deepEqual(w, ['The app misses some faces, and it can miss a plate.',
+    'On 30 street photos it had never seen, counted by someone who did not build it, it left 1 of 93 faces at least partly visible (a dim face behind a shop window). Its covers also black out a lot: over 12% of the picture in half of them.',
+    'It covered all 67 plates in daylight test photos where the plate was the main subject, the photos its plate detector was chosen on. Dark or rainy photos, and phone photos, were never measured.']);
+  // the plate line says what HIDING-RESULTS.md says weakens it; the old figure (5 of about 83, old settings) is gone
+  assert.doesNotMatch(w.join(' '), /83|about \d+ faces|plates in test photos taken in daylight/);
+  // a later measurement changes the numbers only, and reads right for several faces and for photos the app had seen
+  const later = F.hidingWarning({ ...F.HIDING, faces: { ...F.HIDING.faces, left: 4, of: 150, photos: 60, unseen: false, outsider: false, missed: 'faces in profile and a driver behind a windshield', blackMedianPct: 0 }, plates: { ...F.HIDING.plates, hidden: 140, of: 142, chosenOn: false } });
+  assert.equal(later[1], 'On 60 street photos, it left 4 of 150 faces at least partly visible (faces in profile and a driver behind a windshield).');
+  assert.equal(later[2], 'It covered 140 of 142 plates in daylight test photos where the plate was the main subject. Dark or rainy photos, and phone photos, were never measured.');
   assert.equal(F.TICK, 'I looked at both pictures: no plate and no face shows');
 });
 

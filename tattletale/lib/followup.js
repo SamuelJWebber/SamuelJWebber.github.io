@@ -576,16 +576,29 @@
   // how a photo the app could not check went in, for the record's lines: 'cover' | 'noplate' | ''
   const handOf = g => (g && g.in && g.on && g.on !== 'box' ? (g.noPlate ? 'noplate' : g.byRider ? 'cover' : '') : '');
   // ---------- how well the covers were measured (tools/bench/HIDING-RESULTS.md, seen on the data, on a laptop) ----------
-  // One place, so a later measurement changes one line. Faces: street photos, counted by eye by one person, and what the
-  // detector missed there. Plates: held-out photos, daylight only. Dark or rainy photos were never measured.
-  const HIDING = { facesLeft: 5, faces: 83, photos: 26, platesHidden: 67, plates: 67,
-    missed: 'faces in profile, faces half behind another person, and a driver behind a windshield' };
-  // the notice above the two pictures: plain words, the measured figures, what was missed, and what was never measured
+  // One place, so a later measurement changes these numbers and nothing else.
+  // Faces: 30 street photos the app had never seen, labelled and counted by someone who did not build the covers: the
+  // covers left 1 of 93 faces at least partly visible (95% interval 0.2 to 5.8%), a dim face behind a shop window (with
+  // the settings before the 2026-12-15 tuning: 4 of 93). The covers black out a good part of a picture: more than 12%
+  // in half of those photos, a few almost entirely.
+  // Plates: all 67 plates in daylight test photos where the plate was the main subject; the plate detector was chosen
+  // on those photos. Dark or rainy photos, and phone photos, were never measured.
+  const HIDING = {
+    faces: { left: 1, of: 93, photos: 30, unseen: true, outsider: true, missed: 'a dim face behind a shop window', blackMedianPct: 12 },
+    plates: { hidden: 67, of: 67, daylight: true, mainSubject: true, chosenOn: true },
+    never: 'Dark or rainy photos, and phone photos, were never measured.',
+  };
+  // the notice above the two pictures: plain words, the measured figures, what was missed, what was never measured.
+  // "1 of 93 faces" and "3 of 93 faces" both read right; `missed` says what was missed, in the measurement's words.
   function hidingWarning(h = HIDING) {
-    const plates = h.platesHidden === h.plates ? `all ${h.plates} plates` : `${h.platesHidden} of ${h.plates} plates`;
+    const f = h.faces, p = h.plates;
+    const where = `On ${f.photos} street photos${f.unseen ? ' it had never seen' : ''}${f.outsider ? ', counted by someone who did not build it' : ''}`;
+    const black = f.blackMedianPct ? ` Its covers also black out a lot: over ${f.blackMedianPct}% of the picture in half of them.` : '';
+    const plates = p.hidden === p.of ? `all ${p.of} plates` : `${p.hidden} of ${p.of} plates`;
+    const photos = `${p.daylight ? 'daylight ' : ''}test photos${p.mainSubject ? ' where the plate was the main subject' : ''}`;
     return [`The app misses some faces, and it can miss a plate.`,
-      `On ${h.photos} street photos it left ${h.facesLeft} of about ${h.faces} faces partly visible: ${h.missed}.`,
-      `It covered ${plates} in test photos taken in daylight. Dark or rainy photos were never tested.`];
+      `${where}, it left ${f.left} of ${f.of} faces at least partly visible${f.missed ? ` (${f.missed})` : ''}.${black}`,
+      `It covered ${plates} in ${photos}${p.chosenOn ? ', the photos its plate detector was chosen on' : ''}. ${h.never}`];
   }
   const TICK = 'I looked at both pictures: no plate and no face shows';
   // The dialog's status line while a record's photos are covered. Covering one 1920 px photo took about 6 s on a laptop
