@@ -70,11 +70,21 @@ test('grow: a share of the box on each side, at least px, inside the picture', (
   assert.equal(edge.x1, 0); assert.equal(edge.y2, 1000); assert.equal(edge.y1, 984);
 });
 
-test('merge: overlapping covers become their union, so a cover never shrinks', () => {
-  const m = T.merge([{ x1: 0, y1: 0, x2: 10, y2: 10, score: 0.5, kind: 'plate' }, { x1: 8, y1: 8, x2: 20, y2: 20, score: 0.9, kind: 'plate' }, { x1: 100, y1: 100, x2: 110, y2: 110, kind: 'face' }, { x1: 102, y1: 102, x2: 104, y2: 104, kind: 'face' }]);
+test('merge: covers joined at any overlap (threshold 0) become their union, so a cover never shrinks', () => {
+  const m = T.merge([{ x1: 0, y1: 0, x2: 10, y2: 10, score: 0.5, kind: 'plate' }, { x1: 8, y1: 8, x2: 20, y2: 20, score: 0.9, kind: 'plate' }, { x1: 100, y1: 100, x2: 110, y2: 110, kind: 'face' }, { x1: 102, y1: 102, x2: 104, y2: 104, kind: 'face' }], 0);
   assert.equal(m.length, 2);
   assert.deepEqual([m[0].x1, m[0].y1, m[0].x2, m[0].y2, m[0].score], [0, 0, 20, 20, 0.9]);
   assert.deepEqual([m[1].x1, m[1].x2], [100, 110]);
+});
+
+test('merge as the app does it now: joined only above an overlap of 0.3, or when one lies inside the other', () => {
+  assert.equal(T.TUNE.mergeIoU, 0.3);
+  const corner = [{ x1: 0, y1: 0, x2: 10, y2: 10, kind: 'face' }, { x1: 8, y1: 8, x2: 20, y2: 20, kind: 'face' }];
+  assert.equal(T.merge(corner).length, 2, 'boxes that only touch at a corner stay two (their bounding rectangle would cover far more)');
+  for (const b of corner) assert.ok(T.fullyCovered(b, T.merge(corner)), 'each is still covered');
+  const twins = [{ x1: 0, y1: 0, x2: 10, y2: 10, kind: 'face' }, { x1: 2, y1: 1, x2: 12, y2: 11, kind: 'face' }];
+  assert.equal(T.merge(twins).length, 1, 'two boxes on the same face become one');
+  assert.equal(T.merge([{ x1: 100, y1: 100, x2: 110, y2: 110, kind: 'face' }, { x1: 102, y1: 102, x2: 104, y2: 104, kind: 'face' }]).length, 1, 'one inside the other');
 });
 
 test('fully covered: every point of the target inside the union of covers, even split across two', () => {
@@ -170,7 +180,14 @@ test('the face values in TUNE are the ones the second face measurement chose (HI
   const f = T.TUNE.face;
   assert.equal(f.min, 0.3); assert.equal(f.tile, 640); assert.equal(f.small, 320); assert.equal(f.mirror, false);
   assert.deepEqual(f.low, { below: 0.5, grow: { x: 0.45, top: 0.7, bottom: 0.35, px: 8 } });
-  assert.deepEqual(T.TUNE.plate, { S: 384, tile: 768, overlap: 0.25, min: 0.05, grow: { x: 0.25, y: 0.45, px: 6 } }, 'nothing about plates changed');
+  const { limit, ...plate } = T.TUNE.plate;
+  assert.deepEqual(plate, { S: 384, tile: 768, overlap: 0.25, min: 0.05, grow: { x: 0.25, y: 0.45, px: 6 } }, 'nothing about plates changed in the second measurement');
+});
+
+test('the limits in TUNE are the ones the third measurement chose (HIDING-SPEC.md, boxes of impossible size)', () => {
+  assert.deepEqual(T.TUNE.face.limit, { smallShare: 0.4, bigShare: 0.25, bigScore: 0.8 });
+  assert.deepEqual(T.TUNE.plate.limit, { area: 0.06, tall: 0.9 });
+  assert.equal(T.TUNE.mergeIoU, 0.3);
 });
 
 test('face scoring: the middle of a labelled face, the Wilson interval, the exact covered area', () => {
@@ -219,7 +236,7 @@ test('impossible sizes: a "face" that fills its enlarged tile is dropped, a smal
   assert.equal(T.credibleFace({ x1: 10, y1: 10, x2: 70, y2: 82, score: 0.35, pass: 'small' }, 1280, 867, f), true);
   assert.equal(T.credibleFace({ x1: 10, y1: 10, x2: 170, y2: 170, score: 0.35, pass: 'small-m' }, 1280, 867, f), true, 'exactly the limit stays (160 px of a 320 px tile)');
   assert.equal(T.credibleFace({ x1: 10, y1: 10, x2: 300, y2: 360, score: 0.35, pass: 'base' }, 1280, 867, f), true, 'the rule is for the enlarged pass only');
-  assert.equal(T.credibleFace({ x1: 10, y1: 10, x2: 300, y2: 360, score: 0.35, pass: 'small' }, 1280, 867, clone(T.TUNE.face).limit ? f : { ...f, limit: null }), true, 'no limit object, no rule');
+  assert.equal(T.credibleFace({ x1: 10, y1: 10, x2: 300, y2: 360, score: 0.35, pass: 'small' }, 1280, 867, { ...f, limit: null }), true, 'no limit object, no rule');
 });
 
 test('impossible sizes: a very large face box from the other passes needs a high score', () => {

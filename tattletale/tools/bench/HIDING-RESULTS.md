@@ -15,6 +15,44 @@ phone. Least flattering figure first.
   usually the main subject. Plates far in the background, at a steep angle, dirty, at night or smeared were not
   measured.
 
+## Faces and plates, third measurement (2026-12-15): boxes of impossible size
+By `HIDING-SPEC.md`, "Faces and plates, third measurement"; the rules were committed (d362da3, 13:19 New York time)
+before any figure here existed. Scored in Node from boxes already recorded, with `tools/bench/hiding-limits.mjs`.
+
+### Held out (30 other photos, labelled by a rater who built none of this)
+*(empty: to be filled once, with whatever the single scoring run gives)*
+
+### Development photos (the 26 tuning photos and the 30 photos of the second measurement; seen on the data, **tuned on**)
+The 30 photos of the second measurement are no longer held out: their boxes were looked at to find the cause.
+
+| 56 pictures, 190 labelled faces; 222 labelled plates | values until now | chosen values |
+| --- | --: | --: |
+| faces left visible, tuning photos | 1 of 97 | 1 of 97 |
+| faces left visible, the 30 photos of the second measurement | 1 of 93 | 1 of 93 |
+| labelled plates fully inside the plate covers alone | 222 of 222 | 222 of 222 |
+| pictures more than 25% covered | 11 | 1 |
+| pictures more than 50% covered | 9 | 0 |
+| median share of a picture covered | 8.4% | 5.6% |
+| mean share of a picture covered | 19.7% | 7.3% |
+
+- **Chosen** (all 288 settings of the grid passed both conditions, so the choice was made on covered area alone, as
+  the rule says): a face box from the enlarged pass longer than 0.4 of its 320 px tile (128 px) is dropped; a face
+  box from the other passes longer than 0.25 of the picture's shorter side is kept only when it scores 0.8 or
+  more; a plate box that covers more than 6% of the picture and is taller than 0.9 times its width is dropped;
+  covers are joined into one rectangle only above an overlap (IoU) of 0.3, or when one lies inside the other. The
+  same two faces stay visible as before (a driver behind a windscreen; a dim face behind a shop window).
+- **What each rule buys alone** (pictures over 25% / over 50% covered of 56; mean share): none 11 / 9, 19.7%;
+  the enlarged-pass limit at 0.5: 9 / 7, 16.9%; the large-box rule at 0.35 and 0.8: 11 / 9, 19.7% (nothing by
+  itself at that value); the plate rule at 3% and 0.8: 8 / 4, 15.1%; the merge threshold: 10 / 7, 16.5%. Together
+  at the chosen values: 1 / 0, 7.3%. The rules work on different pictures, and a picture is freed only when every
+  box that blacks it out is dropped.
+- **Why this is weaker than it looks.** The rules were written after looking at the very boxes that caused the
+  over-covering on 30 of these 56 pictures, and their values were chosen on all 56. No development photo holds a
+  real face large enough to meet the large-box rule, so nothing here says what that rule would lose: a person a
+  hand's width from the lens whose face scores under 0.8 would now go uncovered. The rider's look before sharing is
+  the check for that, and such a face is the hardest one to overlook. The plate figure uses the plate covers
+  alone, on photos the plate detector was chosen on.
+
 ## Faces, second measurement (2026-12-15, by HIDING-SPEC.md "Faces, second measurement")
 
 ### Held out (30 photos, labelled by a worker who built none of this; seen on the data, one rater)

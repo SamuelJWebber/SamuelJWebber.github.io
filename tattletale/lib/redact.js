@@ -25,10 +25,14 @@
   // face.small: the side of an extra pass of smaller tiles, each enlarged to the detector's S (0: none);
   // face.mirror: every face region also read flipped left to right; face.low: wider margins for a low-score face.
   // The face values were chosen on the 26 tuning photos by tools/bench/HIDING-SPEC.md (second measurement, 2026-12-15).
+  // The limits and mergeIoU were chosen by its third measurement, on those photos and the 30 of the second.
   const TUNE = {
-    plate: { S: 384, tile: 768, overlap: 0.25, min: 0.05, grow: { x: 0.25, y: 0.45, px: 6 } },
-    face: { S: 640, tile: 640, overlap: 0.25, min: 0.3, grow: { x: 0.3, top: 0.5, bottom: 0.25, px: 6 }, small: 320, smallOverlap: 0.25, mirror: false, low: { below: 0.5, grow: { x: 0.45, top: 0.7, bottom: 0.35, px: 8 } } },
-    mergeIoU: 0, // covers that overlap at all become one (their union): more hidden, never less
+    plate: { S: 384, tile: 768, overlap: 0.25, min: 0.05, grow: { x: 0.25, y: 0.45, px: 6 }, limit: { area: 0.06, tall: 0.9 } },
+    face: { S: 640, tile: 640, overlap: 0.25, min: 0.3, grow: { x: 0.3, top: 0.5, bottom: 0.25, px: 6 }, small: 320, smallOverlap: 0.25, mirror: false, low: { below: 0.5, grow: { x: 0.45, top: 0.7, bottom: 0.35, px: 8 } }, limit: { smallShare: 0.4, bigShare: 0.25, bigScore: 0.8 } },
+    // covers are joined into one rectangle only when they overlap by more than this (IoU), or one lies inside the other.
+    // Joined at any overlap (0, until 2026-12-15), scattered boxes chained into rectangles far larger than any of them;
+    // every box is drawn either way, so nothing is less hidden.
+    mergeIoU: 0.3,
   };
   // ---------- boxes of impossible size (HIDING-SPEC.md, third measurement, 2026-12-15) ----------
   // A few detector boxes are of a size no face or plate has where they were found, and one of them can black out a
