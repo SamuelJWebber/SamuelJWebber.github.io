@@ -49,7 +49,7 @@ export const SPEC_GRID = (() => { const g = []; for (const min of [0.3, 0.2, 0.1
 export function scorePhoto(label, row, tune) {
   const want = passesOf(tune.face);
   if (row.tune === 'wide' && tune.face.min < 0.05) throw new Error('the wide run kept faces from 0.05 up: a lower floor cannot be scored from it');
-  const faces = row.faces.filter(b => row.tune !== 'wide' || want.has(b.p || 'base')).map(b => ({ x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2, score: b.s }));
+  const faces = row.faces.filter(b => row.tune !== 'wide' || want.has(b.p || 'base')).map(b => ({ x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2, score: b.s, pass: b.p || 'base' }));
   const plates = row.plates.map(b => ({ x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2, score: b.s }));
   const covers = T.planCovers({ plates, faces }, row.W, row.H, { tune }).filter(c => c.by === 'auto');
   const res = label.faces.map(f => { const m = middle(f); return { ...f, hidden: T.fullyCovered(m, covers), share: T.coveredShare(m, covers) }; });

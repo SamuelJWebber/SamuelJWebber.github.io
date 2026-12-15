@@ -30,6 +30,25 @@
     face: { S: 640, tile: 640, overlap: 0.25, min: 0.3, grow: { x: 0.3, top: 0.5, bottom: 0.25, px: 6 }, small: 320, smallOverlap: 0.25, mirror: false, low: { below: 0.5, grow: { x: 0.45, top: 0.7, bottom: 0.35, px: 8 } } },
     mergeIoU: 0, // covers that overlap at all become one (their union): more hidden, never less
   };
+  // ---------- boxes of impossible size (HIDING-SPEC.md, third measurement, 2026-12-15) ----------
+  // A few detector boxes are of a size no face or plate has where they were found, and one of them can black out a
+  // whole picture. face.limit = { smallShare, bigShare, bigScore }, plate.limit = { area, tall }; no limit object, no rule.
+  // (a) a face box from the enlarged pass ('small') longer than smallShare of that pass's tile side: that pass exists
+  //     to enlarge small faces, and a face that fills its tile is read by the other passes too;
+  // (b) a face box from the other passes longer than bigShare of the picture's shorter side, unless it scores bigScore;
+  // (c) a plate box that covers more than `area` of the picture and is taller than `tall` times its width.
+  // A box the plate reader itself read (readBoxes) is never tested.
+  function credibleFace(b, W, H, f) {
+    const lim = f && f.limit; if (!lim) return true;
+    const side = Math.max(b.x2 - b.x1, b.y2 - b.y1);
+    if (String(b.pass || 'base').indexOf('small') === 0) return !(lim.smallShare > 0) || side <= lim.smallShare * f.small;
+    return !(lim.bigShare > 0) || side <= lim.bigShare * Math.min(W, H) || b.score >= lim.bigScore;
+  }
+  function crediblePlate(b, W, H, p) {
+    const lim = p && p.limit; if (!lim) return true;
+    const w = b.x2 - b.x1, h = b.y2 - b.y1;
+    return !(w * h > lim.area * W * H && h > lim.tall * w);
+  }
 
   // ---------- tiles ----------
   // evenly spaced starts so the last tile ends at the edge; neighbours overlap by at least `overlap`
@@ -113,7 +132,7 @@
     return { ...b, x1: Math.max(0, b.x1 - left), y1: Math.max(0, b.y1 - top), x2: Math.min(W, b.x2 + left), y2: Math.min(H, b.y2 + bottom) };
   }
   // overlapping boxes become their union, repeatedly, so a cover is never smaller than any box inside it
-  function merge(boxes, thr = TUNE.mergeIoU) {
+  function merge(boxes, thr = TUNE.mergeIoU) { // thr: join only above this overlap (IoU); 0 = at any overlap
     let list = boxes.map(b => ({ ...b }));
     for (let changed = true; changed;) {
       changed = false;
@@ -151,11 +170,11 @@
   // "undo" removes only the rider's). A box the plate reader itself found (readBoxes) is covered too.
   function planCovers(found, W, H, o = {}) {
     const t = o.tune || TUNE;
-    const plates = (found.plates || []).filter(b => b.score >= t.plate.min).map(b => grow(b, t.plate.grow, W, H));
+    const plates = (found.plates || []).filter(b => b.score >= t.plate.min && crediblePlate(b, W, H, t.plate)).map(b => grow(b, t.plate.grow, W, H));
     const low = t.face.low, faceGrow = b => (low && b.score < low.below ? low.grow : t.face.grow);
-    const faces = (found.faces || []).filter(b => b.score >= t.face.min).map(({ pass, ...b }) => grow(b, faceGrow(b), W, H));
+    const faces = (found.faces || []).filter(b => b.score >= t.face.min && credibleFace(b, W, H, t.face)).map(({ pass, ...b }) => grow(b, faceGrow(b), W, H));
     const read = (found.readBoxes || []).map(b => grow({ ...b, kind: 'plate', score: 1 }, t.plate.grow, W, H));
-    const auto = merge([...plates, ...read, ...faces]).map(b => ({ ...b, by: 'auto' }));
+    const auto = merge([...plates, ...read, ...faces], t.mergeIoU ?? TUNE.mergeIoU).map(b => ({ ...b, by: 'auto' }));
     const rider = (o.rider || []).map(n => fromNorm(n, W, H)).filter(b => area(b) > 0).map(b => ({ ...b, by: 'rider', kind: 'rider' }));
     return [...auto, ...rider];
   }
@@ -173,7 +192,7 @@
   // lower-cased file name without extension is divisible by 3 (the caller supplies the byte)
   const heldOut = firstByte => firstByte % 3 === 0;
 
-  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, faceRegions, unmirror, letterbox, decodePlates, decodeFaces, decodeFaceRegion, STRIDES, area, iou, grow, merge, inside, fullyCovered, coveredShare, planCovers, toNorm, fromNorm, dragRect, heldOut };
+  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, faceRegions, unmirror, letterbox, decodePlates, decodeFaces, decodeFaceRegion, STRIDES, credibleFace, crediblePlate, area, iou, grow, merge, inside, fullyCovered, coveredShare, planCovers, toNorm, fromNorm, dragRect, heldOut };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTRedact = api;
 })(typeof self !== 'undefined' ? self : this);

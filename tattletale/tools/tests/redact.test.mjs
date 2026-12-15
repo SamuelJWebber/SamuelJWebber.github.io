@@ -207,3 +207,67 @@ test('face scoring: the choice takes the most hidden within both caps, and keeps
 test('the hold-out rule fixed before tuning', () => {
   assert.equal(T.heldOut(0), true); assert.equal(T.heldOut(3), true); assert.equal(T.heldOut(255), true); assert.equal(T.heldOut(4), false);
 });
+
+// ---------- boxes of impossible size (HIDING-SPEC.md, third measurement) ----------
+import * as L from '../bench/hiding-limits.mjs';
+const clone = o => JSON.parse(JSON.stringify(o));
+const withLimits = (face, plate, m = 0) => { const t = clone(T.TUNE); t.face.limit = face; t.plate.limit = plate; t.mergeIoU = m; return t; };
+
+test('impossible sizes: a "face" that fills its enlarged tile is dropped, a small face in that pass is kept', () => {
+  const f = { ...clone(T.TUNE.face), limit: { smallShare: 0.5, bigShare: 0, bigScore: 2 } };
+  assert.equal(T.credibleFace({ x1: 10, y1: 10, x2: 300, y2: 360, score: 0.35, pass: 'small' }, 1280, 867, f), false);
+  assert.equal(T.credibleFace({ x1: 10, y1: 10, x2: 70, y2: 82, score: 0.35, pass: 'small' }, 1280, 867, f), true);
+  assert.equal(T.credibleFace({ x1: 10, y1: 10, x2: 170, y2: 170, score: 0.35, pass: 'small-m' }, 1280, 867, f), true, 'exactly the limit stays (160 px of a 320 px tile)');
+  assert.equal(T.credibleFace({ x1: 10, y1: 10, x2: 300, y2: 360, score: 0.35, pass: 'base' }, 1280, 867, f), true, 'the rule is for the enlarged pass only');
+  assert.equal(T.credibleFace({ x1: 10, y1: 10, x2: 300, y2: 360, score: 0.35, pass: 'small' }, 1280, 867, clone(T.TUNE.face).limit ? f : { ...f, limit: null }), true, 'no limit object, no rule');
+});
+
+test('impossible sizes: a very large face box from the other passes needs a high score', () => {
+  const f = { ...clone(T.TUNE.face), limit: { smallShare: 0, bigShare: 0.35, bigScore: 0.8 } };
+  const huge = s => ({ x1: 100, y1: 300, x2: 1020, y2: 1100, score: s, pass: 'base' });
+  assert.equal(T.credibleFace(huge(0.62), 1280, 1877, f), false);
+  assert.equal(T.credibleFace(huge(0.93), 1280, 1877, f), true, 'a real face this large scores high and stays');
+  assert.equal(T.credibleFace({ x1: 0, y1: 0, x2: 300, y2: 400, score: 0.31 }, 1280, 1877, f), true, '400 px is under 35% of 1280; a box with no pass counts as base');
+  assert.equal(T.credibleFace(huge(0.99), 1280, 1877, { ...f, limit: { smallShare: 0, bigShare: 0.35, bigScore: 2 } }), false, 'bigScore 2: never kept');
+});
+
+test('impossible sizes: a plate box that is large and too tall for a plate is dropped; a real plate close up is kept', () => {
+  const p = { ...clone(T.TUNE.plate), limit: { area: 0.03, tall: 0.8 } };
+  assert.equal(T.crediblePlate({ x1: 100, y1: 400, x2: 852, y2: 1133, score: 0.78 }, 1280, 1707, p), false, 'square and a third of the picture');
+  assert.equal(T.crediblePlate({ x1: 400, y1: 500, x2: 830, y2: 715, score: 0.9 }, 1280, 960, p), true, 'two to one, large: a plate close up');
+  assert.equal(T.crediblePlate({ x1: 400, y1: 500, x2: 440, y2: 560, score: 0.3 }, 1280, 960, p), true, 'tall but small: a plate seen from the side');
+  assert.equal(T.crediblePlate({ x1: 100, y1: 400, x2: 852, y2: 1133, score: 0.78 }, 1280, 1707, { ...p, limit: null }), true);
+});
+
+test('impossible sizes in planCovers: dropped boxes draw nothing, the reader\'s own box is never dropped, the output shape is unchanged', () => {
+  const tune = withLimits({ smallShare: 0.5, bigShare: 0.35, bigScore: 0.8 }, { area: 0.03, tall: 0.8 });
+  const found = { faces: [{ x1: 10, y1: 10, x2: 300, y2: 360, score: 0.35, pass: 'small' }, { x1: 900, y1: 100, x2: 940, y2: 150, score: 0.9, pass: 'base' }],
+    plates: [{ x1: 100, y1: 400, x2: 852, y2: 1133, score: 0.78 }], readBoxes: [{ x1: 100, y1: 400, x2: 852, y2: 1100 }] };
+  const covers = T.planCovers(found, 1280, 1707, { tune });
+  assert.ok(covers.every(c => c.by === 'auto' && typeof c.x1 === 'number' && !('pass' in c)));
+  assert.ok(T.fullyCovered({ x1: 900, y1: 100, x2: 940, y2: 150 }, covers), 'the real face is covered');
+  assert.ok(!T.fullyCovered({ x1: 20, y1: 20, x2: 280, y2: 70 }, covers), 'the tile-filling box drew nothing (above the grown reader box)');
+  assert.ok(T.fullyCovered({ x1: 20, y1: 20, x2: 280, y2: 70 }, T.planCovers(found, 1280, 1707, { tune: withLimits(null, null) })), 'and it is drawn when there is no rule');
+  assert.ok(T.fullyCovered({ x1: 100, y1: 400, x2: 852, y2: 1100 }, covers), 'what the plate reader read is covered whatever its shape');
+  const without = T.planCovers({ ...found, readBoxes: [] }, 1280, 1707, { tune });
+  assert.ok(!T.fullyCovered({ x1: 200, y1: 500, x2: 700, y2: 800 }, without), 'the square "plate" alone is dropped');
+  assert.ok(T.fullyCovered({ x1: 200, y1: 500, x2: 700, y2: 800 }, T.planCovers({ ...found, readBoxes: [] }, 1280, 1707, { tune: withLimits(null, null) })), 'and drawn when there is no rule');
+});
+
+test('impossible sizes: joining covers only above an overlap keeps every box covered and stops the chain', () => {
+  const faces = [0, 1, 2, 3].map(i => ({ x1: 100 + i * 60, y1: 100 + i * 60, x2: 170 + i * 60, y2: 170 + i * 60, score: 0.9, pass: 'base' }));
+  const chained = T.planCovers({ faces }, 1000, 1000, { tune: withLimits(null, null, 0) }), apart = T.planCovers({ faces }, 1000, 1000, { tune: withLimits(null, null, 0.3) });
+  assert.equal(chained.length, 1, 'boxes that touch in a chain become one rectangle');
+  assert.ok(apart.length > 1);
+  for (const f of faces) assert.ok(T.fullyCovered(f, apart), 'each box is still covered');
+  assert.ok(S.unionArea(apart, 1000, 1000) < S.unionArea(chained, 1000, 1000));
+});
+
+test('impossible sizes: the grid is the spec\'s 288 settings, and a setting becomes a tune', () => {
+  assert.equal(L.GRID.length, 288);
+  const t = L.tuneOf(T.TUNE, { s: 0.5, g: 0.35, q: 0.8, a: 0.03, t: 0.8, m: 0.3 });
+  assert.deepEqual(t.face.limit, { smallShare: 0.5, bigShare: 0.35, bigScore: 0.8 }); assert.deepEqual(t.plate.limit, { area: 0.03, tall: 0.8 }); assert.equal(t.mergeIoU, 0.3);
+  const none = L.tuneOf(T.TUNE, null);
+  assert.equal(none.face.limit, undefined); assert.equal(none.plate.limit, undefined); assert.equal(none.mergeIoU, 0);
+  assert.equal(none.face.small, T.TUNE.face.small, 'everything else stays');
+});
