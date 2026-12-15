@@ -72,7 +72,47 @@ def pcs(num, den):  # short form for wide tables
 
 
 SECT, RES, CUR = defaultdict(list), {}, ['S0']
-ORDER = ['S0'] + [f'S{i}' for i in range(1, 24)]
+ORDER = ['S0'] + [f'S{i}' for i in range(1, 24)] + ['CHK']
+_T = ('*Shows:* the time between the logging time and the closing time the city publishes for a complaint. *Cannot show:* '
+      'whether or when an officer came: the closing time is when a result was entered.')
+_W = ('*Shows:* which of the city\'s closing texts was attached to the complaint. *Cannot show:* what happened at the place.')
+NOTES = {
+    'S1': _T, 'S2': _T, 'S3': _T, 'S4': _T,
+    'S5': _T + ' Counted by the city\'s server; 2026 is January to November.',
+    'S6': _W, 'S7': _W, 'S8': _W + ' Counted by the city\'s server from each exact text; the codes are given by this study.',
+    'S9': _W,
+    'S10': '*Shows:* how complaints placed within 100 m of the seven listed station houses differ from the rest. *Cannot show:* '
+           'anything about the other station houses: only seven are listed.',
+    'S11': '*Shows:* an upper bound on what a fuller station-house list could change, as if every one of the 77 busiest places '
+           'were a station house. *Cannot show:* an estimate: most of those places are not station houses.',
+    'S12': '*Shows:* how much of the complaints come from places that recur. *Cannot show:* who filed them; one person may file '
+           'many times.',
+    'S13': '*Shows:* the time from logging to closing is an upper bound on the time between 311 logging the complaint and someone '
+           'entering that police responded; under 2 minutes leaves no time to travel. *Cannot show:* that nobody came; an officer '
+           'already standing at the spot, or a complaint logged late by 311, would also give it.',
+    'S14': '*Shows:* the closing time is when results were entered, not when places were visited; a strong batch shows one result '
+           'entered minutes after logging together with results for places far away. *Cannot show:* that the other places were '
+           'not visited earlier; results typed in together after real visits look the same.',
+    'S15': '*Shows:* whether the closing time is typed or rounded by hand, or set by a machine (near 1 in 60, 1.67%, if a machine '
+           'stamps it). *Cannot show:* who entered it.',
+    'S16': '*Shows:* a place closed with these texts again and again. *Cannot show:* that it was the same car, or that each '
+           'complaint was a new one (one person may file repeatedly).',
+    'S17': '*Shows:* how often the city\'s own data holds "closed, and someone complained there again soon after". *Cannot show:* '
+           'that it was the same car. Complaints logged after 2026-11-30 are not in the rows, so closings at the end of the '
+           'window are undercounted.',
+    'S18': '*Shows:* how soon after logging these closings were entered, that is how often a person still nearby could be at the '
+           'spot after the closing. *Cannot show:* whether the car was still there.',
+    'S19': '*Shows:* how common it is for a precinct to enter other closings within 60 seconds of one of these. *Cannot show:* '
+           'where or by whom they were entered.',
+    'S20': '*Shows:* how often a search by time and place would meet more than one complaint, with the city\'s point standing in '
+           'for a phone\'s position. *Cannot show:* the ambiguity a real phone meets, which is larger: a lower bound.',
+    'S21': '*Shows:* which reading of the report\'s three rows is nearer this table\'s counts. *Cannot show:* the report\'s own '
+           'numbers: its window began 2019-06-16, which this table does not hold.',
+    'S22': '*Shows:* the share by calendar year in this table. *Cannot show:* a like-for-like check: the 2021 article ran to '
+           '2021-09-27 and chose its own categories.',
+    'S23': '*Shows:* whether these measures moved during the year. *Cannot show:* why; the dispatch system\'s launch date is not '
+           'published.',
+}
 TH_MIN = [1, 2, 5, 10, 30, 60]
 TH_H = [3, 12, 24]
 
@@ -88,8 +128,11 @@ def out(s=''):
 def finish(n_rows):
     lines = []
     for k in ORDER:
-        lines += SECT.get(k, [])
-    missing = [k for k in ORDER[1:] if not SECT.get(k)]
+        sl = list(SECT.get(k, []))
+        if sl and k in NOTES and sl[0].startswith('## '):
+            sl[1:1] = ['', NOTES[k]]
+        lines += sl
+    missing = [k for k in ORDER[1:-1] if not SECT.get(k)]
     if missing:
         lines += ['Tables not computed in this run: ' + ', '.join(missing) + '.', '']
     RES['not_computed'] = missing
@@ -278,6 +321,78 @@ if years:
     table(['year', 'Blocked Bike Lane under 5 min'], rows)
 
 
+# ---------------------------------------------------------------- checks: W12 as the city's server counts it
+def one(pattern):
+    j = load_json(pattern)
+    return j[-1] if j else (None, None)
+
+
+CHK_F = ['n', 'nc', 'neg', 'u1', 'u2', 'u5', 'o3h', 'cs0', 'ks0', 'vis']
+CHK_H = ['logged', 'closed', 'closed before logged', 'under 1 min', 'under 2 min', 'under 5 min', 'over 3 h',
+         'closing on :00', 'logging on :00', 'visit text']
+
+
+def checks(rows_by_d=None, n_rows=None, n_closed=None, code_rows=None, y26_rows=None):
+    sec('CHK')
+    out('## Checks: the same figures a second way')
+    out()
+    RES['CHK'] = {}
+    for label, pat in (('before the pages', '*count-before*.json'), ('after the pages', '*count-after*.json')):
+        name, j = one(pat)
+        if j:
+            n, nc = int(j[0]['n']), int(j[0]['nc'])
+            RES['CHK'][label] = {'n': n, 'closed': nc, 'kmin': j[0].get('kmin'), 'kmax': j[0].get('kmax')}
+            line = f"The server's count of W12 {label} were fetched: {n:,} complaints, {nc:,} closed."
+            if n_rows is not None:
+                line += (f" The rows hold {n_rows:,} and {n_closed:,}: "
+                         + ('the same.' if (n, nc) == (n_rows, n_closed) else f'a difference of {n_rows - n:+,} and {n_closed - nc:+,}.'))
+            out(line)
+            out()
+    name, j = one('*check*.json')
+    if j:
+        srv = {x['d']: {f: int(x[f]) for f in CHK_F} for x in j}
+        srv['All eight'] = {f: sum(srv[d][f] for d in DESCS if d in srv) for f in CHK_F}
+        srv['All Illegal Parking'] = {f: sum(srv[d][f] for d in DESCS + ['OT'] if d in srv) for f in CHK_F}
+        RES['CHK']['server_by_descriptor'] = srv
+        out(f"W12 by descriptor, counted by the city's server in one grouped request (file {name}); durations by the spec's "
+            "server formula. Shares are of closed complaints." + (' Last column: the same counts from the rows.' if rows_by_d else ''))
+        out()
+        rws = []
+        for k in DESCS + ['OT', 'All eight', 'All Illegal Parking']:
+            if k not in srv:
+                continue
+            v = srv[k]
+            r = [DNAME.get(k, k), f"{v['n']:,}", f"{v['nc']:,}", f"{v['neg']:,}"] + [pcs(v[f], v['nc']) for f in ('u1', 'u2', 'u5', 'o3h', 'cs0')] \
+                + [pcs(v['ks0'], v['n']), pcs(v['vis'], v['n'])]
+            if rows_by_d:
+                diff = {f: rows_by_d[k][f] - v[f] for f in CHK_F if rows_by_d[k][f] != v[f]}
+                r.append('same' if not diff else 'rows differ: ' + ', '.join(f'{CHK_H[CHK_F.index(f)]} {d:+,}' for f, d in diff.items()))
+            rws.append(r)
+        table(['descriptor'] + CHK_H + (['from the rows'] if rows_by_d else []), rws)
+        if rows_by_d:
+            RES['CHK']['rows_by_descriptor'] = rows_by_d
+    if code_rows is not None and RES.get('S8', {}).get('by_month'):
+        w12m = [f'2025-12'] + [f'2026-{i:02d}' for i in range(1, 12)]
+        tx = Counter()
+        for m in w12m:
+            tx.update(RES['S8']['by_month'].get(m, {}))
+        RES['CHK']['codes'] = {'texts': dict(tx), 'rows': code_rows}
+        out('Closing codes of all W12 complaints, two ways: the rows carry a code set by the server\'s `case` expression; the '
+            'texts request returns each exact text by month, coded here by the same ordered patterns.')
+        out()
+        table(['code', 'from the rows', 'from the exact texts', 'difference'],
+              [[c, f"{code_rows.get(c, 0):,}", f"{tx.get(c, 0):,}", f"{code_rows.get(c, 0) - tx.get(c, 0):+,}"] for c in CODES
+               if code_rows.get(c, 0) or tx.get(c, 0)])
+    if y26_rows is not None and RES.get('S5', {}).get('ALL-2026'):
+        sv = RES['S5']['ALL-2026']
+        ks = ['n', 'closed'] + [f'u{t}m' for t in TH_MIN] + [f'o{h}h' for h in TH_H]
+        RES['CHK']['y2026'] = {'server': {k: sv[k] for k in ks}, 'rows': {k: y26_rows[k] for k in ks}}
+        out('All Illegal Parking logged January to November 2026, two ways: the server\'s bands (S5) and the rows.')
+        out()
+        table(['measure', 'server (S5)', 'rows', 'difference'],
+              [[k, f'{sv[k]:,}', f'{y26_rows[k]:,}', f'{y26_rows[k] - sv[k]:+,}'] for k in ks])
+
+
 # ---------------------------------------------------------------- with no rows file: the server tables only
 ROW_FILES = sorted(glob.glob(os.path.join(RAW, '*rows-after-*.csv')))
 if not ROW_FILES:
@@ -291,6 +406,7 @@ if not ROW_FILES:
         out('## S15 (4c), by year only. Closings before logging, and times stamped on the exact minute')
         out()
         table(S15_HEAD, S15_YEAR_ROWS)
+    checks()
     finish(0)
     sys.exit(0)
 
@@ -935,4 +1051,22 @@ for mo in sorted(set(month.tolist())):
 table(['month logged', 'logged', 'closed', '% 4a T=2', '% 4a T=5', '% closings on :00 (all IP)', '% in a k=3 batch',
        '% G1', '% G2', '% N', '% C', '% T'], rows)
 
+# ---------------------------------------------------------------- checks against the server's own counts
+sec0_cl, sec0_cr = (cl % 60) == 0, (cr % 60) == 0
+
+
+def chk_of(m):
+    mc = m & closed
+    d = dur[mc]
+    return {'n': int(m.sum()), 'nc': int(mc.sum()), 'neg': int((d < 0).sum()), 'u1': int((d < 60).sum()),
+            'u2': int((d < 120).sum()), 'u5': int((d < 300).sum()), 'o3h': int((d >= 10800).sum()),
+            'cs0': int((sec0_cl & mc).sum()), 'ks0': int((sec0_cr & m).sum()), 'vis': int((m & visit).sum())}
+
+
+rows_by_d = {k: chk_of(dd == DIDX[k]) for k in DESCS + ['OT']}
+rows_by_d['All eight'] = chk_of(all8)
+rows_by_d['All Illegal Parking'] = chk_of(np.ones(N, bool))
+code_cnt = Counter(cc.tolist())
+checks(rows_by_d, N, int(closed.sum()), {c: int(code_cnt.get(CIDX[c], 0)) for c in CODES},
+       speed(cr >= ts('2026-01-01T00:00:00')))
 finish(N)

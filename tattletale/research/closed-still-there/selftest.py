@@ -141,7 +141,16 @@ write(os.path.join(raw, '06-rows-after-0.csv'), HEAD + '\n' + '\n'.join(body[:9]
 write(os.path.join(raw, '07-rows-after-303.csv'), '{"message":"Service unavailable","errorCode":"service-unavailable","data":{}}')
 write(os.path.join(raw, '08-rows-after-303-retry.csv'), HEAD + '\n' + body[0] + '\n' + '\n'.join(body[9:]) + '\n')  # key 100 twice
 write(os.path.join(raw, '09-rows-after-603.csv.partial'), HEAD + '\n"999","2026-0')
+# the server's own counts, as soda.py count and check return them: bike lane right, hydrant one too many logged
+write(os.path.join(raw, '01-count-before.json'), json.dumps([{'n': '16', 'nc': '14', 'kmin': '100', 'kmax': '603'}]))
+write(os.path.join(raw, '02-check.json'), json.dumps([
+    {'d': 'BL', 'n': '5', 'nc': '5', 'neg': '0', 'u1': '1', 'u2': '2', 'u5': '2', 'o3h': '0', 'cs0': '4', 'ks0': '4', 'vis': '5'},
+    {'d': 'HY', 'n': '3', 'nc': '2', 'neg': '0', 'u1': '0', 'u2': '1', 'u5': '1', 'o3h': '1', 'cs0': '1', 'ks0': '1', 'vis': '2'}]))
 R, T = run(work)
+check('check: the count of the window agrees', "16 complaints, 14 closed. The rows hold 16 and 14: the same." in T, True)
+check('check: bike lane agrees with the server', [l for l in T.splitlines() if l.startswith('| Blocked Bike Lane | 5 | 5 | 0 |')][-1].endswith('| same |'), True)
+check('check: a server count that differs is shown', [l for l in T.splitlines() if l.startswith('| Blocked Hydrant | 3 |')][0].endswith('| rows differ: logged -1 |'), True)
+check('check: codes two ways', R['CHK']['codes']['rows'].get('G1'), 4)
 check('rows: 16, the key fetched twice counted once', R['rows']['rows'], 16)
 check('rows: files read', R['rows']['files'], ['06-rows-after-0.csv', '08-rows-after-303-retry.csv'])
 check('nothing left out', R['not_computed'], [])
