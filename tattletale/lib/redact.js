@@ -48,6 +48,26 @@
     if (String(b.pass || 'base').indexOf('small') === 0) return !(lim.smallShare > 0) || side <= lim.smallShare * f.small;
     return !(lim.bigShare > 0) || side <= lim.bigShare * Math.min(W, H) || b.score >= lim.bigScore;
   }
+  // ---------- a car's glass (HIDING-SPEC.md, fourth measurement, 2026-12-15): OFF unless TUNE.face.glass is set ----------
+  // Every face the covers have left visible was behind glass. A glass region is where a windshield or rear window
+  // lies above a plate seen roughly head on: `wide` plate widths across, centred on the plate, from up[0] to up[1]
+  // plate widths above its top edge. face.glass = { floor, plateMin, wide, up: [near, far], band: [near, far, wide] }.
+  // floor: inside a glass region a face box counts from this score (below face.min); plateMin: only plate boxes of
+  // at least this score make a region (the reader's own boxes always do); band: a cover that needs no detector,
+  // over where heads sit behind the glass of the reported car (the reader's box only), kind 'glass'.
+  function glassRegions(plates, W, H, g) {
+    return (plates || []).map(p => {
+      const w = p.x2 - p.x1, cx = (p.x1 + p.x2) / 2;
+      return { x1: Math.max(0, cx - g.wide * w / 2), x2: Math.min(W, cx + g.wide * w / 2), y1: Math.max(0, p.y1 - g.up[1] * w), y2: Math.max(0, p.y1 - g.up[0] * w) };
+    }).filter(r => r.x2 - r.x1 >= 2 && r.y2 - r.y1 >= 2);
+  }
+  const centreIn = (b, r) => { const x = (b.x1 + b.x2) / 2, y = (b.y1 + b.y2) / 2; return x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2; };
+  // the band over the heads behind the glass of the car whose plate the reader read: [near, far, wide] in plate widths
+  function glassBand(readBox, W, H, band) {
+    const w = readBox.x2 - readBox.x1, cx = (readBox.x1 + readBox.x2) / 2;
+    const b = { x1: Math.max(0, cx - band[2] * w / 2), x2: Math.min(W, cx + band[2] * w / 2), y1: Math.max(0, readBox.y1 - band[1] * w), y2: Math.max(0, readBox.y1 - band[0] * w) };
+    return b.x2 - b.x1 >= 2 && b.y2 - b.y1 >= 2 ? b : null;
+  }
   function crediblePlate(b, W, H, p) {
     const lim = p && p.limit; if (!lim) return true;
     const w = b.x2 - b.x1, h = b.y2 - b.y1;
@@ -176,9 +196,13 @@
     const t = o.tune || TUNE;
     const plates = (found.plates || []).filter(b => b.score >= t.plate.min && crediblePlate(b, W, H, t.plate)).map(b => grow(b, t.plate.grow, W, H));
     const low = t.face.low, faceGrow = b => (low && b.score < low.below ? low.grow : t.face.grow);
-    const faces = (found.faces || []).filter(b => b.score >= t.face.min && credibleFace(b, W, H, t.face)).map(({ pass, ...b }) => grow(b, faceGrow(b), W, H));
+    // a car's glass (off unless t.face.glass): a lower face floor inside the glass above a real plate
+    const gl = t.face.glass, regions = gl ? glassRegions([...(found.plates || []).filter(b => b.score >= gl.plateMin && crediblePlate(b, W, H, t.plate)), ...(found.readBoxes || [])], W, H, gl) : [];
+    const counts = b => b.score >= t.face.min || (gl && b.score >= gl.floor && regions.some(r => centreIn(b, r)));
+    const faces = (found.faces || []).filter(b => counts(b) && credibleFace(b, W, H, t.face)).map(({ pass, ...b }) => grow(b, faceGrow(b), W, H));
     const read = (found.readBoxes || []).map(b => grow({ ...b, kind: 'plate', score: 1 }, t.plate.grow, W, H));
-    const auto = merge([...plates, ...read, ...faces], t.mergeIoU ?? TUNE.mergeIoU).map(b => ({ ...b, by: 'auto' }));
+    const bands = gl && gl.band ? (found.readBoxes || []).map(b => glassBand(b, W, H, gl.band)).filter(Boolean).map(b => ({ ...b, kind: 'glass', score: 1 })) : [];
+    const auto = [...merge([...plates, ...read, ...faces], t.mergeIoU ?? TUNE.mergeIoU), ...bands].map(b => ({ ...b, by: 'auto' }));
     const rider = (o.rider || []).map(n => fromNorm(n, W, H)).filter(b => area(b) > 0).map(b => ({ ...b, by: 'rider', kind: 'rider' }));
     return [...auto, ...rider];
   }
@@ -196,7 +220,7 @@
   // lower-cased file name without extension is divisible by 3 (the caller supplies the byte)
   const heldOut = firstByte => firstByte % 3 === 0;
 
-  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, faceRegions, unmirror, letterbox, decodePlates, decodeFaces, decodeFaceRegion, STRIDES, credibleFace, crediblePlate, area, iou, grow, merge, inside, fullyCovered, coveredShare, planCovers, toNorm, fromNorm, dragRect, heldOut };
+  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, faceRegions, unmirror, letterbox, decodePlates, decodeFaces, decodeFaceRegion, STRIDES, credibleFace, crediblePlate, glassRegions, glassBand, area, iou, grow, merge, inside, fullyCovered, coveredShare, planCovers, toNorm, fromNorm, dragRect, heldOut };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTRedact = api;
 })(typeof self !== 'undefined' ? self : this);

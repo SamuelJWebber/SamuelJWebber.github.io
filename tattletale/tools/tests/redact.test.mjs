@@ -288,3 +288,43 @@ test('impossible sizes: the grid is the spec\'s 288 settings, and a setting beco
   assert.equal(none.face.limit, undefined); assert.equal(none.plate.limit, undefined); assert.equal(none.mergeIoU, 0);
   assert.equal(none.face.small, T.TUNE.face.small, 'everything else stays');
 });
+
+// ---------- a car's glass (HIDING-SPEC.md, fourth measurement): off unless TUNE.face.glass is set ----------
+const GLASS = { floor: 0.15, plateMin: 0.5, wide: 7, up: [1, 6], band: null };
+const withGlass = g => { const t = clone(T.TUNE); t.face.glass = g; return t; };
+
+test('glass: off by default, so nothing changes until a measurement says so', () => {
+  assert.equal(T.TUNE.face.glass, undefined);
+});
+
+test('glass: the region above a plate, in plate widths, kept inside the picture', () => {
+  const [r] = T.glassRegions([{ x1: 500, y1: 600, x2: 600, y2: 650 }], 1280, 960, GLASS);
+  assert.deepEqual(r, { x1: 200, x2: 900, y1: 0, y2: 500 }, '7 plate widths across, from 1 to 6 widths above the plate, clipped at the top');
+  assert.deepEqual(T.glassRegions([{ x1: 500, y1: 40, x2: 600, y2: 90 }], 1280, 960, GLASS), [], 'a plate at the top edge has no glass above it');
+});
+
+test('glass: a low-score face counts inside the glass above a real plate, and nowhere else', () => {
+  const plate = { x1: 500, y1: 600, x2: 600, y2: 650, score: 0.9 };
+  const dim = { x1: 520, y1: 300, x2: 560, y2: 350, score: 0.2, pass: 'base' };     // behind the windshield
+  const elsewhere = { x1: 1100, y1: 300, x2: 1140, y2: 350, score: 0.2, pass: 'base' }; // on the sidewalk
+  const off = T.planCovers({ plates: [plate], faces: [dim, elsewhere] }, 1280, 960, { tune: withGlass(undefined) });
+  assert.ok(!T.fullyCovered(dim, off), 'without the rule a 0.2 face is under the floor');
+  const on = T.planCovers({ plates: [plate], faces: [dim, elsewhere] }, 1280, 960, { tune: withGlass(GLASS) });
+  assert.ok(T.fullyCovered(dim, on), 'inside the glass it is covered');
+  assert.ok(!T.fullyCovered(elsewhere, on), 'outside the glass the floor stays 0.3');
+  const weakPlate = T.planCovers({ plates: [{ ...plate, score: 0.2 }], faces: [dim] }, 1280, 960, { tune: withGlass(GLASS) });
+  assert.ok(!T.fullyCovered(dim, weakPlate), 'a doubtful plate makes no glass region');
+  const byReader = T.planCovers({ plates: [], readBoxes: [{ x1: 500, y1: 600, x2: 600, y2: 650 }], faces: [dim] }, 1280, 960, { tune: withGlass(GLASS) });
+  assert.ok(T.fullyCovered(dim, byReader), "the reader's own plate box always makes one");
+  assert.ok(!T.fullyCovered({ ...dim, score: 0.1 }, T.planCovers({ plates: [plate], faces: [{ ...dim, score: 0.1 }] }, 1280, 960, { tune: withGlass(GLASS) })), 'under the glass floor it still does not count');
+});
+
+test('glass: the band that needs no detector is drawn only for the plate the reader read, as its own kind', () => {
+  const g = { ...GLASS, band: [2.5, 4.5, 5] }, read = { x1: 500, y1: 600, x2: 600, y2: 650 };
+  assert.deepEqual(T.glassBand(read, 1280, 960, g.band), { x1: 300, x2: 800, y1: 150, y2: 350 });
+  const covers = T.planCovers({ plates: [{ ...read, score: 0.9 }], readBoxes: [read], faces: [] }, 1280, 960, { tune: withGlass(g) });
+  const band = covers.filter(c => c.kind === 'glass');
+  assert.equal(band.length, 1); assert.equal(band[0].by, 'auto');
+  assert.ok(T.fullyCovered({ x1: 520, y1: 200, x2: 560, y2: 250 }, covers), 'a head behind the glass is under it whether or not a detector saw it');
+  assert.equal(T.planCovers({ plates: [{ ...read, score: 0.9 }], faces: [] }, 1280, 960, { tune: withGlass(g) }).filter(c => c.kind === 'glass').length, 0, 'no reader box, no band');
+});
