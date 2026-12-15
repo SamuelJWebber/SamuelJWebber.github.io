@@ -149,3 +149,80 @@ A closing time is when NYPD entered a result. The city does not publish whether 
 the result, or from where. No table here says an officer did or did not come; each says what the public data shows.
 Repeat complaints may come from one person. Every number is "seen on the data" with its raw file; every table gives
 the rows it rests on; a number not announced above appears only under "Not in the spec, looked at afterwards".
+
+## Reading 1 (2026-12-10, about 01:15 New York time; rows were downloading, no table had been computed)
+Where the text above leaves a choice open, this is the choice, made while writing the analysis code and before any
+table was computed. The code is `analyze.py`; the requests are `soda.py`.
+1. **Populations.** S2, S3, S4, S6, S7, S10, S11, S12, S16, S18 and S19's closings are the eight app descriptors
+   together ("all eight"). S1, S6, S9, S13, S17 and S18 also give each descriptor. The batch tests (S14), the
+   exact-minute test (S15), S19's "others" and S20's "others" use every Illegal Parking closing or complaint, any
+   descriptor: a closing typed in the same minute counts whatever the complaint was about.
+2. **S3** shows logged, closed, under 2 and 5 min, over 3 h, median; shares of closed complaints. **S4** groups by the
+   hour and weekday (Monday first) of `created_date`.
+3. **S6, S7**: code shares of closed complaints; open complaints are given beside, not as a code.
+4. **S10**: a complaint within 100 m of two listed station houses counts for the nearer. **S11**: the 77 places are
+   the 77 place keys with the most all-eight complaints (station-house places included); the street share is
+   recomputed without every complaint at those places. **S12**: places and shares among all-eight complaints with a
+   place; "elsewhere" = all-eight complaints with a place not at those places.
+5. **S13**: the 15 precincts are ranked by their count at T = 5; "how many precincts have any" is given for T = 1, 2, 5.
+6. **S14**: a batch window holds closings at t0 <= t <= t0 + 60 s. A visit-text closing with a precinct but no place
+   counts as a complaint of its batch, not as a place. Spread = the largest haversine distance between two of the
+   batch's places (at most its first 200 places, for time). The spread shares are of the batches counted at that k.
+   Strong: at least one member is a visit-text closing with a place, away from the listed station houses, entered less
+   than 5 (and 2) minutes after logging, whatever its descriptor. The calendar-minute and updated-time sensitivity rows
+   give counts and strong shares, no spread. Same-second groups: identical `closed_date` to the second, one precinct,
+   2+ and 3+ places.
+7. **S15**: exact minute = the seconds of the time are 00. W12 from the rows (all Illegal Parking), years from the
+   server's sums. Precinct list: among precincts with 1,000+ closings, the 10 highest shares, and the lowest.
+8. **S16**: a place qualifies at (m, D) if m of its gone-or-no-action closings were logged within D days of each other
+   (last minus first <= D x 86,400 s, sliding). "Complaints" = all gone-or-no-action closings at qualifying places in
+   W12. A place's precinct = the precinct most of its complaints carry.
+9. **S17**: the later complaint is any Illegal Parking complaint at the same place key, logged in (closing time,
+   closing time + X], other than the closed complaint itself.
+10. **S18**: "within X minutes" = duration < 60X s. Percentiles are nearest-rank, in minutes to 0.1.
+11. **S19**: others = Illegal Parking closings, any descriptor and code, same precinct, closing time within +-60 s
+    inclusive, the closing itself excluded.
+12. **S20**: "others" have a place. The 150 m count uses logging times from 15 min before to 6 h after the stand-in's;
+    the 60 m count uses 15 min before to 30 min after (the app's search starts 15 min before the send, and its strong
+    rule ends 30 min after). Share with 0 others = how often the stand-in would be the only candidate.
+13. **S21**: shares of closed complaints (logged given beside); "all" = placards + every other Illegal Parking
+    descriptor. **S22**: full calendar years 2020 and 2021 (Streetsblog's 2021 ran to 2021-09-27).
+14. Durations come from the published wall-clock strings, seconds kept, fractions dropped. A duplicate `unique_key`
+    across pages is kept once. A row whose page came back as an error body is not a row.
+
+## Reading 2 (2026-12-10, about 01:30 New York time; still downloading, no table computed): one table added
+While the rows downloaded, a further search found that NYPD's commissioner announced in February 2026 a "digital
+dispatch system for 311 jobs", expected to be fully working by spring 2026 (Streetsblog, 2026-02-13), and a "Q-Stat"
+for 311 responses in March 2025. If it changed how results are entered, W12 straddles it. So one table is added,
+from the W12 rows, defined now:
+- **S23, by month of logging (2025-12 to 2026-11), all eight:** logged; closed; the 4a share at T = 2 and T = 5
+  (same population as S13); closings on :00 seconds (all Illegal Parking, as S15); the share of visit-text closings
+  with a precinct that fall in a batch counted at k = 3 (greedy window, as S14; each member counts in the month of
+  its own logging; batches are formed over all Illegal Parking, the share is of all-eight members); and the G1, G2,
+  N, C, T shares of closed complaints. *Shows:* whether these measures moved during the year. *Cannot show:* why; the
+  dispatch system's launch date is not published.
+
+## Note of 2026-12-15 on the two Readings above: what dates them
+Reading 1 and Reading 2 are committed on 2026-12-15, character for character as they were found on disk, in the
+commit that adds this note. Everything above this note is unchanged; the part above "Reading 1" is the spec as
+committed alone on 2026-12-10 (commit 1653c33).
+- **They were not committed when they were written.** The run that wrote them was cut off while rows were
+  downloading, and the file stayed uncommitted for five days.
+- **What dates them is a file time, not a commit time.** The file holding them was last written on 2026-12-10 at
+  01:09:04 New York time, and the analysis code beside it at 01:09:39. A file time is weaker proof than a commit:
+  a reader may discount the two Readings accordingly.
+- The times the Readings give for themselves ("about 01:15", "about 01:30") are later than that file time. They
+  were the writer's estimates, not clock readings; the file time is the better figure.
+- **What the same disk shows about the state of the study then:** the request log holds 7 requests between 00:58
+  and 01:17 that night (5 full pages of rows, two "service unavailable" answers, and one page cut short by a
+  time-out). The analysis code writes its tables to an output folder; that folder was never created, and no results
+  file exists. Whether the writer looked at the downloaded rows in any other way cannot be shown from the disk.
+- They are committed on 2026-12-15 by a different worker, before any table of this study was computed and before
+  the analysis code was run on any real row.
+
+## Deviation 1 (2026-12-15, made before any number was seen): the rows are fetched on 2026-12-15, not 2026-12-10
+Section 1 says the W12 rows are fetched on 2026-12-10. The download of that night stopped part-way (5 full pages
+and one page cut short), and its pages are not used. The whole of W12, and the grouped tables, are fetched again on
+2026-12-15 in one sitting. Reason: one snapshot of one day, not a mix of two. Effect: complaints still open on 12-10 may be closed
+in this snapshot, and the city may have corrected rows in between; the window, the definitions and the tables are
+unchanged.
