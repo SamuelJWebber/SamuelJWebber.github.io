@@ -4,6 +4,11 @@ usage: python analyze.py WORKDIR STATIONS_JSON
 Reads WORKDIR/raw/*rows-after-*.csv (W12 rows), *years*.json, *texts*.json, *doi*.json. Writes WORKDIR/out/tables.md
 (every table, each with the rows it rests on) and WORKDIR/out/results.json. Prints nothing a table does not hold.
 Counts only: no address, no row is written out.
+
+Changed 2026-12-15 before it was run on any real row (each change is listed in STUDY-SPEC.md, Reading 3, or is a
+repair that changes no rule): the tables the city's server counts (S5, S8, S9 by year, S15 by year, S21, S22) are
+computed first and do not need the rows; with no rows file the row tables are left out and said to be missing.
+selftest.py runs this file on hand-made rows.
 """
 import bisect
 import csv
@@ -63,14 +68,34 @@ def pcs(num, den):  # short form for wide tables
     if not den:
         return '-'
     v = 100.0 * num / den
-    return f"{v:.2f}" if v < 1 else f"{v:.1f}"
+    return (f"{v:.2f}" if v < 1 else f"{v:.1f}") + f" ({num:,})"
 
 
-LINES, RES = [], {}
+SECT, RES, CUR = defaultdict(list), {}, ['S0']
+ORDER = ['S0'] + [f'S{i}' for i in range(1, 24)]
+TH_MIN = [1, 2, 5, 10, 30, 60]
+TH_H = [3, 12, 24]
+
+
+def sec(name):
+    CUR[0] = name
 
 
 def out(s=''):
-    LINES.append(s)
+    SECT[CUR[0]].append(s)
+
+
+def finish(n_rows):
+    lines = []
+    for k in ORDER:
+        lines += SECT.get(k, [])
+    missing = [k for k in ORDER[1:] if not SECT.get(k)]
+    if missing:
+        lines += ['Tables not computed in this run: ' + ', '.join(missing) + '.', '']
+    RES['not_computed'] = missing
+    open(os.path.join(OUT, 'tables.md'), 'w', encoding='utf-8', newline='\n').write('\n'.join(lines) + '\n')
+    json.dump(RES, open(os.path.join(OUT, 'results.json'), 'w', encoding='utf-8', newline='\n'), indent=1, default=str)
+    print(f'wrote {len(lines)} lines to out/tables.md; rows {n_rows}; not computed: {missing}')
 
 
 def table(head, rows):
@@ -80,6 +105,194 @@ def table(head, rows):
         out('| ' + ' | '.join(str(x) for x in r) + ' |')
     out()
 
+
+# ---------------------------------------------------------------- server tables: years
+def load_json(pattern):
+    data = []
+    for path in sorted(glob.glob(os.path.join(RAW, pattern))):
+        try:
+            j = json.load(open(path, encoding='utf-8'))
+        except ValueError:
+            continue
+        if isinstance(j, list):
+            data.append((os.path.basename(path), j))
+    return data
+
+
+BAND_ORDER = ['neg', 'a<1m', 'b1-2m', 'c2-5m', 'd5-10m', 'e10-30m', 'f30-60m', 'g1-3h', 'h3-12h', 'i12-24h', 'j24h+']
+UNDER = {1: 2, 2: 3, 5: 4, 10: 5, 30: 6, 60: 7}  # under t min = sum of the first k bands
+OVER = {3: 8, 12: 9, 24: 10}  # over h hours = sum of bands from index k
+years = load_json('*years*.json')
+ycell = defaultdict(lambda: defaultdict(int))  # (year, d) -> band -> n ; plus sums
+ysum = defaultdict(lambda: defaultdict(int))
+yfiles = []
+for name, j in years:
+    yfiles.append(name)
+    if len(j) >= 5000:
+        sys.exit(f'{name} holds {len(j)} groups: cut at the request limit')
+    for x in j:
+        y, d, b, n = int(x['y']), x['d'], x['b'], int(x['n'])
+        if b in ycell[(y, d)]:
+            sys.exit(f'{name}: year {y}, {d}, band {b} is in two files; keep one years file per year')
+        ycell[(y, d)][b] += n
+        for s in ('cs0', 'ks0', 'neg'):
+            ysum[(y, d)][s] += int(x.get(s) or 0)
+        ysum[(y, d)]['n'] += n
+
+
+def ystats(keys):
+    band = defaultdict(int)
+    sums = defaultdict(int)
+    for k in keys:
+        for b, n in ycell[k].items():
+            band[b] += n
+        for s, n in ysum[k].items():
+            sums[s] += n
+    nc = sum(band[b] for b in BAND_ORDER)
+    r = {'n': nc + band['open'], 'closed': nc, 'open': band['open']}
+    for t, k in UNDER.items():
+        r[f'u{t}m'] = sum(band[b] for b in BAND_ORDER[:k])
+    for h, k in OVER.items():
+        r[f'o{h}h'] = sum(band[b] for b in BAND_ORDER[k:])
+    cum, med = 0, None
+    for b in BAND_ORDER:
+        cum += band[b]
+        if med is None and nc and cum >= nc / 2:
+            med = b
+    r['median_band'] = med
+    r.update({s: sums[s] for s in ('cs0', 'ks0', 'neg')})
+    return r
+
+
+if years:
+    sec('S5')
+    out(f"## S5. By year and descriptor, 2020 to 2026-11 (server bands; files: {', '.join(yfiles)})")
+    out()
+    RES['S5'] = {}
+    yrs = sorted({k[0] for k in ycell})
+    rows = []
+    for dk in DESCS + ['ALL8', 'ALL']:
+        for y in yrs:
+            keys = [(y, d) for d in (DESCS + ['OT'] if dk == 'ALL' else DESCS if dk == 'ALL8' else [dk])]
+            r = ystats(keys)
+            RES['S5'][f'{dk}-{y}'] = r
+            label = DNAME.get(dk, {'ALL8': 'All eight', 'ALL': 'All Illegal Parking'}.get(dk))
+            rows.append([f'{label} {y}', f"{r['n']:,}", f"{r['closed']:,}"] + [pcs(r[f'u{t}m'], r['closed']) for t in TH_MIN]
+                        + [pcs(r[f'o{h}h'], r['closed']) for h in TH_H] + [r['median_band']])
+    table(['descriptor, year', 'logged', 'closed'] + [f'% under {t} min' for t in TH_MIN] + [f'% over {h} h' for h in TH_H]
+          + ['median band'], rows)
+
+
+S15_HEAD = ['period (all Illegal Parking)', 'closed before logged', 'closing on :00 seconds', 'logging on :00 seconds']
+S15_YEAR_ROWS = []
+if years:
+    RES['S15'] = {'years': {}}
+    for y in sorted({k[0] for k in ycell}):
+        r = ystats([(y, d) for d in DESCS + ['OT']])
+        RES['S15']['years'][y] = {k: r[k] for k in ('n', 'closed', 'cs0', 'ks0', 'neg')}
+        S15_YEAR_ROWS.append([f'{y} (server)', f"{r['neg']:,}", pc(r['cs0'], r['closed']), pc(r['ks0'], r['n'])])
+
+# ---------------------------------------------------------------- S8, S9 (texts)
+texts = load_json('*texts*.json')
+if texts:
+    by_year = defaultdict(Counter)
+    by_month = defaultdict(Counter)
+    first_last = {}
+    tfiles = []
+    seen_mt = set()
+    for name, j in texts:
+        tfiles.append(name)
+        if len(j) >= 5000:
+            sys.exit(f'{name} holds {len(j)} groups: cut at the request limit')
+        for x in j:
+            m, t, n = x['m'][:7], x.get('t') or '', int(x['n'])
+            if (m, t) in seen_mt:
+                sys.exit(f'{name}: month {m} and one text are in two files; keep one texts file per year')
+            seen_mt.add((m, t))
+            y = int(m[:4])
+            by_year[y][code_of(t)] += n
+            by_month[m][code_of(t)] += n
+            fl = first_last.setdefault(t, [m, m, 0, code_of(t)])  # keyed by the whole text, shown by 80 characters
+            fl[0], fl[1], fl[2] = min(fl[0], m), max(fl[1], m), fl[2] + n
+    sec('S8')
+    out(f"## S8. Closing codes by year, 2020 to 2026-11 (all Illegal Parking, all statuses; files: {', '.join(tfiles)})")
+    out()
+    RES['S8'] = {'by_year': {}, 'texts': {}}
+    rows = []
+    for y in sorted(by_year):
+        tot = sum(by_year[y].values())
+        RES['S8']['by_year'][y] = dict(by_year[y], total=tot)
+        rows.append([y, f'{tot:,}'] + [pcs(by_year[y].get(c, 0), tot) for c in CODES])
+    table(['year', 'logged'] + [f'% {c}' for c in CODES], rows)
+    RES['S8']['by_month'] = {m: dict(c) for m, c in sorted(by_month.items())}
+    out('Each distinct closing text (first 80 characters, and its length), its code, first and last month of logging, '
+        'and count:')
+    out()
+    rows = []
+    for t, (f0, f1, n, c) in sorted(first_last.items(), key=lambda kv: (-kv[1][2], kv[0])):
+        RES['S8']['texts'][t or '(no text)'] = {'first': f0, 'last': f1, 'n': n, 'code': c}
+        rows.append([(t[:80] if t else '(no text)').replace('|', '/'), len(t), c, f0, f1, f'{n:,}'])
+    table(['text (first 80 characters)', 'characters', 'code', 'first month', 'last month', 'complaints'], rows)
+
+    sec('S9')
+
+    out('## S9. G1 against G2')
+    out()
+    rows = []
+    for y in sorted(by_year):
+        g1, g2 = by_year[y].get('G1', 0), by_year[y].get('G2', 0)
+        rows.append([y, f'{g1:,}', f'{g2:,}', pcs(g1, g1 + g2)])
+    table(['year (server)', 'G1', 'G2', '% G1 of the two'], rows)
+# ---------------------------------------------------------------- S21, S22 (prior art)
+doi = load_json('*doi*.json')
+if doi:
+    name, j = doi[-1]
+    g = {x['g']: {k: int(v) for k, v in x.items() if k != 'g'} for x in j}
+    allg = {k: sum(g[x][k] for x in g) for k in g[next(iter(g))]}
+    RES['S21'] = {'file': name, 'PP': g.get('PP'), 'ALL': allg}
+    sec('S21')
+    out(f'## S21. DOI 2024 Tables 12 and 13 on 2020-01-01 to 2022-08-30 (file {name}; shares of closed complaints)')
+    out()
+    rows = []
+    for label, r, doi_c in (('Illegal Parking, all', allg, (2.1, 5.6, 15.3)), ('Parking Permit Improper Use', g.get('PP'), (2.5, 5.8, 14.0))):
+        if not r:
+            continue
+        nc = r['nc']
+        for rd, (a, b, c) in (('<= N:00', (r['le5'], r['le10'], r['le20'])), ('whole minutes <= N', (r['lt6'], r['lt11'], r['lt21']))):
+            cum = [100 * x / nc for x in (a, b, c)]
+            band = [cum[0], cum[1] - cum[0], cum[2] - cum[1]]
+            dcum = sum(abs(x - y) for x, y in zip(cum, doi_c))
+            dband = sum(abs(x - y) for x, y in zip(band, doi_c))
+            rows.append([label, rd, f"{r['n']:,} / {nc:,}", ' / '.join(f'{x:.1f}' for x in cum), ' / '.join(f'{x:.1f}' for x in band),
+                         ' / '.join(f'{x:.1f}' for x in doi_c), f'{dcum:.1f}', f'{dband:.1f}'])
+    table(['complaints', '"or less" read as', 'logged / closed', 'cumulative 5 / 10 / 20 (%)', 'bands 0-5 / 5-10 / 10-20 (%)',
+           "DOI's rows (%)", 'distance, cumulative', 'distance, bands'], rows)
+if years:
+    sec('S22')
+    out('## S22. Blocked Bike Lane closed in under 5 minutes, by year (from S5)')
+    out()
+    rows = []
+    for y in sorted({k[0] for k in ycell}):
+        r = RES['S5'].get(f'BL-{y}')
+        rows.append([y, pc(r['u5m'], r['closed'])])
+    table(['year', 'Blocked Bike Lane under 5 min'], rows)
+
+
+# ---------------------------------------------------------------- with no rows file: the server tables only
+ROW_FILES = sorted(glob.glob(os.path.join(RAW, '*rows-after-*.csv')))
+if not ROW_FILES:
+    sec('S0')
+    out('# Tables (generated by analyze.py; every share is numerator/denominator)')
+    out()
+    out('No rows file was found: only the tables counted by the city\'s server are below.')
+    out()
+    if S15_YEAR_ROWS:
+        sec('S15')
+        out('## S15 (4c), by year only. Closings before logging, and times stamped on the exact minute')
+        out()
+        table(S15_HEAD, S15_YEAR_ROWS)
+    finish(0)
+    sys.exit(0)
 
 # ---------------------------------------------------------------- load W12 rows
 _ord = {}
@@ -110,11 +323,18 @@ def pnum(s):
 key, cr, cl, up = array('q'), array('d'), array('d'), array('d')
 dd, cc, vv, pp, la, lo = array('b'), array('b'), array('b'), array('h'), array('d'), array('d')
 seen, files = set(), []
-for path in sorted(glob.glob(os.path.join(RAW, '*rows-after-*.csv'))):
+for path in ROW_FILES:
+    with open(path, 'rb') as fb:
+        fb.seek(0, os.SEEK_END)
+        size = fb.tell()
+        fb.seek(max(0, size - 1))
+        last_byte = fb.read(1)
     with open(path, encoding='utf-8', newline='') as f:
         first = f.readline()
         if not first.startswith('"unique_key"') and not first.startswith('unique_key'):
             continue  # an error body (503), not rows
+        if last_byte != b'\n':
+            sys.exit(f'{os.path.basename(path)} does not end in a line break: a page cut short; fetch it again')
         f.seek(0)
         files.append(os.path.basename(path))
         for row in csv.DictReader(f):
@@ -167,16 +387,13 @@ at_station = hasp & (np.min(dists, axis=0) <= 100.0)
 street = hasp & ~at_station
 del dists
 
+sec('S0')
 out('# Tables (generated by analyze.py; every share is numerator/denominator)')
 out()
 out(f"W12 rows: {N:,} Illegal Parking complaints logged 2025-12-01 to 2026-11-30, from {len(files)} files. "
     f"Closed: {int(closed.sum()):,}. With a place: {int(hasp.sum()):,}. With a precinct: {int(hasprec.sum()):,}. "
     f"App descriptors (all eight): {int(all8.sum()):,}.")
 out()
-
-TH_MIN = [1, 2, 5, 10, 30, 60]
-TH_H = [3, 12, 24]
-
 
 def speed(mask):
     m = mask & closed
@@ -201,6 +418,7 @@ SPEED_HEAD = ['group', 'logged', 'closed', 'open', 'closed before logged'] + [f'
              [f'% over {h} h' for h in TH_H] + ['median min']
 
 # ---------------------------------------------------------------- S1
+sec('S1')
 out('## S1. Minutes from logging to closing, by descriptor (W12; shares of closed complaints)')
 out()
 groups = [(DNAME[k], dd == DIDX[k]) for k in DESCS] + [('All eight', all8), ('All Illegal Parking', np.ones(N, bool))]
@@ -213,6 +431,7 @@ for label, m in groups:
 table(SPEED_HEAD, rows)
 
 # ---------------------------------------------------------------- S2
+sec('S2')
 out('## S2. The same by closing code (all eight)')
 out()
 RES['S2'] = {}
@@ -227,6 +446,7 @@ for c in CODES:
 table(SPEED_HEAD, rows)
 
 # ---------------------------------------------------------------- S3
+sec('S3')
 out('## S3. By precinct (all eight; shares of closed complaints)')
 out()
 RES['S3'] = {}
@@ -235,11 +455,16 @@ for p in sorted(set(pp[all8].tolist())):
     m = all8 & (pp == p)
     r = speed(m)
     RES['S3'][str(p)] = r
-    rows.append([('no precinct' if p < 0 else p), f"{r['n']:,}", f"{r['closed']:,}", pcs(r['u2m'], r['closed']),
-                 pcs(r['u5m'], r['closed']), pcs(r['o3h'], r['closed']), r['median_min']])
+    if p >= 0:
+        rows.append([p, f"{r['n']:,}", f"{r['closed']:,}", pcs(r['u2m'], r['closed']),
+                     pcs(r['u5m'], r['closed']), pcs(r['o3h'], r['closed']), r['median_min']])
 table(['precinct', 'logged', 'closed', '% under 2 min', '% under 5 min', '% over 3 h', 'median min'], rows)
+NOPREC = int((all8 & ~hasprec).sum())
+out(f"Left out of the table: {NOPREC:,} all-eight complaints with no precinct.")
+out()
 
 # ---------------------------------------------------------------- S4
+sec('S4')
 out('## S4. By hour and weekday of logging (all eight)')
 out()
 hour = ((cr % 86400) // 3600).astype(int)
@@ -258,78 +483,8 @@ for i, wn in enumerate(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']):
     rows.append([wn, f"{r['n']:,}", pcs(r['u5m'], r['closed']), r['median_min']])
 table(['weekday logged', 'logged', '% under 5 min', 'median min'], rows)
 
-# ---------------------------------------------------------------- server tables: years
-def load_json(pattern):
-    data = []
-    for path in sorted(glob.glob(os.path.join(RAW, pattern))):
-        try:
-            j = json.load(open(path, encoding='utf-8'))
-        except ValueError:
-            continue
-        if isinstance(j, list):
-            data.append((os.path.basename(path), j))
-    return data
-
-
-BAND_ORDER = ['neg', 'a<1m', 'b1-2m', 'c2-5m', 'd5-10m', 'e10-30m', 'f30-60m', 'g1-3h', 'h3-12h', 'i12-24h', 'j24h+']
-UNDER = {1: 2, 2: 3, 5: 4, 10: 5, 30: 6, 60: 7}  # under t min = sum of the first k bands
-OVER = {3: 8, 12: 9, 24: 10}  # over h hours = sum of bands from index k
-years = load_json('*years*.json')
-ycell = defaultdict(lambda: defaultdict(int))  # (year, d) -> band -> n ; plus sums
-ysum = defaultdict(lambda: defaultdict(int))
-yfiles = []
-for name, j in years:
-    yfiles.append(name)
-    for x in j:
-        y, d, b, n = int(x['y']), x['d'], x['b'], int(x['n'])
-        ycell[(y, d)][b] += n
-        for s in ('cs0', 'ks0', 'neg'):
-            ysum[(y, d)][s] += int(x.get(s) or 0)
-        ysum[(y, d)]['n'] += n
-
-
-def ystats(keys):
-    band = defaultdict(int)
-    sums = defaultdict(int)
-    for k in keys:
-        for b, n in ycell[k].items():
-            band[b] += n
-        for s, n in ysum[k].items():
-            sums[s] += n
-    nc = sum(band[b] for b in BAND_ORDER)
-    r = {'n': nc + band['open'], 'closed': nc, 'open': band['open']}
-    for t, k in UNDER.items():
-        r[f'u{t}m'] = sum(band[b] for b in BAND_ORDER[:k])
-    for h, k in OVER.items():
-        r[f'o{h}h'] = sum(band[b] for b in BAND_ORDER[k:])
-    cum, med = 0, None
-    for b in BAND_ORDER:
-        cum += band[b]
-        if med is None and nc and cum >= nc / 2:
-            med = b
-    r['median_band'] = med
-    r.update({s: sums[s] for s in ('cs0', 'ks0', 'neg')})
-    return r
-
-
-if years:
-    out(f"## S5. By year and descriptor, 2020 to 2026-11 (server bands; files: {', '.join(yfiles)})")
-    out()
-    RES['S5'] = {}
-    yrs = sorted({k[0] for k in ycell})
-    rows = []
-    for dk in DESCS + ['ALL8', 'ALL']:
-        for y in yrs:
-            keys = [(y, d) for d in (DESCS + ['OT'] if dk == 'ALL' else DESCS if dk == 'ALL8' else [dk])]
-            r = ystats(keys)
-            RES['S5'][f'{dk}-{y}'] = r
-            label = DNAME.get(dk, {'ALL8': 'All eight', 'ALL': 'All Illegal Parking'}.get(dk))
-            rows.append([f'{label} {y}', f"{r['n']:,}", f"{r['closed']:,}"] + [pcs(r[f'u{t}m'], r['closed']) for t in TH_MIN]
-                        + [pcs(r[f'o{h}h'], r['closed']) for h in TH_H] + [r['median_band']])
-    table(['descriptor, year', 'logged', 'closed'] + [f'% under {t} min' for t in TH_MIN] + [f'% over {h} h' for h in TH_H]
-          + ['median band'], rows)
-
 # ---------------------------------------------------------------- S6, S7
+sec('S6')
 out('## S6. Closing codes by descriptor (W12; shares of closed complaints)')
 out()
 RES['S6'] = {}
@@ -344,6 +499,8 @@ table(['group', 'closed'] + [f'% {c}' for c in CODES], rows)
 out('Codes: ' + '; '.join(f'{c} = {CNAME[c]}' for c in CODES) + '.')
 out()
 
+sec('S7')
+
 out('## S7. Closing codes by precinct (all eight; shares of closed complaints)')
 out()
 RES['S7'] = {}
@@ -353,48 +510,16 @@ for p in sorted(set(pp[all8].tolist())):
     nc = int(mc.sum())
     cnt = Counter(cc[mc].tolist())
     RES['S7'][str(p)] = {'closed': nc, **{c: int(cnt.get(CIDX[c], 0)) for c in ('G1', 'G2', 'N', 'C', 'T')}}
-    rows.append([('no precinct' if p < 0 else p), f'{nc:,}'] + [pcs(cnt.get(CIDX[c], 0), nc) for c in ('G1', 'G2', 'N', 'C', 'T')])
+    if p >= 0:
+        rows.append([p, f'{nc:,}'] + [pcs(cnt.get(CIDX[c], 0), nc) for c in ('G1', 'G2', 'N', 'C', 'T')])
 table(['precinct', 'closed', '% G1', '% G2', '% N', '% C', '% T'], rows)
+out(f"Left out of the table: {int((all8 & ~hasprec & closed).sum()):,} closed all-eight complaints with no precinct.")
+out()
 
-# ---------------------------------------------------------------- S8, S9 (texts)
-texts = load_json('*texts*.json')
-if texts:
-    by_year = defaultdict(Counter)
-    first_last = {}
-    tfiles = []
-    for name, j in texts:
-        tfiles.append(name)
-        for x in j:
-            m, t, n = x['m'][:7], x.get('t') or '', int(x['n'])
-            y = int(m[:4])
-            by_year[y][code_of(t)] += n
-            short = (t[:80] if t else '(no text)')
-            fl = first_last.setdefault(short, [m, m, 0, code_of(t)])
-            fl[0], fl[1], fl[2] = min(fl[0], m), max(fl[1], m), fl[2] + n
-    out(f"## S8. Closing codes by year, 2020 to 2026-11 (all Illegal Parking, all statuses; files: {', '.join(tfiles)})")
+sec('S9')
+if not SECT['S9']:
+    out('## S9. G1 against G2')
     out()
-    RES['S8'] = {'by_year': {}, 'texts': {}}
-    rows = []
-    for y in sorted(by_year):
-        tot = sum(by_year[y].values())
-        RES['S8']['by_year'][y] = dict(by_year[y], total=tot)
-        rows.append([y, f'{tot:,}'] + [pcs(by_year[y].get(c, 0), tot) for c in CODES])
-    table(['year', 'logged'] + [f'% {c}' for c in CODES], rows)
-    out('Each distinct closing text (first 80 characters), its code, first and last month of logging, and count:')
-    out()
-    rows = []
-    for short, (f0, f1, n, c) in sorted(first_last.items(), key=lambda kv: (-kv[1][2])):
-        RES['S8']['texts'][short] = {'first': f0, 'last': f1, 'n': n, 'code': c}
-        rows.append([short.replace('|', '/'), c, f0, f1, f'{n:,}'])
-    table(['text (first 80 characters)', 'code', 'first month', 'last month', 'complaints'], rows)
-
-    out('## S9. The two "gone" texts apart: G1 against G2')
-    out()
-    rows = []
-    for y in sorted(by_year):
-        g1, g2 = by_year[y].get('G1', 0), by_year[y].get('G2', 0)
-        rows.append([y, f'{g1:,}', f'{g2:,}', pcs(g1, g1 + g2)])
-    table(['year (server)', 'G1', 'G2', '% G1 of the two'], rows)
 rows = []
 RES['S9'] = {}
 for label, m in groups:
@@ -405,6 +530,7 @@ for label, m in groups:
 table(['descriptor (W12 rows)', 'G1', 'G2', '% G1 of the two'], rows)
 
 # ---------------------------------------------------------------- S10 to S12 (where)
+sec('S10')
 out('## S10. Station houses (100 m of the seven listed) against the street (all eight)')
 out()
 RES['S10'] = {}
@@ -419,7 +545,7 @@ for label, m in [('at a listed station house', all8 & at_station), ('street', al
                          'contra': ctr, 'ticketed': tk}
     rows.append([label, f'{int(m.sum()):,}', f'{nc:,}', pc(int((d < 120).sum()), nc), pc(int((d < 300).sum()), nc),
                  pc(ctr, nc), pc(tk, nc)])
-table(['zone', 'logged', 'closed', 'under 2 min', 'under 5 min', 'contradicted label', 'ticketed'], rows)
+table(['zone', 'logged', 'closed', 'under 2 min', 'under 5 min', 'closed G1, G2, N or C', 'closed T (summons)'], rows)
 rows = []
 for i, s in enumerate(stations):
     m = all8 & at_station & (nearest == i)
@@ -429,6 +555,8 @@ for i, s in enumerate(stations):
     RES['S10'][s['precinct']] = {'n': int(m.sum()), 'closed': nc, 'u5m': u5}
     rows.append([s['precinct'], f'{int(m.sum()):,}', pc(u5, nc)])
 table(['station house', 'logged within 100 m', 'under 5 min'], rows)
+
+sec('S11')
 
 out('## S11. At most how much a fuller station-house list could change the street figure')
 out()
@@ -445,6 +573,8 @@ RES['S11'] = {'before': [b5, bn], 'after': [a5, an], 'top77_complaints': int(cou
 table(['street complaints (all eight)', 'under 5 min'],
       [['as the app counts them (seven station houses left out)', pc(b5, bn)],
        [f"also leaving out the 77 places with the most complaints ({int(counts[order[:77]].sum()):,} complaints)", pc(a5, an)]])
+
+sec('S12')
 
 out('## S12. Places that recur (all eight, complaints with a place; no place is named)')
 out()
@@ -465,6 +595,7 @@ out(f"Places with any complaint: {len(uniq):,}.")
 out()
 
 # ---------------------------------------------------------------- S13 (4a)
+sec('S13')
 out('## S13 (4a). Visit-text closings entered less than T minutes after logging, with a place, away from the listed station houses')
 out()
 base = visit & closed & street
@@ -477,15 +608,22 @@ for label, m in groups:
     rows.append([label] + [pc(x, den) for x in nums])
 table(['group', 'T = 1 min', 'T = 2 min', 'T = 5 min'], rows)
 fast = {t: base & all8 & (dur < 60 * t) for t in (1, 2, 5)}
-pc5 = Counter(pp[fast[5]].tolist())
+pc5 = Counter(p for p in pp[fast[5]].tolist() if p >= 0)
 rows = []
 RES['S13']['precincts'] = {}
 for p, n5 in pc5.most_common(15):
     den = int((base & all8 & (pp == p)).sum())
     n1, n2 = int((fast[1] & (pp == p)).sum()), int((fast[2] & (pp == p)).sum())
     RES['S13']['precincts'][str(p)] = {'den': den, 'T1': n1, 'T2': n2, 'T5': n5}
-    rows.append([('no precinct' if p < 0 else p), pc(n1, den), pc(n2, den), pc(n5, den)])
+    rows.append([p, pc(n1, den), pc(n2, den), pc(n5, den)])
 table(['precinct (15 with most at T = 5)', 'T = 1', 'T = 2', 'T = 5'], rows)
+negs = {lab: int((base & m & (dur < 0)).sum()) for lab, m in groups[-2:]}
+RES['S13']['closed_before_logged'] = negs
+RES['S13']['no_precinct_T5'] = int((fast[5] & ~hasprec).sum())
+out(f"Counted in every column above, as the spec's rule for 'under X' says: closings stamped before the logging time "
+    f"({negs['All eight']:,} among all eight, {negs['All Illegal Parking']:,} among all Illegal Parking). "
+    f"With no precinct, and so not ranked: {RES['S13']['no_precinct_T5']:,} at T = 5.")
+out()
 anyp = {t: len({p for p in pp[fast[t]].tolist() if p >= 0}) for t in (1, 2, 5)}
 RES['S13']['precincts_with_any'] = anyp
 out(f"Precincts with at least one such closing: T = 1: {anyp[1]}, T = 2: {anyp[2]}, T = 5: {anyp[5]} "
@@ -570,7 +708,10 @@ def batch_table(bs, pop_n, label, with_spread=True):
     return rows, r
 
 
-out('## S14 (4b). Batch closings: visit-text closings in one precinct entered within the same 60 seconds at k or more places')
+sec('S14')
+
+
+out('## S14 (4b). Batches: visit-text closings in one precinct entered within the same 60 seconds at k or more places')
 out()
 pop = visit & closed & hasprec
 pop_n = int(pop.sum())
@@ -597,20 +738,15 @@ table(['identical closing second, one precinct', 'groups', 'complaints in them']
       [[f'{k}+ places', f"{ss[k]['groups']:,}", f"{ss[k]['complaints']:,}"] for k in (2, 3)])
 
 # ---------------------------------------------------------------- S15 (4c)
+sec('S15')
 out('## S15 (4c). Closings before logging, and times stamped on the exact minute')
 out()
 cs0 = int(((cl % 60) == 0)[closed].sum())
 ks0 = int(((cr % 60) == 0).sum())
 negn = int((dur[closed] < 0).sum())
-RES['S15'] = {'W12': {'closed': int(closed.sum()), 'closed_sec0': cs0, 'logged': N, 'logged_sec0': ks0, 'neg': negn}}
-rows = [['W12 rows', f'{negn:,}', pc(cs0, int(closed.sum())), pc(ks0, N)]]
-if years:
-    RES['S15']['years'] = {}
-    for y in sorted({k[0] for k in ycell}):
-        r = ystats([(y, d) for d in DESCS + ['OT']])
-        RES['S15']['years'][y] = {k: r[k] for k in ('n', 'closed', 'cs0', 'ks0', 'neg')}
-        rows.append([f'{y} (server)', f"{r['neg']:,}", pc(r['cs0'], r['closed']), pc(r['ks0'], r['n'])])
-table(['period (all Illegal Parking)', 'closed before logged', 'closing on :00 seconds', 'logging on :00 seconds'], rows)
+RES.setdefault('S15', {})['W12'] = {'closed': int(closed.sum()), 'closed_sec0': cs0, 'logged': N, 'logged_sec0': ks0,
+                                    'neg': negn}
+table(S15_HEAD, [['W12 rows', f'{negn:,}', pc(cs0, int(closed.sum())), pc(ks0, N)]] + S15_YEAR_ROWS)
 rows = []
 cnt_c = Counter(pp[closed & hasprec].tolist())
 shares = []
@@ -627,7 +763,8 @@ out(f"Precincts with 1,000+ closings: {len(shares)}; lowest share among them: "
 out()
 
 # ---------------------------------------------------------------- S16 (4d)
-out('## S16 (4d). The same place closed as "gone or no action" again and again (all eight; no place is named)')
+sec('S16')
+out('## S16 (4d). Places with repeated G1, G2 or N closings, which the spec calls "gone or no action" (all eight; no place is named)')
 out()
 gm = all8 & hasp & closed & np.isin(cc, GONE)
 byplace = defaultdict(list)
@@ -645,15 +782,17 @@ for m_, D in ((3, 7), (5, 7), (10, 30)):
             places += 1
             comps += len(idxs)
             precs[Counter(pp[idxs].tolist()).most_common(1)[0][0]] += 1
-    RES['S16'][f'{m_}in{D}d'] = {'places': places, 'complaints': comps, 'precincts': dict(precs.most_common(10))}
-    rows.append([f'{m_}+ within {D} days', f'{places:,}', f'{comps:,}',
-                 ', '.join(f'{p}: {n}' for p, n in precs.most_common(10))])
-table(['rule', 'places', 'their gone-or-no-action closings (W12)', 'precincts with most such places (precinct: places)'], rows)
-out(f"Gone-or-no-action closings with a place (all eight): {int(gm.sum()):,}, at {len(byplace):,} places.")
+    precs.pop(-1, None)  # a place whose complaints mostly carry no precinct is counted as a place, not ranked
+    top = sorted(precs.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+    RES['S16'][f'{m_}in{D}d'] = {'places': places, 'complaints': comps, 'precincts': dict(top)}
+    rows.append([f'{m_}+ within {D} days', f'{places:,}', f'{comps:,}', ', '.join(f'{p}: {n}' for p, n in top)])
+table(['rule', 'places', 'their G1, G2 or N closings (W12)', 'precincts with most such places (precinct: places)'], rows)
+out(f"G1, G2 or N closings with a place (all eight): {int(gm.sum()):,}, at {len(byplace):,} places.")
 out()
 
 # ---------------------------------------------------------------- S17 (4e)
-out('## S17 (4e). After a contradicted closing, another complaint at the same place soon after (all eight)')
+sec('S17')
+out('## S17 (4e). After a G1, G2, N or C closing, another complaint logged at the same place (all eight)')
 out()
 allp = hasp
 order_c = np.lexsort((cr, pkey))
@@ -681,11 +820,12 @@ for label, m in groups:
     res_k = {X: int(HITS[X][sel].sum()) for X in HITS}
     RES['S17'][label] = {'den': int(len(sel)), 'h1': res_k[3600], 'h3': res_k[10800], 'h24': res_k[86400]}
     rows.append([label, f'{len(sel):,}', pc(res_k[3600], len(sel)), pc(res_k[10800], len(sel)), pc(res_k[86400], len(sel))])
-table(['descriptor of the closed complaint', 'contradicted closings with a place', 'new complaint there within 60 min',
+table(['descriptor of the closed complaint', 'G1, G2, N or C closings with a place', 'new complaint there within 60 min',
        'within 3 h', 'within 24 h'], rows)
 
 # ---------------------------------------------------------------- S18 (Q5)
-out('## S18 (Q5). What a rider can catch: contradicted-label closings, how soon after logging')
+sec('S18')
+out('## S18 (Q5). G1, G2, N or C closings: how soon after logging')
 out()
 RES['S18'] = {}
 rows = []
@@ -699,11 +839,12 @@ for label, m in groups[:-1]:
     q = {p: round(float(np.percentile(d, p, method='inverted_cdf')) / 60, 1) for p in (25, 50, 75, 90)}
     RES['S18'][label] = {'den': nc, **{f'w{x}': v for x, v in w.items()}, **{f'p{p}': v for p, v in q.items()}}
     rows.append([label, f'{nc:,}'] + [pc(w[x], nc) for x in (10, 30, 60, 180)] + [q[p] for p in (25, 50, 75, 90)])
-table(['descriptor', 'contradicted closings', 'within 10 min', 'within 30 min', 'within 60 min', 'within 3 h',
+table(['descriptor', 'G1, G2, N or C closings', 'within 10 min', 'within 30 min', 'within 60 min', 'within 3 h',
        'p25 min', 'p50 min', 'p75 min', 'p90 min'], rows)
 
 # ---------------------------------------------------------------- S19 (app: same minute)
-out('## S19. Base rate for the app\'s "entered within 60 seconds of N others in the precinct" sentence')
+sec('S19')
+out('## S19. How many other closings the precinct entered within 60 seconds of a G1, G2, N or C closing')
 out()
 allc = closed & hasprec
 t_by_p = {}
@@ -716,13 +857,14 @@ for i in sel.tolist():
     n_ = int(np.searchsorted(t, cl[i] + 60, 'right') - np.searchsorted(t, cl[i] - 60, 'left')) - 1
     bins['0' if n_ == 0 else '1' if n_ == 1 else '2-3' if n_ <= 3 else '4+'] += 1
 RES['S19'] = {'den': int(len(sel)), **bins}
-table(['others within +-60 s in the precinct', 'contradicted closings (all eight)'],
+table(['other closings within +-60 s in the precinct', 'G1, G2, N or C closings (all eight)'],
       [[b, pc(bins.get(b, 0), len(sel))] for b in ('0', '1', '2-3', '4+')])
 
 # ---------------------------------------------------------------- S20 (app: match ambiguity)
+sec('S20')
 out('## S20. How often the app\'s time-and-place search would find more than the rider\'s own complaint')
 out()
-CELL_LAT, CELL_LON = 150 / 111320.0, 150 / 84400.0
+CELL_LAT, CELL_LON = 150 / 110000.0, 150 / 82000.0
 cells = defaultdict(list)
 idx_p = np.nonzero(hasp)[0]
 cx = np.floor(la[idx_p] / CELL_LAT).astype(np.int64)
@@ -765,6 +907,7 @@ out(f"Stand-ins: {len(stand):,} complaints of the app descriptors with a place a
 out()
 
 # ---------------------------------------------------------------- S23 (Reading 2: by month)
+sec('S23')
 out('## S23 (Reading 2). By month of logging, all eight')
 out()
 days = (cr // 86400).astype(np.int64)
@@ -792,38 +935,4 @@ for mo in sorted(set(month.tolist())):
 table(['month logged', 'logged', 'closed', '% 4a T=2', '% 4a T=5', '% closings on :00 (all IP)', '% in a k=3 batch',
        '% G1', '% G2', '% N', '% C', '% T'], rows)
 
-# ---------------------------------------------------------------- S21, S22 (prior art)
-doi = load_json('*doi*.json')
-if doi:
-    name, j = doi[-1]
-    g = {x['g']: {k: int(v) for k, v in x.items() if k != 'g'} for x in j}
-    allg = {k: sum(g[x][k] for x in g) for k in g[next(iter(g))]}
-    RES['S21'] = {'file': name, 'PP': g.get('PP'), 'ALL': allg}
-    out(f'## S21. DOI 2024 Tables 12 and 13 on 2020-01-01 to 2022-08-30 (file {name}; shares of closed complaints)')
-    out()
-    rows = []
-    for label, r, doi_c in (('Illegal Parking, all', allg, (2.1, 5.6, 15.3)), ('Parking Permit Improper Use', g.get('PP'), (2.5, 5.8, 14.0))):
-        if not r:
-            continue
-        nc = r['nc']
-        for rd, (a, b, c) in (('<= N:00', (r['le5'], r['le10'], r['le20'])), ('whole minutes <= N', (r['lt6'], r['lt11'], r['lt21']))):
-            cum = [100 * x / nc for x in (a, b, c)]
-            band = [cum[0], cum[1] - cum[0], cum[2] - cum[1]]
-            dcum = sum(abs(x - y) for x, y in zip(cum, doi_c))
-            dband = sum(abs(x - y) for x, y in zip(band, doi_c))
-            rows.append([label, rd, f"{r['n']:,} / {nc:,}", ' / '.join(f'{x:.1f}' for x in cum), ' / '.join(f'{x:.1f}' for x in band),
-                         ' / '.join(f'{x:.1f}' for x in doi_c), f'{dcum:.1f}', f'{dband:.1f}'])
-    table(['complaints', '"or less" read as', 'logged / closed', 'cumulative 5 / 10 / 20 (%)', 'bands 0-5 / 5-10 / 10-20 (%)',
-           "DOI's rows (%)", 'distance, cumulative', 'distance, bands'], rows)
-if years:
-    out('## S22. Blocked Bike Lane closed in under 5 minutes, by year (from S5)')
-    out()
-    rows = []
-    for y in sorted({k[0] for k in ycell}):
-        r = RES['S5'].get(f'BL-{y}')
-        rows.append([y, pc(r['u5m'], r['closed'])])
-    table(['year', 'Blocked Bike Lane under 5 min'], rows)
-
-open(os.path.join(OUT, 'tables.md'), 'w', encoding='utf-8', newline='\n').write('\n'.join(LINES) + '\n')
-json.dump(RES, open(os.path.join(OUT, 'results.json'), 'w', encoding='utf-8'), indent=1, default=str)
-print(f'wrote {len(LINES)} lines to out/tables.md; rows {N}')
+finish(N)
