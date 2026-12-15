@@ -964,7 +964,7 @@ for i in np.nonzero(ctr_m)[0].tolist():
             HITS[X][i] = True
 RES['S17'] = {}
 rows = []
-for label, m in groups:
+for label, m in groups[:-1]:  # the population is the eight app descriptors: no separate "all Illegal Parking" row
     sel = np.nonzero(ctr_m & m)[0]
     if not len(sel):
         continue
