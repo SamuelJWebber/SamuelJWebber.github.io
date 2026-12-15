@@ -294,3 +294,10 @@ the count of glass faces left visible on the held-out set, it is not shipped, an
 ### What it cannot show
 Night, rain, tinted glass, reflections of sky on the windshield, phone photos, and New York streets; rule 4's band
 is drawn for a car seen roughly head on and will miss a driver seen from the side.
+
+### Reading 1 of the fourth measurement (2026-12-15, about 15:15, before any number)
+Made precise while writing the code, before anything was scored: a glass region is made only by a plate box the
+detector scores at least 0.5 (and passes the size test of the third measurement), or by a box the plate reader
+itself read; a face box counts inside a region when its centre lies in it; the band of rule 4 is drawn only above
+the reader's own box. The code is in `lib/redact.js` (`glassRegions`, `glassBand`, `TUNE.face.glass`) and is off:
+`TUNE` carries no `glass`, so the app's covers are unchanged.
