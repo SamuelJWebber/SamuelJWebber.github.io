@@ -384,6 +384,20 @@ try {
       assert.match(await page.locator('#fu-offer').innerText(), /^Broadway, between Spring St and Broome St: you reported a car here 1 hour 1\d minutes ago\. Still there\?/);
       const box = await page.locator('#fu-offer [data-fu="photo"]').boundingBox(); assert.ok(box.height >= 44, `button ${box.height} px high`);
       const tall = (await page.locator('#fu-offer').boundingBox()).height; assert.ok(tall <= 110, `the offer is ${Math.round(tall)} px high`); notes.push(`${W}: the offer line is ${Math.round(tall)} px high`);
+      // it comes and goes on a GPS fix, so it takes no room in the page: it lies inside the camera's picture, clear of
+      // the zoom buttons, the chips and the start button, and the first violation button stays where it is
+      const geo = await page.evaluate(() => {
+        const el = document.querySelector('#fu-offer'), vf = document.querySelector('#vf'), top = () => Math.round(document.querySelector('#vgrid button').getBoundingClientRect().top);
+        const box = x => { const q = x.getBoundingClientRect(); return { l: q.left, t: q.top, r: q.right, b: q.bottom }; };
+        const shown = top(), o = box(el), v = box(vf);
+        const others = [...document.querySelectorAll('#vf-tools button, #vf-overlay:not([hidden]) .vchip, #vf-start:not([hidden]) .btn')].filter(x => x.getBoundingClientRect().height > 0).map(x => ({ id: x.id || x.textContent, ...box(x) }));
+        el.hidden = true; const gone = top(); TTFollowUI.offer(true); const back = top();
+        return { shown, gone, back, visible: !el.hidden, inside: o.l >= v.l - 0.5 && o.r <= v.r + 0.5 && o.t >= v.t - 0.5 && o.b <= v.b + 0.5, hits: others.filter(q => q.l < o.r && q.r > o.l && q.t < o.b && q.b > o.t).map(q => q.id), checked: others.length };
+      });
+      assert.equal(geo.gone, geo.shown, `the first violation button is at ${geo.shown} px with the offer and ${geo.gone} px without it`);
+      assert.equal(geo.back, geo.shown); assert.ok(geo.visible, 'the offer comes back');
+      assert.ok(geo.inside, 'the offer lies inside the viewfinder'); assert.deepEqual(geo.hits, [], `the offer covers ${geo.hits.join(', ')}`);
+      assert.ok(geo.checked >= 1, 'something on the viewfinder was checked against it');
       await shot(page, 'offer');
     });
     await page.waitForFunction(() => ocr.full, null, { timeout: 120000 }).catch(() => {});

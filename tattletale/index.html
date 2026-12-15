@@ -64,7 +64,15 @@ main > *, .card > *, .grid2 > *, .grid3 > * { min-width: 0; }
 .vchip.ok { background: rgba(31,122,70,.9); }
 /* zoom and light buttons on the viewfinder, and the box drawn round the plate the reader found */
 .viewfinder { touch-action: pan-y; }
-.vtools { position: absolute; top: 8px; right: 8px; max-width: calc(100% - 16px); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; z-index: 2; }
+/* the zoom buttons at the top right, and the "still there?" line under them (lib/followup-ui.js): it appears and goes
+   on a GPS fix, so it lies over the picture and never moves the violation buttons under the rider's thumb. The row of
+   zoom buttons keeps its height while the camera is off, so the line does not move when they appear. */
+.vtop { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; z-index: 3; pointer-events: none; }
+.vtop > * { pointer-events: auto; }
+.vtools { max-width: 100%; min-height: 44px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+/* with the line up and the camera off, the start screen keeps its heading and button below the line */
+.viewfinder:has(#fu-offer:not([hidden])) .start { align-content: end; padding-bottom: 16px; }
+.viewfinder:has(#fu-offer:not([hidden])) .start p { display: none; }
 .vtool.ask { border-color: #ffd400; box-shadow: 0 0 0 3px rgba(255,212,0,.55); animation: ask 1.2s ease-in-out infinite; }
 @keyframes ask { 50% { box-shadow: 0 0 0 7px rgba(255,212,0,.15); } }
 @media (prefers-reduced-motion: reduce) { .vtool.ask { animation: none; } }
@@ -184,11 +192,11 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
 </header>
 <main>
   <section id="view-report">
-    <div id="fu-offer" hidden></div>
     <div class="viewfinder" id="vf">
       <video id="cam" playsinline muted autoplay></video>
       <div class="vbox" id="vf-box" hidden></div>
-      <div class="vtools" id="vf-tools"></div>
+      <!-- the zoom buttons, and under them the "still there?" line: inside the picture, so neither takes room in the page -->
+      <div class="vtop" id="vf-top"><div class="vtools" id="vf-tools"></div><div id="fu-offer" hidden></div></div>
       <div class="start" id="vf-start">
         <h2>Point at the car, tap what it's doing</h2>
         <p>TattleTale reads the plate and the block on your phone, then opens a text to 311 with everything filled in. You press Send.</p>

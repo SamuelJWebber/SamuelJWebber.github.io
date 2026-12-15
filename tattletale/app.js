@@ -229,7 +229,7 @@ async function nextLens() {
 const pinch = new Map(); let pinchFrom = null, pinchAt = 0;
 const spread = () => { const [p, q] = [...pinch.values()]; return Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY); };
 let tapFrom = null;
-vf.addEventListener('pointerdown', e => { pinch.set(e.pointerId, e); tapFrom = pinch.size === 1 && !e.target.closest('button') ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; if (pinch.size === 2) pinchFrom = { d: spread(), z: cam.zoom }; });
+vf.addEventListener('pointerdown', e => { pinch.set(e.pointerId, e); tapFrom = pinch.size === 1 && !e.target.closest('button, #fu-offer') ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; if (pinch.size === 2) pinchFrom = { d: spread(), z: cam.zoom }; });
 // a single tap on the picture: ask the camera to focus and set its exposure there (phones that take the request do it; others ignore it)
 vf.addEventListener('pointerup', e => {
   const t = tapFrom; tapFrom = null;

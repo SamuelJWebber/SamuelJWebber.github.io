@@ -41,11 +41,12 @@
 .fu-looks figure { margin: 0; flex: 0 0 auto; width: 112px; }
 .fu-looks img, .fu-looks .ph { width: 112px; height: 82px; object-fit: cover; border-radius: 6px; display: grid; place-items: center; background: var(--paper); font-size: .8rem; color: var(--muted); }
 .fu-looks figcaption { font-size: .75rem; color: var(--muted); }
-.fu-offer { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: 4px 6px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 10px; padding: 6px 6px 6px 10px; margin-bottom: 10px; font-size: .8rem; line-height: 1.3; }
-.fu-offer p { margin: 0; min-width: 0; }
+/* #fu-offer lies inside the viewfinder, under its zoom buttons (index.html .vtop): it takes no room in the page */
+.fu-offer { align-self: stretch; display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: 4px 6px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 10px; padding: 6px 6px 6px 10px; margin: 0; font-size: .8rem; line-height: 1.3; box-shadow: 0 2px 10px rgba(0,0,0,.35); }
+.fu-offer p { margin: 0; min-width: 0; grid-column: 1 / -1; }
 .fu-offer .btn { padding: 6px 12px; }
+.fu-offer .btn:first-of-type { grid-column: 2; }
 .fu-offer .x { min-width: 44px; padding: 0; }
-@media (max-width: 520px) { .fu-offer p { grid-column: 1 / -1; } .fu-offer .btn:first-of-type { grid-column: 2; } }
 .fu-sum { display: grid; gap: 8px; }
 .fu-sum p { margin: 0; }
 .fu-modal .card { max-width: 640px; display: flex; flex-direction: column; padding: 0; gap: 0; overflow: hidden; }
