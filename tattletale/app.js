@@ -858,7 +858,7 @@ document.addEventListener('click', async e => {
     a.disabled = true;
     try {
       const c = canvasFrom(src, 4096), blob = await toBlob(c, 0.9);
-      const id = await misses.add({ blob, w: c.width, h: c.height, read: d._read || { plate: d.plate || '', via: 'live' }, shown: d.plate || '', truth: d.plateTouched ? d.plate : '', truthState: d.plateState || '', camera: d.camera || null, source: d.fromPhoto ? 'photo' : 'camera', app: 'tt-v14' });
+      const id = await misses.add({ blob, w: c.width, h: c.height, read: d._read || { plate: d.plate || '', via: 'live' }, shown: d.plate || '', truth: d.plateTouched ? d.plate : '', truthState: d.plateState || '', camera: d.camera || null, source: d.fromPhoto ? 'photo' : 'camera', app: 'tt-v15' });
       if (!id) toast(`Bad reads are full (${misses.MAX}). Save them as a .zip in About, then delete them.`);
       else { d._missId = id; toast('Kept on this phone. Type the right plate, then send as usual.'); }
     } catch { toast('Could not keep it: the phone refused to store the picture.'); }
@@ -1549,7 +1549,7 @@ $('#set-review').checked = !!settings.review;
 TTFollowUI.init({
   store, read: (bmp, o) => ocr.read(bmp, o), photoMeta, hereNow, keepPhoto, savePhoto, photoName, toast, esc, canvasFrom, download, outcomes: OUTCOMES,
   position: () => (here.lat != null && Date.now() - here.ts < 60000 ? { lat: here.lat, lon: here.lon, acc: here.acc } : null),
-  redraw: () => { if (currentView === 'log') renderLog(); }, fetchJSON: sodaGet, appVersion: 'tt-v14',
+  redraw: () => { if (currentView === 'log') renderLog(); }, fetchJSON: sodaGet, appVersion: 'tt-v15',
 });
 bindAI();
 bindBackup();

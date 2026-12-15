@@ -346,6 +346,112 @@ try {
     assert.equal(await page.evaluate(() => typeof TTFollowUI), 'object');
   });
 
+  // ---------- 5. a full phone: the quota forced just above what is stored ----------
+  await step('full phone: a photo, a queued batch, a second look, a bad read and a saved copy that do not fit are refused honestly; the rider is told; nothing claims a photo it lacks', async () => {
+    const pre = await snap(page);
+    const origin = new URL(BASE).origin;
+    const { usage } = await page.evaluate(() => navigator.storage.estimate());
+    // Chromium enforces an overridden quota on writes but does not show it in estimate(), and its own count of what is
+    // used is not estimate()'s: so the quota is searched for, until a 1.2 MB write is refused and a 30 KB one is not.
+    // The probe's database is made before the quota is lowered (making one needs room too). Chromium enforces an
+    // overridden quota on connections opened after it (an open connection keeps the room it was told of), and
+    // estimate() does not show it: so each probe opens afresh, the quota is searched for until a 1.2 MB write is
+    // refused and a 30 KB one is not, and the app is reloaded so its own connections are opened under it.
+    await page.evaluate(() => new Promise(ok => { const r = indexedDB.open('tt-quota-probe', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onsuccess = () => { r.result.close(); ok(); }; r.onerror = () => ok(); }));
+    const fits = n => page.evaluate(n => new Promise(ok => { const o = indexedDB.open('tt-quota-probe', 1); o.onerror = () => ok(false); o.onsuccess = () => { const db = o.result, tx = db.transaction('s', 'readwrite'); tx.objectStore('s').put(new Blob([new Uint8Array(n).fill(7)]), 'k'); tx.oncomplete = () => { const t2 = db.transaction('s', 'readwrite'); t2.objectStore('s').clear(); t2.oncomplete = () => { db.close(); ok(true); }; }; tx.onabort = () => { db.close(); ok(false); }; }; }), n);
+    let how = 'the browser\'s quota, forced low';
+    try {
+      let lo = 0, hi = usage + 400e3, quota = 0;
+      for (let i = 0; i < 6; i++) { await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: hi }); if (await fits(1.2e6)) break; lo = hi; hi += 20e6; }
+      for (let i = 0; i < 30 && !quota; i++) {
+        const mid = Math.round((lo + hi) / 2); await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: mid });
+        if (await fits(1.2e6)) hi = mid; else if (!(await fits(30e3))) lo = mid; else quota = mid;
+      }
+      await page.evaluate(() => new Promise(ok => { const r = indexedDB.deleteDatabase('tt-quota-probe'); r.onsuccess = r.onerror = r.onblocked = () => ok(); }));
+      if (quota) { await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: quota }); await page.reload(); await ready(page); }
+      else {
+        // stand-in: the same refusal the browser gives, for any write of a picture over 100 KB (fixture-proven only)
+        await cdp.send('Storage.overrideQuotaForOrigin', { origin });
+        how = 'a stand-in refusing every picture over 100 KB (the forced quota did not bite)';
+        await page.evaluate(() => { const put = IDBObjectStore.prototype.put, add = IDBObjectStore.prototype.add; const big = v => (v instanceof Blob && v.size > 100e3) || (v && v.blob instanceof Blob && v.blob.size > 100e3); IDBObjectStore.prototype.put = function (v, ...a) { if (big(v)) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); return put.call(this, v, ...a); }; IDBObjectStore.prototype.add = function (v, ...a) { if (big(v)) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError'); return add.call(this, v, ...a); }; });
+      }
+      notes.push(`full phone, by ${how}${quota ? `: quota ${(quota / 1e6).toFixed(1)} MB, estimate() says ${(usage / 1e6).toFixed(1)} MB used` : ''}`);
+      const out = await page.evaluate(async () => {
+        const said = []; const t0 = window.toast; window.toast = m => { said.push(m); t0(m); };
+        const o = {};
+        // the check screen: the photo first; it does not fit
+        const c = window.__noise(1920, 1440, 99, 'TST888'), r = newReport('bike_lane', { lat: 40.7226, lon: -73.9982 });
+        Object.assign(r, { plate: 'TST888', street: 'BROADWAY', houseNumber: '520', borough: 'MANHATTAN' });
+        o.photo = await keepPhoto(r, c); o.claim = r.photoKept; o.text = smsBody(r);
+        r.status = 'opened'; r.channel = 'sms'; r.sentAt = new Date().toISOString(); r.message = o.text; o.saved = await store.save(r); o.id = r.id;
+        // a second look on that report
+        o.look = await keepPhoto({ ...r }, window.__noise(1600, 1200, 98, 'TST888 LOOK'), `${r.id}#k1`);
+        // three photos into the queue
+        const files = []; for (let i = 0; i < 3; i++) files.push(new File([await window.__jpeg(window.__noise(1600, 1200, 700 + i, 'TSTF' + i), 0.8)], `f${i}.jpg`, { type: 'image/jpeg', lastModified: Date.now() - (3 - i) * 60000 }));
+        window.__curbTest.readPlate = f => 'TSTF' + f.name.slice(1, 2);
+        await queueFiles(files); o.queued = window.__curbTest.queue;
+        // a bad read
+        try { o.miss = await misses.add({ blob: await window.__jpeg(window.__noise(2400, 1800, 97, 'TSTM9'), 0.9), w: 2400, h: 1800, read: { plate: 'TSTM9' }, shown: 'TSTM9', truth: '', truthState: '', camera: null, source: 'camera' }); } catch (e) { o.miss = 'refused: ' + (e && e.name); }
+        // a saved copy holding a report this phone does not have, with a 2 MB photo
+        const rep = { ...r, id: 'impfull1', plate: 'TST889', photoKept: true, updatedAt: new Date().toISOString() };
+        const zip = await TTBackup.zipStore([{ name: TTBackup.MANIFEST, data: JSON.stringify({ format: TTBackup.FORMAT, version: 1, reports: [rep], photos: { impfull1: 'photos/x.jpg' } }) }, { name: 'photos/x.jpg', data: await window.__jpeg(window.__noise(1920, 1440, 96, 'TST889'), 0.92) }]);
+        o.imp = await TTBackup.importZip(store, zip); o.impSays = TTBackup.summary(o.imp);
+        o.said = said; window.toast = t0;
+        return o;
+      });
+      notes.push(`full phone: told ${out.said.length} times: ${[...new Set(out.said)].map(s => JSON.stringify(s)).join(' / ')}; copy: ${out.impSays}; bad read: ${out.miss}; queue: ${JSON.stringify(out.queued)}`);
+      assert.equal(out.photo, false, 'the photo was kept although it cannot fit');
+      assert.equal(out.claim, false); assert.ok(!/I have a photo/.test(out.text) && /Photo not kept/.test(out.text), out.text);
+      assert.equal(out.look, false);
+      assert.ok(out.said.some(s => /storage is full/i.test(s)), 'the rider was not told the storage is full');
+      assert.ok(/could not be brought in/.test(out.impSays), out.impSays);
+      const s = await snap(page);
+      assert.deepEqual(claims(s), [], 'a report claims a photo that is not there');
+      const stray = Object.keys(s.photos).filter(k => !pre.photos[k]);
+      assert.deepEqual(stray, [], 'photos were written although the storage was full');
+      sameData(pre, { ...s, reports: s.reports.filter(r => pre.reports.some(p => p.id === r.id)) }, 'full phone (what was there before)');
+    } finally { await cdp.send('Storage.overrideQuotaForOrigin', { origin }); }
+  });
+
+  // ---------- 6. a tab killed mid-save ----------
+  await step('a tab closed between the photo write and the report write, and the other way round: the next start keeps the photo, nothing claims what is not there', async () => {
+    const t = watch(await ctx.newPage(), 'tab 3'); await t.goto(BASE); await ready(t);
+    const ids2 = await t.evaluate(async () => {
+      // the check screen keeps the photo, then the tab dies before Send writes the report
+      const d = newReport('bike_lane', {}); d.plate = 'TST555';
+      if (!(await keepPhoto(d, window.__noise(1600, 1200, 4321, 'TST555')))) throw new Error('no photo');
+      // one tap whose photo was slower than the text: the report is written first, saying no photo; the photo lands after
+      const e = newReport('bike_lane', {}); e.plate = 'TST556'; e.status = 'opened'; e.sentAt = new Date().toISOString(); e.message = smsBody(e); await store.save(e);
+      if (!(await store.putPhoto(e.id, await window.__jpeg(window.__noise(800, 600, 4322, 'TST556'), 0.8)))) throw new Error('no photo');
+      return [d.id, e.id];
+    });
+    await t.close(); // killed: neither the draft's report nor the second report's "photoKept" was written
+    await page.reload(); await ready(page); await page.waitForTimeout(1500);
+    const s = await snap(page), [d, e] = ids2;
+    assert.ok(!s.reports.some(r => r.id === d) && s.photos[d], 'the draft\'s photo was deleted at the first start, or its report appeared');
+    assert.ok(JSON.parse(s.ls['tt-orphan-photos'] || '{}')[d], 'the orphan is not noted for the clean-up a day later');
+    const r = s.reports.find(x => x.id === e);
+    assert.ok(r && r.photoKept === false && /Photo not kept/.test(r.message) && s.photos[e], 'the report written first');
+    assert.deepEqual(claims(s), []);
+    notes.push('killed mid-save: the photo written first stays (cleared a day later if still without a report); a report written first says "Photo not kept." and the photo that landed after is kept but not claimed');
+  });
+
+  // ---------- 7. the merge lands minutes after his last visit: the browser's HTTP cache still holds the old files ----------
+  await step(`(e) within GitHub's 10 minutes (max-age=600): the offline copy ${V_NEW} keeps the new files, not the old ones still in the HTTP cache`, async () => {
+    ROOT = OLD; await hoursLater(); await page.reload(); await ready(page); await waitCache(page, V_OLD, V_NEW);
+    await page.reload(); await ready(page); // every old file is now fresh in the HTTP cache
+    ROOT = NEW; // no hoursLater(): the merge, minutes later
+    await page.reload(); await ready(page); await waitCache(page, V_NEW, V_OLD);
+    const kept = await page.evaluate(async files => {
+      const c = await caches.open(files.v), out = {};
+      for (const f of files.list) { const r = await c.match(new URL(f, location.href).href); out[f] = r ? await r.text() : null; }
+      return out;
+    }, { v: V_NEW, list: ['index.html', 'app.js', 'lib/store.js', 'sw.js'].filter(f => f !== 'sw.js') });
+    const served = f => { const b = fs.readFileSync(path.join(NEW, f), 'utf8'); return !BUMPED && f === 'app.js' ? b.split(`'${V_OLD}'`).join(`'${V_NEW}'`) : b; };
+    const stale = Object.keys(kept).filter(f => kept[f] !== served(f));
+    assert.deepEqual(stale, [], `${V_NEW} keeps the old release's copy of ${stale.join(', ')}: offline, the phone would run those`);
+  });
+
   await step(`(d) the release is bumped: sw.js says ${V_DISK}, the live release ${V_OLD}`, async () => {
     assert.ok(BUMPED, `sw.js still says ${V_OLD}: shipped like this, the new worker would put its files into the old release's cache "${V_OLD}" in place and delete nothing; this run served it as ${V_NEW}`);
   });
@@ -353,7 +459,7 @@ try {
 } finally {
   await ctx.close().catch(() => {});
   server.close();
-  fs.rmSync(PROFILE, { recursive: true, force: true });
+  try { fs.rmSync(PROFILE, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch (e) { notes.push(`the browser profile was left in the temp folder: ${e.code}`); }
 }
 for (const [s, n, ms, e] of results) console.log(`${s.padEnd(4)} ${n} (${ms} ms)${e ? '\n     ' + e : ''}`);
 for (const n of notes) console.log('note: ' + n);
