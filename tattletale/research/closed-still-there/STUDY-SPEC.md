@@ -226,3 +226,31 @@ and one page cut short), and its pages are not used. The whole of W12, and the g
 2026-12-15 in one sitting. Reason: one snapshot of one day, not a mix of two. Effect: complaints still open on 12-10 may be closed
 in this snapshot, and the city may have corrected rows in between; the window, the definitions and the tables are
 unchanged.
+
+## Reading 3 (2026-12-15, about 14:00 New York time; made while reading the code against the spec, before the code ran on any real row)
+The analysis code was read line by line against the text above and made to pass a self-test on sixteen hand-made
+rows (`selftest.py`, 71 checks). Where the code as found and the spec disagreed, or the spec left a choice, this is
+what was decided. No table had been computed, and no real row had been through the code.
+1. **A complaint with no precinct is not a precinct** (section 2). As found, the code printed "no precinct" as a row
+   of S3 and S7 and could rank it in S13's and S16's lists. It is now left out of those rows and ranks, and its count
+   is printed beside the table.
+2. **S5, "shares in each band"**: the table gives the shares under 1, 2, 5, 10, 30, 60 minutes and over 3, 12, 24
+   hours (sums of the server's bands, the same columns as S1), and the band holding the median.
+3. **S8**: two closing texts are different texts when they differ anywhere, not only in their first 80 characters
+   (as found, texts sharing 80 characters were merged). Each is shown by its first 80 characters and its length. The
+   shares are of all complaints logged in the year; a complaint with no text is code 0.
+4. **S13**: a closing stamped before the logging time counts as "less than T minutes", as section 2 says of every
+   "under X"; how many there are is printed beside the table.
+5. **S11**: when several places tie for the 77th rank, the lower place key is taken.
+6. **S20** (a repair, no rule changed): the search grid's cells were a little under 150 m (149.8 m north to south,
+   and under 150 m east to west north of about latitude 40.7), so a complaint within 150 m could have been missed;
+   they are now at least 150 m everywhere in the city.
+7. **Presentation**: in the wide tables each share is followed by its count in brackets, and the denominator is the
+   "closed" (or stated) column of the same row. Headings name the codes (G1, G2, N, C) instead of the words
+   "contradicted" and "gone"; the definitions of section 2 are unchanged.
+8. **Requests**: the grouped requests (years, texts, doi) are sent before the rows, not after, because the session
+   has a fixed end; and two requests not in section 4 are added: `count` (rows and closed rows in W12, sent before
+   and after the pages, to check that the pages hold every row and that the table did not change meanwhile) and
+   `check` (W12 by descriptor, counted by the server, a second way to S1 and S15). The limits of section 4 hold.
+9. **Server files**: a result of 5,000 groups (the request's limit) or a cell found in two files stops the run
+   instead of being counted. A page of rows that does not end in a line break is refused.
