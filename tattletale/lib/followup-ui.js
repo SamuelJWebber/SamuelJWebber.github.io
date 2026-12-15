@@ -148,7 +148,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     return `<div class="fu-cands">${list.filter(Boolean).map(one).join('')}<p class="small" data-fu-how>${how}</p></div>`;
   }
   function closedFormHTML(r) {
-    const opts = [...F.CONTRADICTED, ...F.DONE, 'Other'];
+    const opts = [...F.NO_TICKET, ...F.DONE, 'Other'];
     return `<div class="fu-form" data-fu-form="${esc(r.id)}">
       <label class="f" for="fu-cl-at">When 311's message said it was closed (New York time)<input type="datetime-local" id="fu-cl-at" value="${esc(R.toLocalInput(new Date(now())).slice(0, 16))}"></label>
       <label class="f" for="fu-cl-label">What it said<select id="fu-cl-label">${opts.map(o => `<option>${esc(o)}</option>`).join('')}</select></label>
@@ -169,9 +169,9 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const c = r.city, cl = ev.closing;
     if (cl && c && c.closed && cl.src === 'city') {
       const m = F.minsBetween(c.created, c.closed), maybe = ev.match && ev.match.kind === 'time-place' ? '?' : '';
-      return chip(F.labelKind(cl.label) === 'done' ? 'ok' : F.labelKind(cl.label) === 'contradicted' || m < 10 ? 'bad' : 'warn', `NYPD closed in ${F.fmtMin(m)}${maybe}`);
+      return chip(F.labelKind(cl.label) === 'done' ? 'ok' : F.labelKind(cl.label) === 'noticket' || m < 10 ? 'bad' : 'warn', `NYPD closed in ${F.fmtMin(m)}${maybe}`);
     }
-    if (cl) return chip('warn', `Closed (your note): ${cl.label}`);
+    if (cl) return chip('warn', `Closed (your note): ${R.labelOf(cl.label)}`);
     return '';
   }
   const poolRows = list => (list || []).map(r => F.poolRow(r, { now: now(), appVersion: D.appVersion })).filter(Boolean);
@@ -190,10 +190,11 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     await D.store.save(r2); return true;
   }
   // only a city row the rider said is theirs may fill in "What happened"; what it filled in is noted, so taking the
-  // pick back can undo it (and nothing the rider chose themselves)
+  // pick back can undo it (and nothing the rider chose themselves). A row saved with an older label fills in today's.
   function settleOutcome(r) {
-    const c = r.city; if (!(c && (c.match === 'rider' || c.match === 'sr') && c.closed && (!r.outcome || r.outcome === 'Waiting') && (D.outcomes || []).includes(c.result))) return;
-    r.outcome = c.result; r.follow = r.follow && typeof r.follow === 'object' ? r.follow : { v: F.VERSION }; r.follow.outcomeSet = c.result;
+    const c = r.city, label = c && R.labelOf(c.result);
+    if (!(c && (c.match === 'rider' || c.match === 'sr') && c.closed && (!r.outcome || r.outcome === 'Waiting') && (D.outcomes || []).includes(label))) return;
+    r.outcome = label; r.follow = r.follow && typeof r.follow === 'object' ? r.follow : { v: F.VERSION }; r.follow.outcomeSet = label;
   }
   async function autoCheck() {
     if (checking || !online()) return; checking = true; let changed = false;
@@ -293,7 +294,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (k === 'pick') { const r = D.store.get(id); if (r && F.choose(r, b.dataset.key)) { settleOutcome(r); await D.store.save(r); D.toast('Saved as yours'); } D.redraw(); return; }
     if (k === 'unpick') {
       const r = D.store.get(id);
-      if (r && F.unchoose(r)) { if (r.follow.outcomeSet && r.outcome === r.follow.outcomeSet) r.outcome = 'Waiting'; delete r.follow.outcomeSet; await D.store.save(r); D.toast('Taken back: pick again, or none'); }
+      if (r && F.unchoose(r)) { if (r.follow.outcomeSet && R.labelOf(r.outcome) === R.labelOf(r.follow.outcomeSet)) r.outcome = 'Waiting'; delete r.follow.outcomeSet; await D.store.save(r); D.toast('Taken back: pick again, or none'); }
       D.redraw(); return;
     }
     if (k === 'closed311') { formFor = id; D.redraw(); return; }

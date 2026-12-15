@@ -100,6 +100,15 @@ test('outcomes: station and street complaints are bucketed apart', () => {
   assert.equal(R.outcomeSentence(s, 0), '');
 });
 
+test('outcomes: the bars are named in labels that claim no more than the closing words (no "gone", no "moved along")', () => {
+  const G1 = 'The New York City Police Department responded to the complaint and observed no criminal violation upon their arrival.';
+  const G2 = 'The New York City Police Department responded to the complaint and with the information available observed no evidence of a criminal violation at that time.';
+  const C = 'The New York City Police Department responded to the complaint and their investigation determined that no criminal violation existed. The condition was corrected without the need to issue a summons or effect an arrest.';
+  const s = R.parseStats([{ resolution_description: G1, status: 'Closed', n: '300' }, { resolution_description: G2, status: 'Closed', n: '200' }, { resolution_description: C, status: 'Closed', n: '50' }, { resolution_description: DESC.summons, status: 'Closed', n: '450' }]);
+  assert.deepEqual(Object.fromEntries(s.all.buckets), { 'Police saw no criminal violation': 500, Ticketed: 450, 'Corrected, no ticket': 50 });
+  assert.doesNotMatch(JSON.stringify(s), /gone|moved along|when police came/i);
+});
+
 test('bus stop and "other sign" share one 311 descriptor, and the list is told apart by button', () => {
   const shared = R.VIOLATIONS.filter(v => v.detail === 'Posted Parking Sign Violation').map(v => v.key);
   assert.deepEqual(shared, ['bus', 'posted_sign']);

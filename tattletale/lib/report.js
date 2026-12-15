@@ -148,13 +148,18 @@
   const CITY_FIELDS = 'unique_key,created_date,closed_date,status,complaint_type,descriptor,descriptor_2,resolution_description,resolution_action_updated_date,police_precinct,incident_address,cross_street_1,cross_street_2,intersection_street_1,intersection_street_2,latitude,longitude';
   // Every closing text 311 gave illegal-parking complaints from 2026-09-10 to 2026-12-08 falls in one of these but one
   // (a single complaint closed with a homeless-encampment text).
+  // Each label claims no more than the city's words. "observed no criminal violation upon their arrival" and "observed
+  // no evidence of a criminal violation at that time" never say the car was gone (illegal parking is a traffic
+  // infraction, not a crime), and "the condition was corrected without the need to issue a summons" never says anyone
+  // was moved along.
+  const NO_CRIME = 'Police saw no criminal violation', CORRECTED = 'Corrected, no ticket';
   function bucket(desc, status) {
     if (!desc) return status === 'Closed' ? 'Closed, no detail' : 'Still open';
     if (/issued a summons/i.test(desc)) return 'Ticketed';
     if (/made an arrest/i.test(desc)) return 'Arrest';
     if (/tow truck to remove/i.test(desc)) return 'Towed';
-    if (/corrected without the need/i.test(desc)) return 'Moved along, no ticket';
-    if (/upon their arrival|no evidence of a criminal violation/i.test(desc)) return 'Gone when police came';
+    if (/corrected without the need/i.test(desc)) return CORRECTED;
+    if (/upon their arrival|no evidence of a criminal violation/i.test(desc)) return NO_CRIME;
     if (/police action was not necessary/i.test(desc)) return 'Police said no action needed';
     if (/does not fall under the jurisdiction/i.test(desc)) return 'Sent to another agency';
     // "reviewed your complaint and provided additional information below": the information is not in the open data
@@ -163,6 +168,11 @@
     if (/unable to gain entry/i.test(desc)) return 'Could not get in';
     return 'Other';
   }
+  // Reports saved before 2026-12-15 hold the older labels (in outcome, city.result, follow.riderClosed.result and
+  // follow.outcomeSet). They are never rewritten unasked: every place that tests or draws a label goes through labelOf,
+  // which gives today's label for an old one and any other value as it is.
+  const OLD_LABELS = { 'Gone when police came': NO_CRIME, 'Moved along, no ticket': CORRECTED };
+  const labelOf = s => (Object.prototype.hasOwnProperty.call(OLD_LABELS, s) ? OLD_LABELS[s] : s);
   // ---------- Stats: street complaints, apart from complaints logged at police station houses ----------
   // Minutes from 311 logging a complaint to NYPD entering a result. Whole calendar days come from date_diff_d,
   // so a closing after a month end is measured like any other (the earlier form left those complaints out).
@@ -288,9 +298,9 @@
   // ---------- CSV ----------
   const CSV_COLS = ['createdAt', 'sentAt', 'kind', 'violation', 'status', 'channel', 'ref', 'outcome', 'observedAt', 'plate', 'plateState', 'houseNumber', 'street', 'borough', 'zip', 'crossFrom', 'crossTo', 'bikeLane', 'lat', 'lon', 'acc', 'locSource', 'photo', 'company', 'notes', 'city_key', 'match', 'city_descriptor', 'city_address', 'city_logged', 'nypd_closed', 'minutes_to_close', 'nypd_result', 'precinct', 'rechecks', 'ai1_model', 'ai1_violation', 'ai1_p', 'ai1_plate', 'ai1_ms', 'ai2_model', 'ai2_violation', 'ai2_p', 'ai2_plate', 'ai2_ms'];
   function toCSV(rs) {
-    rs = rs.map(r => ({ ...r, acc: r.acc == null ? '' : Math.round(r.acc), photo: r.photoKept ? 'yes' : 'no',
+    rs = rs.map(r => ({ ...r, acc: r.acc == null ? '' : Math.round(r.acc), photo: r.photoKept ? 'yes' : 'no', outcome: labelOf(r.outcome),
       city_key: r.city?.key, match: r.city?.match || (r.city ? 'nearest' : ''), city_descriptor: r.city?.descriptor, city_address: r.city?.address,
-      city_logged: r.city?.created, nypd_closed: r.city?.closed, minutes_to_close: r.city?.closed ? Math.round(minsBetween(r.city.created, r.city.closed)) : '', nypd_result: r.city?.result, precinct: r.city?.precinct,
+      city_logged: r.city?.created, nypd_closed: r.city?.closed, minutes_to_close: r.city?.closed ? Math.round(minsBetween(r.city.created, r.city.closed)) : '', nypd_result: labelOf(r.city?.result), precinct: r.city?.precinct,
       rechecks: (r.rechecks || []).map(k => `${k.at}${k.plate ? ' ' + k.plate : ''}`).join('; '),
       ...Object.fromEntries((r.aiLog || []).slice(0, 2).flatMap((x, i) => [[`ai${i + 1}_model`, x.model], [`ai${i + 1}_violation`, x.v], [`ai${i + 1}_p`, x.p], [`ai${i + 1}_plate`, x.plate], [`ai${i + 1}_ms`, x.ms]])) }));
     const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -299,7 +309,7 @@
 
   const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, MINS_SQL, STATION_M, atStations, stationsNear, statsScope, statsUrl, timingUrl, parseStats, parseTiming, pctText, timingSentences, outcomeSentence, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
     where, streetName, weakPlace, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, isSent, isTracked, srDigits, confirmSent, migrateReport,
-    bucket, srQueryUrl, nearestQueryUrl, cityRecord, pickNearest, cityMismatch, toCSV, CSV_COLS };
+    bucket, NO_CRIME, CORRECTED, OLD_LABELS, labelOf, srQueryUrl, nearestQueryUrl, cityRecord, pickNearest, cityMismatch, toCSV, CSV_COLS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTReport = api;
 })(typeof self !== 'undefined' ? self : this);

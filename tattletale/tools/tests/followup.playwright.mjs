@@ -111,7 +111,7 @@ function seedSet() {
   const b12 = base('fuPP', 12, 5); S.PP = { ...looked(b12, closedRow(b12, '61230012', -2)), rechecks: [look(b12, -1.6, { plate: 'TST9999' })] };
   const b13 = base('fuG', 13, 2); S.G = looked(b13, closedRow(b13, '61230013', -1));
   // saved by the live release tt-v14: matched by number, an old re-check with no accuracy, no "seen", no clock
-  const b14 = base('fuV14', 14, 30, { acc: null }), c14 = rowFor(b14, { key: '61230014', closed: T0 - 29.4 * H });
+  const b14 = base('fuV14', 14, 30, { acc: null, outcome: 'Gone when police came' }), c14 = rowFor(b14, { key: '61230014', closed: T0 - 29.4 * H });
   S.V14 = { ...b14, city: { key: '61230014', match: 'sr', created: c14.created_date.slice(0, 19), closed: c14.closed_date.slice(0, 19), result: 'Gone when police came', precinct: 'Precinct 5', complaintType: 'Illegal Parking', descriptor: 'Blocked Bike Lane', address: '520 BROADWAY', cross1: 'SPRING STREET', cross2: 'BROOME STREET', lat: b14.lat, lon: b14.lon }, cityCheckedAt: iso(T0 - 5 * H), rechecks: [{ at: iso(T0 - 29.1 * H), lat: b14.lat + 0.00003, lon: b14.lon, plate: 'TST1234', thumb: '*', photo: '' }] };
   // the main story, at the spot the phone is at: sent 70 minutes ago, its photo kept
   S.M = { ...base('fuM', 0, 70 / 60), _photo: { plate: 'TST1234' } };
@@ -262,14 +262,14 @@ try {
       const t = await panelText(page, 'fuL2'); assert.match(t, /The city logged 2 illegal-parking complaints within 150 m of here/);
       assert.equal(await page.locator('[data-fu-panel="fuL2"] .fu-cand').count(), 2);
       // each candidate's closing in the city's words, quoted short; never the app's label as if NYPD wrote it
-      assert.match(t, /closed \w{3} \w{3} \d+, \d+:\d\d [AP]M as "no violation observed on arrival"\./);
-      assert.doesNotMatch(t, /Gone when police came/i);
+      assert.match(t, /closed \w{3} \w{3} \d+, \d+:\d\d [AP]M as "observed no criminal violation upon their arrival"\./);
+      assert.doesNotMatch(t, /Gone when police came|"Police saw no criminal violation"/i);
       assert.equal(await page.getAttribute('[data-fu-panel="fuL2"] a[href*="check-status"]', 'href'), 'https://portal.311.nyc.gov/check-status/');
       await shot(page, 'lookup-several', card('fuL2'));
       await page.click('[data-fu="pick"][data-id="fuL2"][data-key="61230003"]');
       await page.waitForFunction(() => store.get('fuL2').city && store.get('fuL2').city.match === 'rider');
       await openReport(page, 'fuL2'); assert.match(await panelText(page, 'fuL2'), /City row 61230003: you said this is yours\./);
-      assert.equal(await page.evaluate(() => store.get('fuL2').outcome), 'Gone when police came', 'the pick filled in "What happened"');
+      assert.equal(await page.evaluate(() => store.get('fuL2').outcome), 'Police saw no criminal violation', 'the pick filled in "What happened"');
       await shot(page, 'lookup-picked', card('fuL2'));
       // a wrong pick is taken back: the choices come back, and "What happened" is as it was
       await page.click('[data-fu="unpick"][data-id="fuL2"]');
@@ -353,21 +353,28 @@ try {
     await step('a report saved by tt-v14 (matched by number, an old re-check) opens and reads correctly', async () => {
       await openReport(page, 'fuV14'); assert.equal(await stateOf(page, 'fuV14'), 'ready');
       const t = await panelText(page, 'fuV14'); assert.match(t, /City row 61230014: you said this is yours\./);
-      // tt-v14 kept the app's label, not the city's words: said as such, never quoted
-      assert.match(t, /\(that version's summary: gone when police came; the city's words were not kept by the older version of the app that looked it up\)\./); assert.doesNotMatch(t, /as ""|"Gone when police came"/i); assert.match(t, /Your photo .+, 18 minutes after the closing, at the same spot \(3 m from the report\), the same plate read\./);
+      // tt-v14 kept the app's label, not the city's words: said as such, never quoted, and in today's label
+      assert.match(t, /\(the kind of closing that version recorded: police saw no criminal violation; the city's words were not kept by the older version of the app that looked it up\)\./); assert.doesNotMatch(t, /as ""|"Gone when police came"|"Police saw no criminal violation"/i); assert.match(t, /Your photo .+, 18 minutes after the closing, at the same spot \(3 m from the report\), the same plate read\./);
+      // its "What happened" was saved as "Gone when police came": shown and offered as today's label, rewritten only on Save
+      const shown = await page.evaluate(() => ({ chip: [...document.querySelectorAll('[data-open="fuV14"] .chip')].map(c => c.textContent), sel: document.querySelector('#e-out').value, opts: [...document.querySelectorAll('#e-out option')].map(o => o.textContent), page: document.querySelector('#view-log').innerText, stored: store.get('fuV14').outcome }));
+      assert.ok(shown.chip.includes('Police saw no criminal violation'), JSON.stringify(shown.chip)); assert.equal(shown.sel, 'Police saw no criminal violation');
+      assert.deepEqual(shown.opts, ['Waiting', 'Ticketed', 'Corrected, no ticket', 'Police saw no criminal violation', 'Police said no action needed', 'Other']);
+      assert.doesNotMatch(shown.page, /gone when police came|moved along/i); assert.equal(shown.stored, 'Gone when police came', 'nothing stored is rewritten unasked');
       await shot(page, 'old-v14', card('fuV14'));
+      await page.click('[data-log="save"][data-id="fuV14"]'); await page.waitForFunction(() => store.get('fuV14').outcome !== 'Gone when police came');
+      assert.equal(await page.evaluate(() => store.get('fuV14').outcome), 'Police saw no criminal violation', "the rider's Save writes today's label");
     });
 
     // ---- the main story: 311 says closed, the rider passes again, takes the photo, makes the record ----
     await step('"311 told me it\'s closed": the rider\'s note, marked as theirs, a draft', async () => {
       await openReport(page, 'fuM'); assert.equal(await stateOf(page, 'fuM'), 'wait-city');
       await page.click('[data-fu="closed311"][data-id="fuM"]'); await page.waitForSelector('#fu-cl-at');
-      await page.fill('#fu-cl-at', ny(RIDER_CLOSED).slice(0, 16)); await page.selectOption('#fu-cl-label', 'Gone when police came');
+      await page.fill('#fu-cl-at', ny(RIDER_CLOSED).slice(0, 16)); await page.selectOption('#fu-cl-label', 'Police saw no criminal violation');
       await shot(page, 'rider-closed-form', card('fuM'));
       await page.click('[data-fu="closed311-save"][data-id="fuM"]');
       await page.waitForFunction(() => (store.get('fuM').follow || {}).riderClosed);
       await openReport(page, 'fuM'); assert.equal(await stateOf(page, 'fuM'), 'need-photo');
-      const t = await panelText(page, 'fuM'); assert.match(t, /You entered that 311 said it was closed .+ \(chosen from the app's list: gone when police came; 311's words were not entered\)\. The city has not published its closing yet, so anything made from this is a draft\./);
+      const t = await panelText(page, 'fuM'); assert.match(t, /You entered that 311 said it was closed .+ \(chosen from the app's list: police saw no criminal violation; 311's words were not entered\)\. The city has not published its closing yet, so anything made from this is a draft\./);
       assert.match(t, /A photo from the same spot now, 3\d minutes after the closing, would still count\./);
       await shot(page, 'rider-closed', card('fuM'));
     });
@@ -404,7 +411,7 @@ try {
       const r = await finishRecord(page);
       // no words pasted from 311's message: the headline quotes nothing (the rider's pick is the app's label, not 311's
       // words), and says it is a draft
-      assert.match(r.facts.headline, /^Draft: the rider says 311 reported this complaint closed \(311's words were not entered\)\. 3\d minutes later the car was still there\. The city has not published the closing yet\.$/);
+      assert.match(r.facts.headline, /^Draft: the rider says 311 reported this complaint closed \(311's words were not entered\)\. A photo 3\d minutes later shows the car still parked at the spot\. The city has not published the closing yet\.$/);
       assert.match(r.text.split('\n')[1], /^DRAFT: the closing time was entered by the rider/);
       assert.equal(r.name.includes('draft'), true); assert.equal(r.textOnly, false);
       await saveRecord(page, 1); await shot(page, 'record-made-draft');
@@ -416,7 +423,7 @@ try {
       await page.waitForFunction(() => store.get('fuM').city && store.get('fuM').city.closed);
       await openReport(page, 'fuM'); assert.equal(await stateOf(page, 'fuM'), 'ready');
       const t = await panelText(page, 'fuM');
-      assert.match(t, /NYPD closed it .+, 4[34] minutes after 311 logged it, as "no violation observed on arrival"\./);
+      assert.match(t, /NYPD closed it .+, 4[34] minutes after 311 logged it, as "observed no criminal violation upon their arrival"\./);
       assert.doesNotMatch(t, /"Gone when police came"|half within/i);
       assert.match(t, /You entered .+ from 311's message; the city's record says .+, 7 minutes later\. The city's time is used\./);
       assert.match(t, /Possible match, not confirmed: city row 61230020 is the only illegal-parking complaint/);
@@ -524,7 +531,9 @@ try {
       await makeRecordFor(page, 'fuM');
       assert.equal(await page.evaluate(() => window.__curbTest.recordJob.covers.second.filter(c => c.by === 'rider').length), 1, 'the rider\'s cover was kept on the report');
       await page.check('#fu-rec-ref'); const r = await finishRecord(page);
-      assert.match(r.facts.headline, /^NYPD closed this complaint as "no violation observed on arrival"\. 2\d minutes later the car was still there\.$/);
+      assert.match(r.facts.headline, /^NYPD closed this complaint as "observed no criminal violation upon their arrival"\. The closing does not say the car had gone; a photo 2\d minutes later shows the car still parked at the spot\.$/);
+      assert.match(r.facts.shows, /as "observed no criminal violation upon their arrival", and a photo 2\d minutes later of a car still parked at the same spot, with the same plate read\.$/);
+      assert.doesNotMatch(r.text, /at odds|gone when police came|"no violation observed/i);
       assert.match(r.text, /Rider's 311 number: 311-12345678\./); assert.match(r.facts.notShown, /the rider chose it after comparing/);
       await saveRecord(page, 3); await closeModal(page);
     });
@@ -558,7 +567,7 @@ try {
       await ctx.setGeolocation({ latitude: S.G.lat + 0.00003, longitude: S.G.lon, accuracy: 6 }); await page.waitForFunction(lat => here.lat === lat, S.G.lat + 0.00003); // standing at the spot
       await page.click('[data-fu="gone"][data-id="fuG"]'); await page.waitForFunction(() => (store.get('fuG').rechecks || []).length === 1, null, { timeout: 15000 });
       await openReport(page, 'fuG'); assert.equal(await stateOf(page, 'fuG'), 'gone-after');
-      assert.match(await panelText(page, 'fuG'), /and the car was gone\. That does not go against the city's closing, so there is no record to make\./);
+      assert.match(await panelText(page, 'fuG'), /and the car was gone\. A record is made only from a photo of the car still there after the closing, so there is none to make\./);
       assert.match(await page.locator('#fu-sum').innerText(), /re-checks? within 3 hours after a closing: .*1 gone/);
       await shot(page, 'gone', card('fuG'));
       await ctx.setGeolocation({ ...POINT, accuracy: 8 });

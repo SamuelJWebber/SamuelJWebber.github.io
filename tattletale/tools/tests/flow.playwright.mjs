@@ -666,6 +666,9 @@ try {
     assert.deepEqual(t.tiles, ['0.8%', '3.0%', '30%'], 'the tiles are the street figures');
     assert.match(t.note, /7 police station houses \(the 94th, 108th, 114th, 76th, 88th, 84th and 28th Precincts\)/);
     assert.ok(!/too fast for anyone/.test(t.text), 'no claim about what officers did');
+    // the third tile is named as the city's words allow: never "gone when police came"
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#s-city .tile span')].map(s => s.textContent)), ['street complaints, citywide', 'ticketed', 'police saw no criminal violation']);
+    assert.doesNotMatch(t.text, /gone when police came|moved along/i);
     const citywide = urls.filter(u => !/within_circle\(location,[\d.-]+,[\d.-]+,400\)/.test(u));
     assert.equal(citywide.length, 2, 'one outcomes request and one timing request citywide');
     assert.ok(citywide.every(u => /,100\) OR .+,'station',true,'street'\) as zone/.test(u)), 'both carry the station-house zone');
