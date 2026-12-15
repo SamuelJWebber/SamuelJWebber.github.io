@@ -411,6 +411,7 @@ try {
       assert.match(await page.locator('#fu-offer').innerText(), /^Broadway, between Spring St and Broome St: you reported a car here 1 hour 1\d minutes ago\. Still there\?/);
       const box = await page.locator('#fu-offer [data-fu="photo"]').boundingBox(); assert.ok(box.height >= 44, `button ${box.height} px high`);
       const tall = (await page.locator('#fu-offer').boundingBox()).height; assert.ok(tall <= 110, `the offer is ${Math.round(tall)} px high`); notes.push(`${W}: the offer line is ${Math.round(tall)} px high`);
+      assert.equal(await page.locator('#fu-offer [data-fu-when]').count(), 0, 'a closing is known (the rider\'s note): no guess about when it comes');
       // it comes and goes on a GPS fix, so it takes no room in the page: it lies inside the camera's picture, clear of
       // the zoom buttons, the chips and the start button, and the first violation button stays where it is
       const geo = await page.evaluate(() => {
@@ -693,9 +694,22 @@ try {
       const d = base('fuD', 0, 2); d.lat = POINT.latitude; d.lon = POINT.longitude; await page.evaluate(list => window.__seed(list), [d]);
       await page.evaluate(() => { location.hash = 'report'; }); await ctx.setGeolocation({ ...POINT, accuracy: 7 });
       await page.waitForFunction(() => !document.querySelector('#fu-offer').hidden && document.querySelector('#fu-offer [data-id="fuD"]'), null, { timeout: 20000 });
+      // no closing known, sent about 2 hours ago: the note beside the buttons, and the line grows no taller
+      const noteOf = async () => ({ note: await page.locator('#fu-offer [data-fu-when]').innerText(), tall: Math.round((await page.locator('#fu-offer').boundingBox()).height) });
+      const two = await noteOf(); assert.equal(two.note, "Now is often after NYPD's closing"); assert.ok(two.tall <= 110, `the offer with its note is ${two.tall} px high`);
+      notes.push(`${W}: the offer with its note is ${two.tall} px high`);
       await page.click('#fu-offer [data-fu="dismiss"]');
       await page.waitForFunction(() => document.querySelector('#fu-offer').hidden && (store.get('fuD').follow || {}).dismissed);
       await page.evaluate(() => TTFollowUI.offer(true)); assert.equal(await page.evaluate(() => document.querySelector('#fu-offer').hidden), true);
+      // sent 25 minutes ago: a look now usually comes before NYPD's closing
+      const e = base('fuE', 0, 25 / 60); e.lat = POINT.latitude; e.lon = POINT.longitude; await page.evaluate(list => window.__seed(list), [e]);
+      await page.evaluate(() => TTFollowUI.offer(true));
+      await page.waitForFunction(() => !document.querySelector('#fu-offer').hidden && document.querySelector('#fu-offer [data-id="fuE"]'), null, { timeout: 20000 });
+      assert.match(await page.locator('#fu-offer p').innerText(), /you reported a car here 2\d minutes ago\. Still there\?$/);
+      const soon = await noteOf(); assert.equal(soon.note, "Now is usually before NYPD's closing"); assert.ok(soon.tall <= 110, `the offer with its note is ${soon.tall} px high`);
+      await shot(page, 'offer-soon');
+      await page.click('#fu-offer [data-fu="dismiss"]');
+      await page.waitForFunction(() => document.querySelector('#fu-offer').hidden && (store.get('fuE').follow || {}).dismissed);
     });
     await step('offline, after one visit: the city\'s data with the day it was checked; a record still made, its photos covered', async () => {
       await page.evaluate(() => { location.hash = 'report'; });

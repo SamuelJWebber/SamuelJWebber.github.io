@@ -676,12 +676,23 @@ test('the offer of a second look: same spot, sent in the last day, not after a c
   assert.equal(F.nearbyOffer([closedDone], pos, after(1.2)), null, 'ticketed: nothing to prove');
   const seen = report(); F.riderClosed(seen, '2026-11-20T10:41', '', 'Police saw no criminal violation'); seen.rechecks = [look()];
   assert.equal(F.nearbyOffer([seen], pos, after(1.2)), null, 'already seen after the closing');
-  assert.equal(F.AFTER_SEND, 'If you pass this spot again within a day, the app offers a quick photo. If NYPD then closes the complaint with no ticket, a photo taken after the closing can show whether the car was still there.');
-  assert.doesNotMatch(F.AFTER_SEND, /proof|as gone|nothing was there/);
+  // what an early look usually is, and when a look is likelier to come after the closing (study table S18)
+  assert.equal(F.AFTER_SEND, 'If you pass this spot again within a day, the app offers a quick photo. A look in the first hour usually comes before NYPD closes the complaint, which by itself makes no record; one 2 to 3 hours after sending is more likely to come after the closing. If NYPD closes it with no ticket, a photo taken after the closing can show whether the car was still there.');
+  assert.doesNotMatch(F.AFTER_SEND + F.LOOK_NOW, /proof|as gone|nothing was there|officer|nobody came/);
+  assert.equal(F.LOOK_NOW, 'The city\'s data shows NYPD\'s closing about a day later. A photo, or "It\'s gone", from this spot now counts if it turns out to be after the closing and within 3 hours of it; one before the closing makes no record by itself. Of NYPD\'s closings with no ticket, 35% were entered within an hour of 311 logging the complaint, 57% within 2 hours and 69% within 3 (complaints logged December 2025 to November 2026).');
+  assert.deepEqual([F.CLOSED_BY.of, F.CLOSED_BY.h1, F.CLOSED_BY.h2, F.CLOSED_BY.h3], [415651, 146627, 236343, 287344], 'S18 (the 2-hour count from the same rows)');
+  // the offer says what a look now will usually be, while no closing is known; with one known it says nothing more
+  assert.equal(F.offerNote(F.nearbyOffer([r], pos, after(0.25))), "Now is usually before NYPD's closing", '15 minutes');
+  assert.equal(F.offerNote(F.nearbyOffer([r], pos, after(1.45))), "Now is usually before NYPD's closing", '87 minutes');
+  assert.equal(F.offerNote(F.nearbyOffer([r], pos, after(1.5))), "Now is often after NYPD's closing", '90 minutes');
+  assert.equal(F.offerNote(F.nearbyOffer([r], pos, after(3))), "Now is often after NYPD's closing", '3 hours');
+  assert.equal(F.offerNote(F.nearbyOffer([r], pos, after(3.1))), '', 'after 3 hours a look is often too late to count: nothing said');
+  const noted = report(); F.riderClosed(noted, '2026-11-20T10:41', '', 'Police saw no criminal violation');
+  const oc = F.nearbyOffer([noted], pos, after(0.9)); assert.equal(oc.closing, true); assert.equal(F.offerNote(oc), '', 'a closing is known: no guess about it');
+  assert.equal(F.nearbyOffer([r], pos, after(0.9)).closing, false);
   // a closing saved with an older label still allows the offer, as before
   const oldSeen = report(); F.riderClosed(oldSeen, '2026-11-20T10:41', '', 'x'); oldSeen.follow.riderClosed.result = 'Moved along, no ticket';
   assert.ok(F.nearbyOffer([oldSeen], pos, after(0.9)), 'an older label: offered after the closing');
-  assert.match(F.LOOK_NOW, /counts if it turns out to be after the closing\.$/);
 });
 
 test('a pooled row: no plate, photo, 311 number or exact place; the city key makes two riders\' rows one event', () => {
