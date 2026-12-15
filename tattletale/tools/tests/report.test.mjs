@@ -315,3 +315,29 @@ test('one tap: "read again after the photo" goes by when the frame was captured,
   assert.equal(R.readAfterShot(null, 'TST1234', shotAt), false);
   assert.equal(R.readAfterShot(read(), 'TST1234', undefined), false, 'no photo time');
 });
+
+test('same car twice: a text for this plate in the last 30 minutes is found anywhere; after 30 minutes it is not', () => {
+  const sent = report({ id: 'a', sentAt: new Date(NOW - 10 * 60e3).toISOString() }), now = report({ id: 'b', status: 'draft', sentAt: undefined, lat: 40.75, lon: -73.98 });
+  assert.deepEqual(R.sentBefore([sent], now, NOW), { prev: sent, near: false }, 'the same plate, whatever the place');
+  assert.equal(R.sentBefore([{ ...sent, sentAt: new Date(NOW - 31 * 60e3).toISOString() }], now, NOW), null, '31 minutes ago');
+  assert.equal(R.sentBefore([{ ...sent, status: 'logged' }], now, NOW), null, 'saved, never opened');
+  assert.equal(R.sentBefore([sent], { ...now, id: 'a' }, NOW), null, 'the report itself');
+  assert.equal(R.sentBefore([sent], { ...now, plate: '' }, NOW), null, 'no plate');
+});
+
+test('same car twice: a plate one character off, texted within 40 m in the last 30 minutes, is caught; farther, longer or two off is not', () => {
+  const at = (m, o = {}) => report({ id: 'p', plate: 'TST1234', sentAt: new Date(NOW - 5 * 60e3).toISOString(), lat: BROADWAY.lat + m / 111320, lon: BROADWAY.lon, ...o });
+  const now = report({ id: 'n', status: 'draft', plate: 'TST1284', sentAt: undefined });
+  assert.deepEqual(R.sentBefore([at(30)], now, NOW), { prev: at(30), near: true }, '3 read as 8, 30 m away');
+  assert.equal(R.sentBefore([at(45)], now, NOW), null, '45 m away');
+  assert.equal(R.sentBefore([at(30, { plate: 'TST1888' })], now, NOW), null, 'two characters off');
+  assert.equal(R.sentBefore([at(30, { plate: 'TST12345' })], { ...now, plate: 'TST1234' }, NOW), null, 'a character more');
+  assert.equal(R.sentBefore([at(30, { sentAt: new Date(NOW - 40 * 60e3).toISOString() })], now, NOW), null, '40 minutes ago');
+  assert.equal(R.sentBefore([at(30, { lat: null, lon: null })], now, NOW), null, 'the earlier one has no GPS');
+  assert.equal(R.sentBefore([at(30)], { ...now, lat: null, lon: null }, NOW), null, 'this one has no GPS');
+  assert.equal(R.sentBefore([at(30, { status: 'logged' })], now, NOW), null, 'never opened');
+  // the exact plate wins over a near one
+  const same = at(500, { id: 'q', plate: 'TST1284' });
+  assert.deepEqual(R.sentBefore([at(10), same], now, NOW), { prev: same, near: false });
+  assert.equal(R.oneCharOff('TST1234', 'TST1234'), false); assert.equal(R.oneCharOff('TST1234', 'TSTI234'), true); assert.equal(R.oneCharOff('', 'A'), false);
+});

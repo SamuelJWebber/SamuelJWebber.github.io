@@ -461,10 +461,10 @@ const photoName = (r, k = '') => `tattletale-${r.plate || 'car'}-${String(r.obse
 let lastShot = null, pendingSent = null;
 // the fix behind here.place, as the send gate sees it
 const liveFix = () => here.placeAt ? { ...here.placeAt, source: 'current' } : null;
-// A text already opened for this plate in the last 30 minutes: the same car tapped twice. It never goes out in one
-// tap again; the check screen says when the first one was opened.
-const DUP_MS = 30 * 60e3;
-function sentBefore(plate, id) { if (!plate) return null; const now = Date.now(); return store.all().find(x => x.id !== id && x.plate === plate && TTReport.isTracked(x) && now - Date.parse(x.sentAt || x.createdAt) < DUP_MS) || null; }
+// A text already opened in the last 30 minutes for this plate, or for a plate one character off it from within 40 m
+// (TTReport.sentBefore): the same car tapped twice, or misread the second time. It never goes out in one tap again;
+// the check screen says when the first one was opened. -> { prev, near } or null
+const sentBefore = r => TTReport.sentBefore(store.all(), r, Date.now());
 // Messages opens only from a tap the browser still counts as the rider's (about 5 s in Chrome): after that, the
 // check screen's own button opens it instead of a text that never appeared
 const tapStillCounts = () => !navigator.userActivation || navigator.userActivation.isActive;
@@ -512,7 +512,7 @@ async function tapReport(vkey) {
   // after: read again after the photo; frameMs: when the shown read's frame was captured, from the end of the photo
   if (lp) r._read = { plate: lp.plate, score: +lp.score.toFixed(2), agree: lp.agree, unsure: lp.unsure, via: 'live', waitedMs: Date.now() - t0, after: sureNow(), frameMs: Number.isFinite(lp.frameAt) ? lp.frameAt - shotAt : null };
   const gate = TTReport.sendGate(r, TTReport.fixOf(r), Date.now());
-  const others = !!r.street && gate.ok && isPhone() && !settings.review && !sentBefore(r.plate, r.id);
+  const others = !!r.street && gate.ok && isPhone() && !settings.review && !sentBefore(r);
   // a sure plate not read again after the photo, when nothing else stops the tap: the photo is read instead (below)
   const stale = !!r.plate && !r.plateUnsure && !sureNow() && others;
   if (stale) r.plateUnsure = true;
@@ -746,7 +746,7 @@ function bindAI() {
 
 // ---------- quick pick (photos shared to the app or chosen from the gallery) ----------
 const gateOf = r => TTReport.sendGate(r, TTReport.fixOf(r), Date.parse(r.createdAt) || Date.now());
-function solidDraft(r) { return !!(r && r.street && r.plate && !r.plateUnsure && !r._ai && r.locSource !== 'signs' && r.timeSource !== 'file' && !r._reading && !r._locating && gateOf(r).ok && !sentBefore(r.plate, r.id)); }
+function solidDraft(r) { return !!(r && r.street && r.plate && !r.plateUnsure && !r._ai && r.locSource !== 'signs' && r.timeSource !== 'file' && !r._reading && !r._locating && gateOf(r).ok && !sentBefore(r)); }
 const finalMessage = r => r.msgTouched ? TTReport.fixPhotoClaim(r.message, r) : smsBody(r);
 function sendDraftNow() {
   const r = draft; if (!r) return;
@@ -797,8 +797,9 @@ function checksFor(r) {
   out.push(r.street ? [r.locSource === 'signs' ? 'warn' : 'ok', `Location: ${where(r)}${locNote}`] : r._locating ? ['warn', 'Finding where you are…'] : ['bad', r.gpsBlanked ? 'Android removed this photo\'s location. Pick it with "Choose photos" (it opens Files, which keeps it), or type the address.' : r.fromPhoto ? 'No location in this photo. Type the address.' : here.denied ? 'Location is off for this site. Type the address, or allow location in your browser settings.' : 'No GPS fix yet. Type the address.']);
   // the location gate: why this one did not go out in one tap
   if (r.street && r.locSource && r.locSource !== 'signs' && !r.locEdited) for (const w of gateOf(r).warn) out.push(['warn', w]);
-  const dup = sentBefore(r.plate, r.id);
-  if (dup) out.push(['warn', `A text about ${r.plate} was opened ${fmtMins((Date.now() - Date.parse(dup.sentAt || dup.createdAt)) / 60e3)} ago${dup.street ? ` (${where(dup)})` : ''}. Send again only if this is a new complaint.`]);
+  const dup = sentBefore(r), prev = dup?.prev, ago = prev && fmtMins((Date.now() - Date.parse(prev.sentAt || prev.createdAt)) / 60e3);
+  if (dup && !dup.near) out.push(['warn', `A text about ${r.plate} was opened ${ago} ago${prev.street ? ` (${where(prev)})` : ''}. Send again only if this is a new complaint.`]);
+  if (dup?.near) out.push(['warn', `A text about ${prev.plate} was opened ${ago} ago within ${TTReport.DUP_NEAR_M} m of here${prev.street ? ` (${where(prev)})` : ''}. This plate, ${r.plate}, is one character different: the same car read wrong once, or another car? Send only if it is another car.`]);
   out.push(r.photoKept ? ['ok', 'Full-size photo saved on this phone (Save photo in My reports).'] : ['warn', 'Photo not saved on this phone, so the text says "Photo not kept."']);
   if (r.timeSource) out.push(r.timeSource === 'photo' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (from the photo)`] : r.timeSource === 'camera' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (just now, with the phone's camera)`] : ['warn', `No capture time in this photo; using ${fmtWhen(r.observedAt)}. Fix it below if that's wrong.`]);
   out.push(...aiLines(r));
@@ -818,7 +819,9 @@ function stopLine(r) {
   if (!r.street) why.push(r._locating ? 'Finding the block…' : 'No block: type the address.');
   else if (r.locSource === 'signs') why.push('The block was read from street signs: check it.');
   else if (r.locSource && !r.locEdited) why.push(...gateOf(r).warn);
-  if (sentBefore(r.plate, r.id)) why.push(`A text about ${r.plate} was already opened: send again only for a new complaint.`);
+  const dup = sentBefore(r);
+  if (dup && !dup.near) why.push(`A text about ${r.plate} was already opened: send again only for a new complaint.`);
+  else if (dup) why.push(`${r.plate} is one character off ${dup.prev.plate}, texted ${fmtMins((Date.now() - Date.parse(dup.prev.sentAt || dup.prev.createdAt)) / 60e3)} ago within ${TTReport.DUP_NEAR_M} m: the same car? Send only if it is another car.`);
   if (r.timeSource === 'file') why.push('The photo has no time in it: check "Seen at".');
   if (r._late) why.push('Messages did not open from that tap: tap Text 311.');
   if (!why.length && settings.review) why.push('"Let me check before texting" is on.');
