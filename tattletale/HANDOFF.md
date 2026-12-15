@@ -53,7 +53,9 @@ of 2026-12-08 are in `README.md` ("Plate benchmark") and in this file's history.
   56 development pictures (tuned on): pictures more than half covered 9 -> 0, the same faces and all plates hidden.
   **Held out, 30 further photos, a rater who built nothing: 2 of 69 faces left visible** (95% 0.8 to 10.0%), both
   in shadow behind glass (drivers); no picture more than 25% covered. The record screen's warning quotes this.
-  Every face missed in all three measurements is dark and behind glass.
+  Every face missed in all three measurements is dark and behind glass: **4 of the 8 faces behind glass stayed
+  visible, against 0 of 251 others.** A driver behind the windshield of the reported car is the app's own scene,
+  so the warning leads with it. Nothing was tried to make the detector see through glass.
 - The photos and labels stay outside the repository (public Commons photos; source lists beside them).
 
 ## Only a real phone can tell (Android, Chrome). About > "The plate reader" prints what the camera gave the app
@@ -72,6 +74,10 @@ of 2026-12-08 are in `README.md` ("Plate benchmark") and in this file's history.
 6. Storage: Chrome's real quota and eviction on the phone; a save surviving the app being killed.
 
 ## Unverified, or known and left
+- **No real rider report has been matched to a city row yet.** The live look placed a made-up report at a real
+  row's point. The search runs from 15 minutes before to 6 hours after the text or the website was OPENED ("I sent
+  it" does not move that time), returns at most 20 rows, and a busy spot can push the rider's own row out. Two of
+  the rider's reports on one city row now say so on both panels.
 - iOS Safari was never run. The idling video flow was not exercised. Fonts still load from Google.
 - The photo gate fails closed: when the reader cannot find the plate again at record time, the photo is out until
   the rider covers it or says no plate shows. On a phone where the reader often misses, that will happen often.
