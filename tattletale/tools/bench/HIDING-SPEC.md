@@ -140,4 +140,17 @@ any rate for New York streets: both sets are Commons photos picked by search, fr
 a rider's phone sees.
 
 ## Changes after results were seen (faces, 2026-12-15)
-(none yet)
+No change was made after a hiding figure was seen: the 40 settings, the caps and the choice rule were applied as
+written. Four departures from the label procedure were made while labelling, before any hiding figure existed:
+1. **Proposals shown from 0.2, not 0.05.** The wide-open run (floor 0.05) gave 5,370 grouped proposals on the 26
+   photos, almost all foliage, brick and lights; they cannot be judged one by one. The sheets and tiles show the
+   groups whose best box scores at least 0.2 and is at least 16 px high (925); faces below that were to be found by
+   the search by eye. The run itself, and the scoring, still use every box from 0.05.
+2. **Size rule in practice.** A detector box runs from the brows to the chin, so a proposal box at least 18 px high
+   was taken as a face at least 20 px high; one of 17 px or less was not labelled.
+3. **Printed faces** (posters, bus advertisements, a shop sign) are not labelled: they are not people in the street.
+4. **The search was not the same on every photo** (for time). All 1.6x tiles: f01 to f13 (f12 without its lowest
+   third, which holds legs and pavement). Some 1.6x tiles: f14 (lower half, and two of its three sheets), f19 (one
+   tile). The photo at its own size and the sheet: f15, f17, f18, f20, f22, f23, f24. **The sheet only, with no
+   search for faces that got no proposal: f16, f21, f25, f26.** On the last 13 photos a face of 20 to 25 px with no
+   proposal at 0.2 or above is more likely to have been missed than on the first 13.

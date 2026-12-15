@@ -27,7 +27,7 @@
   // The face values were chosen on the 26 tuning photos by tools/bench/HIDING-SPEC.md (second measurement, 2026-12-15).
   const TUNE = {
     plate: { S: 384, tile: 768, overlap: 0.25, min: 0.05, grow: { x: 0.25, y: 0.45, px: 6 } },
-    face: { S: 640, tile: 640, overlap: 0.25, min: 0.3, grow: { x: 0.3, top: 0.5, bottom: 0.25, px: 6 }, small: 0, smallOverlap: 0.25, mirror: false, low: null },
+    face: { S: 640, tile: 640, overlap: 0.25, min: 0.3, grow: { x: 0.3, top: 0.5, bottom: 0.25, px: 6 }, small: 320, smallOverlap: 0.25, mirror: false, low: { below: 0.5, grow: { x: 0.45, top: 0.7, bottom: 0.35, px: 8 } } },
     mergeIoU: 0, // covers that overlap at all become one (their union): more hidden, never less
   };
 

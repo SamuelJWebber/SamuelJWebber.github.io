@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import * as S from '../bench/hiding-score.mjs';
 const require = createRequire(import.meta.url);
 const T = require('../../lib/redact.js');
 
@@ -105,6 +106,102 @@ test('a drag on the preview: any direction, inside the picture, never thinner th
   assert.deepEqual(T.dragRect(50, 60, 10, 20, 100, 100), { x1: 10, y1: 20, x2: 50, y2: 60 });
   const tap = T.dragRect(5, 5, 6, 6, 100, 100); assert.ok(tap.x2 - tap.x1 >= 12 && tap.y2 - tap.y1 >= 12 && tap.x1 >= 0);
   assert.deepEqual(T.dragRect(-20, -20, 300, 300, 100, 80), { x1: 0, y1: 0, x2: 100, y2: 80 });
+});
+
+test('face passes: today\'s setting reads the whole picture and 640 px tiles only, as before', () => {
+  const f = { tile: 640, overlap: 0.25, small: 0, mirror: false };
+  assert.deepEqual(T.faceRegions(1920, 1280, f).map(({ pass, ...r }) => r), T.tiles(1920, 1280, 640, 0.25));
+  assert.ok(T.faceRegions(1920, 1280, f).every(r => r.pass === 'base' && !r.mirror));
+  const old = { S: 640, tile: 640, overlap: 0.25, min: 0.3 }; // a tune without the new fields still works
+  assert.equal(T.faceRegions(1920, 1280, old).length, T.tiles(1920, 1280, 640, 0.25).length);
+});
+
+test('face passes: the enlarged pass\'s 320 px tiles cover every pixel of the picture, and only it is mirrored when asked', () => {
+  for (const [W, H] of [[1920, 1280], [1280, 853], [1280, 1920], [500, 300], [3000, 4000]]) {
+    const all = T.faceRegions(W, H, { tile: 640, overlap: 0.25, small: 320, smallOverlap: 0.25, mirror: false }), small = all.filter(r => r.pass === 'small');
+    if (Math.max(W, H) <= 320 * 1.15) { assert.equal(small.length, 0); continue; }
+    assert.ok(small.every(r => r.w <= 320 && r.h <= 320 && !r.whole), `${W}x${H}`);
+    for (let x = 0; x < W; x += 5) for (let y = 0; y < H; y += 5) assert.ok(small.some(r => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h), `${W}x${H} ${x},${y}`);
+  }
+  const m = T.faceRegions(1920, 1280, { tile: 640, overlap: 0.25, small: 320, mirror: true });
+  assert.equal(m.filter(r => r.mirror).length, m.length / 2);
+  assert.deepEqual([...new Set(m.map(r => r.pass))].sort(), ['base', 'base-m', 'small', 'small-m']);
+  assert.equal(T.faceRegions(1920, 1080, { tile: 640, overlap: 0.25, small: 320, mirror: false }).length, 9 + 40, 'runs at 1920 x 1080: 9 base + 40 enlarged');
+});
+
+test('a box found in a mirrored region maps back to the same place in the picture', () => {
+  const region = { x: 600, y: 200, w: 320, h: 320 };
+  assert.deepEqual(T.unmirror({ x1: 610, y1: 250, x2: 650, y2: 300 }, region, 1920), { x1: 870, y1: 250, x2: 910, y2: 300 });
+  // through the decoder: a face at local x 10..50 of the flipped tile is at local x 270..310 of the tile itself
+  const S = 640, out = {};
+  for (const st of T.STRIDES) { const n = (S / st) ** 2; out['cls_' + st] = new Float32Array(n); out['obj_' + st] = new Float32Array(n); out['bbox_' + st] = new Float32Array(n * 4); }
+  // stride 8, cell row 10 col 7, offsets 0.5: centre (60, 84) in the 640 input, size e^ln(10) * 8 = 80 -> local x 10..50 at k = 2
+  const i = 10 * 80 + 7; out.cls_8[i] = 1; out.obj_8[i] = 1; out.bbox_8.set([0.5, 0.5, Math.log(10), Math.log(10)], i * 4);
+  const lb = T.letterbox(320, 320, S);
+  const plain = T.decodeFaceRegion(out, S, lb, { ...region, pass: 'small' }, 0.3, 1920, 1280)[0];
+  const flip = T.decodeFaceRegion(out, S, lb, { ...region, pass: 'small-m', mirror: true }, 0.3, 1920, 1280)[0];
+  assert.deepEqual([plain.x1, plain.x2].map(Math.round), [610, 650]); assert.equal(plain.pass, 'small');
+  assert.deepEqual([flip.x1, flip.x2].map(Math.round), [870, 910]); assert.equal(flip.pass, 'small-m');
+  assert.equal(flip.y1, plain.y1); assert.equal(flip.y2, plain.y2);
+  // at the picture's edge the flipped box is clipped after flipping, not before
+  const edge = T.unmirror({ x1: 1990, y1: 0, x2: 2030, y2: 10 }, { x: 1700, y: 0, w: 320, h: 320 }, 1920);
+  assert.ok(edge.x1 >= 0 && edge.x2 <= 1920 && edge.x2 - edge.x1 === 40, JSON.stringify(edge));
+});
+
+test('planCovers: a low-score face gets the wider margins; the output shape is unchanged (no pass field)', () => {
+  const tune = JSON.parse(JSON.stringify(T.TUNE));
+  tune.face.low = { below: 0.5, grow: { x: 0.45, top: 0.7, bottom: 0.35, px: 8 } };
+  const found = { faces: [{ x1: 100, y1: 100, x2: 140, y2: 150, score: 0.4, kind: 'face', pass: 'small' }, { x1: 500, y1: 100, x2: 540, y2: 150, score: 0.9, kind: 'face', pass: 'base' }] };
+  const c = T.planCovers(found, 1000, 1000, { tune });
+  assert.equal(c.length, 2);
+  for (const b of c) assert.deepEqual(Object.keys(b).sort(), ['by', 'kind', 'score', 'x1', 'x2', 'y1', 'y2']);
+  const low = c.find(b => b.x1 < 300), high = c.find(b => b.x1 > 300);
+  assert.deepEqual([low.x1, low.y1, low.x2, low.y2], [82, 65, 158, 167.5]);
+  assert.deepEqual([high.x1, high.y1, high.x2, high.y2], [488, 75, 552, 162.5]);
+  // without the rule (today's tune before 2026-12-15) the low-score face gets the ordinary margins
+  const plain = T.planCovers(found, 1000, 1000, { tune: { ...tune, face: { ...tune.face, low: null } } }).find(b => b.x1 < 300);
+  assert.deepEqual([plain.x1, plain.y1, plain.x2, plain.y2], [88, 75, 152, 162.5]);
+  // the call the record screen makes, unchanged: planCovers(found, W, H, { rider })
+  const r = T.planCovers({ plates: [], faces: [] }, 100, 100, { rider: [[0, 0, 0.5, 0.5]] });
+  assert.deepEqual(r, [{ x1: 0, y1: 0, x2: 50, y2: 50, by: 'rider', kind: 'rider' }]);
+});
+
+test('the face values in TUNE are the ones the second face measurement chose (HIDING-SPEC.md, 2026-12-15)', () => {
+  const f = T.TUNE.face;
+  assert.equal(f.min, 0.3); assert.equal(f.tile, 640); assert.equal(f.small, 320); assert.equal(f.mirror, false);
+  assert.deepEqual(f.low, { below: 0.5, grow: { x: 0.45, top: 0.7, bottom: 0.35, px: 8 } });
+  assert.deepEqual(T.TUNE.plate, { S: 384, tile: 768, overlap: 0.25, min: 0.05, grow: { x: 0.25, y: 0.45, px: 6 } }, 'nothing about plates changed');
+});
+
+test('face scoring: the middle of a labelled face, the Wilson interval, the exact covered area', () => {
+  assert.deepEqual(S.middle({ x1: 100, y1: 200, x2: 150, y2: 300 }), { x1: 110, x2: 140, y1: 220, y2: 285 });
+  const [lo, hi] = S.wilson(0, 67); assert.equal(lo, 0); assert.ok(Math.abs(hi - 0.0542) < 0.001, String(hi));
+  const [a, b] = S.wilson(5, 83); assert.ok(a > 0.02 && a < 0.03 && b > 0.13 && b < 0.14, `${a} ${b}`);
+  assert.equal(S.unionArea([{ x1: 0, y1: 0, x2: 10, y2: 10 }, { x1: 5, y1: 5, x2: 15, y2: 15 }, { x1: 50, y1: 50, x2: 60, y2: 60 }], 100, 100), 100 + 100 - 25 + 100);
+  assert.equal(S.unionArea([{ x1: -10, y1: -10, x2: 200, y2: 200 }], 100, 100), 10000, 'clipped to the picture');
+  assert.equal(S.unionArea([], 100, 100), 0);
+  assert.deepEqual([...S.passesOf({ small: 0, mirror: false })], ['base']);
+  assert.deepEqual([...S.passesOf({ small: 320, mirror: true })].sort(), ['base', 'base-m', 'small', 'small-m']);
+  assert.equal(S.SPEC_GRID.length, 40);
+});
+
+test('face scoring: a face is hidden only when its whole middle is under the covers; misses carry the share covered', () => {
+  const label = { file: 'a.jpg', W: 1000, H: 800, faces: [{ x1: 100, y1: 100, x2: 140, y2: 150, marks: ['profile'] }, { x1: 600, y1: 100, x2: 640, y2: 150, marks: [] }] };
+  // a face box of score 0.9 over the first face (grown, it covers it); the second face has only a box of 0.2
+  const row = { file: 'a.jpg', W: 1000, H: 800, tune: 'wide', plates: [], faces: [{ x1: 100, y1: 100, x2: 140, y2: 150, s: 0.9, p: 'base' }, { x1: 600, y1: 100, x2: 640, y2: 150, s: 0.2, p: 'small' }], plateMs: 100, faceMs: 700, faceRuns: 7 };
+  const today = S.score([label], [row], T.TUNE);
+  assert.equal(today.n, 2); assert.equal(today.hidden, 1); assert.equal(today.misses[0].share, 0); assert.deepEqual(today.byMark, { profile: { n: 1, left: 0 }, '(none)': { n: 1, left: 1 } });
+  const low = S.score([label], [row], S.setting({ min: 0.15, small: 1, mirror: 0, low: 0 }));
+  assert.equal(low.hidden, 2, 'a lower floor with the enlarged pass hides the second');
+  assert.equal(S.score([label], [row], S.setting({ min: 0.15, small: 0, mirror: 0, low: 0 })).hidden, 1, 'the box came from the enlarged pass: without it, it is not there');
+  assert.throws(() => S.score([{ ...label, W: 999 }], [row], T.TUNE), /labelled at/);
+  assert.ok(Math.abs(today.medianArea - S.unionArea(T.planCovers({ faces: [{ x1: 100, y1: 100, x2: 140, y2: 150, score: 0.9 }] }, 1000, 800), 1000, 800) / 8e5) < 1e-9);
+});
+
+test('face scoring: the choice takes the most hidden within both caps, and keeps today\'s values unless beaten', () => {
+  const r = (hidden, area, sec) => ({ v: {}, s: { hidden, medianArea: area, medianSec: sec } });
+  assert.equal(S.choose([r(96, 0.09, 2), r(95, 0.07, 9), r(94, 0.05, 3), r(94, 0.04, 4)], { hidden: 93 }).s.medianArea, 0.04, 'over the area cap, over the time cap, then the least area');
+  assert.equal(S.choose([r(93, 0.01, 1)], { hidden: 93 }), null, 'a tie with today\'s values keeps them');
 });
 
 test('the hold-out rule fixed before tuning', () => {
