@@ -10,7 +10,9 @@ const LINK_DEP = 'https://nycidling.azurewebsites.net/';
 const LINK_OATH = 'https://a820-ecbticketfinder.nyc.gov/searchHome.action';
 const STATES = ['NY', 'NJ', 'PA', 'CT', 'MA', 'FL', 'VA', 'MD', 'DE', 'RI', 'VT', 'NH', 'ME', 'NC', 'SC', 'GA', 'OH', 'MI', 'IL', 'TX', 'CA', 'IN', 'TN', 'AL', 'AZ', 'AR', 'CO', 'DC', 'HI', 'ID', 'IA', 'KS', 'KY', 'LA', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NM', 'ND', 'OK', 'OR', 'SD', 'UT', 'WA', 'WV', 'WI', 'WY', 'AK', 'QC', 'ON'];
 const BOROUGHS = ['MANHATTAN', 'BROOKLYN', 'QUEENS', 'BRONX', 'STATEN ISLAND'];
-const OUTCOMES = ['Waiting', 'Ticketed', 'Moved along, no ticket', 'Gone when police came', 'Police said no action needed', 'Other'];
+// "What happened": labels that claim no more than the city's closing words (TTReport.bucket). A report saved with an
+// older label shows it as today's label (TTReport.labelOf) and is written with today's only when the rider saves it.
+const OUTCOMES = ['Waiting', 'Ticketed', TTReport.CORRECTED, TTReport.NO_CRIME, 'Police said no action needed', 'Other'];
 const IDLE_OUTCOMES = ['Waiting', 'Rejected by DEP', 'Summons issued', 'Upheld at OATH', 'Dismissed', 'Reward paid'];
 
 // ---------- helpers ----------
@@ -227,7 +229,7 @@ async function nextLens() {
 const pinch = new Map(); let pinchFrom = null, pinchAt = 0;
 const spread = () => { const [p, q] = [...pinch.values()]; return Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY); };
 let tapFrom = null;
-vf.addEventListener('pointerdown', e => { pinch.set(e.pointerId, e); tapFrom = pinch.size === 1 && !e.target.closest('button') ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; if (pinch.size === 2) pinchFrom = { d: spread(), z: cam.zoom }; });
+vf.addEventListener('pointerdown', e => { pinch.set(e.pointerId, e); tapFrom = pinch.size === 1 && !e.target.closest('button, #fu-offer') ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; if (pinch.size === 2) pinchFrom = { d: spread(), z: cam.zoom }; });
 // a single tap on the picture: ask the camera to focus and set its exposure there (phones that take the request do it; others ignore it)
 vf.addEventListener('pointerup', e => {
   const t = tapFrom; tapFrom = null;
@@ -1334,21 +1336,22 @@ function renderLog() {
     <div class="list">${list.map(r => {
       const v = r.kind === 'idling' ? 'Idling truck (DEP)' : (VMAP[r.violation]?.label || 'Report');
       const st = { opened: r.channel === 'web' ? '311 website opened, not confirmed' : 'Text opened, not confirmed sent', texted: 'Texted 311', web: 'Filed on 311 website', logged: 'Saved only', draft: 'Draft', queued: 'In the photo queue, not reported' }[r.status] || r.status;
-      const cls = /Ticketed|Summons|Upheld|Reward/.test(r.outcome) ? 'ok' : /Gone|no action|Rejected|Dismissed/.test(r.outcome) ? 'bad' : 'warn';
-      return `<button class="item" type="button" data-open="${esc(r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : '<span class="ph"></span>'}<span><span class="t">${esc(v)}</span><br><span class="s">${esc([r.plate && `${r.plate} ${r.plateState}`, fmtWhen(r.observedAt)].filter(Boolean).join(' · '))}</span><br><span class="s">${esc(where(r))}</span><span class="chips" style="margin-top:4px"><span class="chip">${esc(st)}</span><span class="chip ${cls}">${esc(r.outcome || 'Waiting')}</span>${TTFollowUI.chipHTML(r)}${r.ref ? `<span class="chip mono">${esc(r.ref)}</span>` : ''}</span></span></button>` + (openId === r.id ? editorHTML(r) : '');
+      const out = TTReport.labelOf(r.outcome || 'Waiting'), cls = /Ticketed|Summons|Upheld|Reward/.test(out) ? 'ok' : /no criminal violation|no action|Rejected|Dismissed/.test(out) ? 'bad' : 'warn';
+      return `<button class="item" type="button" data-open="${esc(r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : '<span class="ph"></span>'}<span><span class="t">${esc(v)}</span><br><span class="s">${esc([r.plate && `${r.plate} ${r.plateState}`, fmtWhen(r.observedAt)].filter(Boolean).join(' · '))}</span><br><span class="s">${esc(where(r))}</span><span class="chips" style="margin-top:4px"><span class="chip">${esc(st)}</span><span class="chip ${cls}">${esc(out)}</span>${TTFollowUI.chipHTML(r)}${r.ref ? `<span class="chip mono">${esc(r.ref)}</span>` : ''}</span></span></button>` + (openId === r.id ? editorHTML(r) : '');
     }).join('')}</div>`;
   $('#csv') && ($('#csv').onclick = () => download(new Blob([TTReport.toCSV(list)], { type: 'text/csv' }), `tattletale-${new Date().toISOString().slice(0, 10)}.csv`));
   TTFollowUI.afterLog(openId); // the city look-ups that are due, and the open report's context from the city's data
 }
+// "Check status on 311" only for a report with a 311 number to check; without one the After 311 block says what to do
 function editorHTML(r) {
   const outs = r.kind === 'idling' ? IDLE_OUTCOMES : OUTCOMES;
   return `<div class="card">
     <div class="grid2"><label class="f" for="e-ref">${r.kind === 'idling' ? 'DEP complaint #' : '311 number'}<input id="e-ref" class="mono" value="${esc(r.ref || '')}"${r.kind === 'idling' ? '' : ' placeholder="311-12345678"'} autocomplete="off"></label>
-    <label class="f" for="e-out">What happened<select id="e-out">${outs.map(o => `<option${(r.outcome || 'Waiting') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label></div>
+    <label class="f" for="e-out">What happened<select id="e-out">${outs.map(o => `<option${TTReport.labelOf(r.outcome || 'Waiting') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label></div>
     <label class="f" for="e-notes">Notes${r.kind === 'idling' ? ' (summons #, reward amount)' : ''}<input id="e-notes" value="${esc(r.notes || '')}"></label>
     ${r.status === 'opened' ? `<div class="notice warn small">${r.channel === 'web' ? 'The 311 website was opened' : 'Messages was opened'} ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}, but the app can't see whether you pressed ${r.channel === 'web' ? 'Submit' : 'Send'}. Paste the 311 number, or tap "I sent it" or "I didn't send it".</div>` : ''}
     ${TTFollowUI.panelHTML(r)}
-    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button><button class="btn small" type="button" data-log="unsent" data-id="${esc(r.id)}">I didn't send it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Edit and resend</button>` : ''}<a class="btn small" href="https://portal.311.nyc.gov/check-status/" target="_blank" rel="noopener">Check status on 311</a><button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
+    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button><button class="btn small" type="button" data-log="unsent" data-id="${esc(r.id)}">I didn't send it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Edit and resend</button>` : ''}${r.kind !== 'idling' && TTFollow.hasRef(r) ? `<a class="btn small" href="${TTFollowUI.STATUS_311}" target="_blank" rel="noopener">Check status on 311</a>` : ''}<button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
   </div>`;
 }
 document.addEventListener('click', e => {
@@ -1408,7 +1411,7 @@ async function renderStats() {
     const s = await sodaStats(detail, null, null, 0, true); if (stale()) return;
     const x = s.street, t = of(x, 'Ticketed'), split = TTReport.outcomeSentence(s, s.stations);
     summary = `Citywide in the last 12 months, NYC 311 got ${x.total.toLocaleString()} "${detail}" ${split ? 'street ' : ''}complaints. NYPD ticketed ${t.toLocaleString()} (${share(t, x.total)}%).${split ? ' ' + split : ''}`;
-    $('#s-city').innerHTML = `<div class="stat"><div class="tile"><b>${x.total.toLocaleString()}</b><span>${split ? 'street complaints' : 'complaints'}, citywide</span></div><div class="tile"><b>${share(t, x.total)}%</b><span>ticketed</span></div><div class="tile"><b>${share(of(x, 'Gone when police came'), x.total)}%</b><span>gone when police came</span></div></div>${bars(x.buckets, k => k === 'Ticketed' || k === 'Towed' || k === 'Arrest' ? '' : k === 'Still open' ? 'warn' : 'bad')}${split ? `<p class="small">${esc(split)}</p>` : ''}`;
+    $('#s-city').innerHTML = `<div class="stat"><div class="tile"><b>${x.total.toLocaleString()}</b><span>${split ? 'street complaints' : 'complaints'}, citywide</span></div><div class="tile"><b>${share(t, x.total)}%</b><span>ticketed</span></div><div class="tile"><b>${share(of(x, TTReport.NO_CRIME), x.total)}%</b><span>police saw no criminal violation</span></div></div>${bars(x.buckets, k => k === 'Ticketed' || k === 'Towed' || k === 'Arrest' ? '' : k === 'Still open' ? 'warn' : 'bad')}${split ? `<p class="small">${esc(split)}</p>` : ''}`;
   } catch { if (!stale()) $('#s-city').innerHTML = '<p class="small">Could not reach NYC Open Data. Check your connection and try again.</p>'; }
   try {
     const t = await sodaTiming(detail, null, null, 0, true); if (stale()) return;

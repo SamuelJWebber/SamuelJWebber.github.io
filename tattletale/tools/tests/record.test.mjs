@@ -36,7 +36,7 @@ test('the plan: a photo left out (not covered) is said in its place; a draft get
   assert.equal(p.ops.filter(o => o.t === 'img').length, 1); assert.equal(p.photos.first, undefined);
   const all = p.ops.filter(o => o.t === 'text').map(o => o.text).join(' ');
   assert.match(all, /Left out: plates and faces could not be covered\./); assert.match(all, /A photo is left out/);
-  const r = report(); F.riderClosed(r, '2026-11-20T10:41', '', 'Gone when police came'); r.rechecks = [look()];
+  const r = report(); F.riderClosed(r, '2026-11-20T10:41', '', 'Police saw no criminal violation'); r.rechecks = [look()];
   const d = F.recordFacts(r, F.evaluate(r, { now: after(1.2) }), { reads });
   const pd = T.plan(d, { first: { w: 100, h: 100 }, second: { w: 100, h: 100 } }, measure), txt = pd.ops.filter(o => o.t === 'text').map(o => o.text).join(' ');
   assert.ok(txt.indexOf('Draft: the rider says') < txt.indexOf('DRAFT: the closing time was entered by the rider'));
@@ -46,7 +46,9 @@ test('the plan: a photo left out (not covered) is said in its place; a draft get
 test('text for the share sheet: the same facts, the city key to look it up, no plate', () => {
   const t = T.textLines(facts());
   const lines = t.split('\n');
-  assert.equal(lines[0], 'Possible match: NYPD closed the complaint as "no violation observed on arrival". 23 minutes later the car was still there.');
+  assert.equal(lines[0], 'Possible match: NYPD closed the complaint as "observed no criminal violation upon their arrival". The closing does not say the car had gone; a photo 23 minutes later shows the car still parked at the spot.');
+  assert.match(t, /^NYPD's words: "The New York City Police Department responded to the complaint and observed no criminal violation upon their arrival\./m, 'the whole text, word for word');
+  assert.doesNotMatch(t, /at odds|gone when police came|moved along/i);
   assert.ok(lines.includes('Place: Broadway, Manhattan, between Spring St and Broome St'));
   assert.ok(lines.some(l => /^Look it up: NYC Open Data, 311 Service Requests, unique key 61234567/.test(l)));
   assert.ok(lines.includes('Strength: strong.'));
@@ -63,7 +65,7 @@ test('file name: the city key and when it was made, never a plate', () => {
 });
 
 test('a draft record says so in the top band, in its own colour', () => {
-  const r = report(); F.riderClosed(r, '2026-11-20T10:41', '', 'Gone when police came'); r.rechecks = [look()];
+  const r = report(); F.riderClosed(r, '2026-11-20T10:41', '', 'Police saw no criminal violation'); r.rechecks = [look()];
   const d = F.recordFacts(r, F.evaluate(r, { now: after(1.2) }), { reads });
   const pd = T.plan(d, { first: null, second: null }, measure), pf = T.plan(facts(), { first: null, second: null }, measure);
   assert.equal(pd.ops[1].text, 'TATTLETALE NYC  ·  DRAFT RECORD'); assert.equal(pd.ops[0].fill, '#b42318');

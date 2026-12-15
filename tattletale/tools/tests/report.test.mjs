@@ -203,11 +203,11 @@ test('message: a vehicle description, when the report has one, goes before the p
 const POLITE = ' We count on New Yorkers like yourself to maintain a safe City, so please let us know if you see other conditions that require our attention.';
 const AGAIN = ' If the problem persists, please contact 311 to create another complaint. If possible, provide contact information so responding officers may reach out to you for more details.';
 const CLOSINGS = [
-  ['The New York City Police Department responded to the complaint and observed no criminal violation upon their arrival.' + AGAIN + POLITE, 'Gone when police came'],
+  ['The New York City Police Department responded to the complaint and observed no criminal violation upon their arrival.' + AGAIN + POLITE, 'Police saw no criminal violation'],
   ['The New York City Police Department responded to the complaint and their investigation determined that a violation of law occurred. Police issued a summons in response to the complaint. Thank you for attention to this matter.' + POLITE, 'Ticketed'],
-  ['The New York City Police Department responded to the complaint and their investigation determined that no criminal violation existed. The condition was corrected without the need to issue a summons or effect an arrest.' + AGAIN + " If necessary, your complaint may be referred to your local precinct's special operations units (Quality of Life, etc.). Thank you for your attention to this matter." + POLITE, 'Moved along, no ticket'],
+  ['The New York City Police Department responded to the complaint and their investigation determined that no criminal violation existed. The condition was corrected without the need to issue a summons or effect an arrest.' + AGAIN + " If necessary, your complaint may be referred to your local precinct's special operations units (Quality of Life, etc.). Thank you for your attention to this matter." + POLITE, 'Corrected, no ticket'],
   ['The New York City Police Department responded to the complaint and their investigation determined that police action was not necessary.' + AGAIN + POLITE, 'Police said no action needed'],
-  ['The New York City Police Department responded to the complaint and with the information available observed no evidence of a criminal violation at that time.' + AGAIN + " If necessary, your complaint may be referred to your local precinct's special operations units (Quality of Life, etc.)." + POLITE, 'Gone when police came'],
+  ['The New York City Police Department responded to the complaint and with the information available observed no evidence of a criminal violation at that time.' + AGAIN + " If necessary, your complaint may be referred to your local precinct's special operations units (Quality of Life, etc.)." + POLITE, 'Police saw no criminal violation'],
   ['Your complaint has been received but does not fall under the jurisdiction of the New York City Police Department.  Please contact your local precinct for more information, including which City agency your request was referred to.' + POLITE, 'Sent to another agency'],
   ['The Police Department reviewed your complaint and provided additional information below.', 'Reviewed, no details'],
   ['The New York City Police Department responded to the complaint and a report was prepared as part of their investigation. Thank you for attention to this matter.' + POLITE, 'Report prepared'],
@@ -221,6 +221,35 @@ test('outcomes: every closing text NYPD gave illegal-parking complaints in 90 da
   assert.equal(R.bucket('The New York City Police Department responded to the complaint and observed no encampment at the noted location.' + AGAIN + POLITE, 'Closed'), 'Other');
   assert.equal(R.bucket('', 'Closed'), 'Closed, no detail');
   assert.equal(R.bucket('', 'In Progress'), 'Still open');
+});
+
+test('labels claim no more than the words: never "gone", never "moved along"; older stored labels read as today\'s', () => {
+  const labels = new Set(CLOSINGS.map(([text]) => R.bucket(text, 'Closed')));
+  for (const l of labels) assert.doesNotMatch(l, /gone|moved along|when police came/i, l);
+  assert.equal(R.NO_CRIME, 'Police saw no criminal violation'); assert.equal(R.CORRECTED, 'Corrected, no ticket');
+  // a report saved before 2026-12-15 holds the old strings: shown as today's, never rewritten in place
+  assert.equal(R.labelOf('Gone when police came'), 'Police saw no criminal violation');
+  assert.equal(R.labelOf('Moved along, no ticket'), 'Corrected, no ticket');
+  for (const same of ['Police saw no criminal violation', 'Corrected, no ticket', 'Ticketed', 'Police said no action needed', 'Waiting', 'Other', '', undefined, 'toString', 'constructor']) assert.equal(R.labelOf(same), same, String(same));
+  // the CSV writes today's labels for an old report, and leaves the report as it was
+  const old = report({ outcome: 'Gone when police came', city: { key: '61234567', match: 'sr', created: '2026-11-20T10:03:12', closed: '2026-11-20T10:41:00', result: 'Moved along, no ticket' } });
+  const csv = R.toCSV([old]), [head, line] = csv.split('\n'), cols = head.split(',');
+  const cells = l => { const out = []; let cur = '', q = false; for (const ch of l) { if (q) { if (ch === '"') q = false; else cur += ch; } else if (ch === '"') q = true; else if (ch === ',') { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; };
+  const cell = c => cells(line)[cols.indexOf(c)];
+  assert.equal(cell('outcome'), 'Police saw no criminal violation'); assert.equal(cell('nypd_result'), 'Corrected, no ticket');
+  assert.doesNotMatch(csv, /Gone when police came|Moved along/);
+  assert.equal(old.outcome, 'Gone when police came'); assert.equal(old.city.result, 'Moved along, no ticket');
+});
+
+test('the city\'s words quoted by the app are a word-for-word excerpt of every closing text of these 90 days', () => {
+  const F = createRequire(import.meta.url)('../../lib/followup.js');
+  const flat = s => String(s).replace(/\s+/g, ' ').trim().toLowerCase();
+  for (const [text] of CLOSINGS) {
+    const q = F.closingPhrase(R.bucket(text, 'Closed'), text), cut = q.endsWith('…');
+    assert.ok(q, text.slice(0, 60)); assert.ok(flat(text).includes(flat(cut ? q.slice(0, -1) : q)), `"${q}" is not in: ${text.slice(0, 120)}`);
+  }
+  // "criminal" is never dropped from the city's "no criminal violation"
+  for (const [text] of CLOSINGS) if (/no (evidence of a )?criminal violation (upon|at)/i.test(text)) assert.match(F.closingPhrase('', text), /criminal violation/);
 });
 
 test('city: cityRecord keeps the closing text, the status, the update time and the second-level descriptor', () => {

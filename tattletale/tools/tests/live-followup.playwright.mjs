@@ -68,7 +68,7 @@ if (!Array.isArray(first.parsed) || !first.parsed.length) done(4, { note: `reque
 // one row: a point, a descriptor the app has, and a "nothing there" closing if there is one
 const rows = first.parsed.filter(x => x.latitude && x.longitude && x.unique_key && x.created_date);
 const viol = d => (R.VIOLATIONS.find(v => v.detail === d) || {}).key || '';
-const pick = rows.find(x => viol(x.descriptor) && F.labelKind(R.bucket(x.resolution_description, 'Closed')) === 'contradicted') || rows.find(x => viol(x.descriptor)) || rows[0];
+const pick = rows.find(x => viol(x.descriptor) && F.labelKind(R.bucket(x.resolution_description, 'Closed')) === 'noticket') || rows.find(x => viol(x.descriptor)) || rows[0];
 if (!pick) done(4, { note: 'no row with a point' });
 Object.assign(found, { key: pick.unique_key, descriptor: pick.descriptor, precinct: pick.police_precinct, created: pick.created_date, closed: pick.closed_date, words: pick.resolution_description || '', violation: viol(pick.descriptor) || 'none in the app (bike_lane used)', fieldsMissing: CITY_FIELDS.split(',').filter(k => !(k in pick)) });
 

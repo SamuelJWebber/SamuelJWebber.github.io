@@ -31,11 +31,15 @@
   // the phone's clock against a web server, and the camera's own time against the phone's
   const CLOCK = { okS: 30, badS: 120 }, EXIF_AGREE_S = 120, RIDER_DIFF_MIN = 5;
 
-  // ---------- NYPD's closing labels (TTReport.bucket) ----------
-  // A car still parked at the spot after the closing contradicts these three: "observed no criminal violation upon
-  // their arrival" / "no evidence of a criminal violation at that time", "police action was not necessary", and
-  // "the condition was corrected without the need to issue a summons".
-  const CONTRADICTED = ['Gone when police came', 'Police said no action needed', 'Moved along, no ticket'];
+  // ---------- NYPD's closing labels (TTReport.bucket; an older stored label is read through TTReport.labelOf) ----------
+  // A record can be made for the closings with no ticket: "observed no criminal violation upon their arrival" and
+  // "observed no evidence of a criminal violation at that time" (Police saw no criminal violation), "police action was
+  // not necessary", and "the condition was corrected without the need to issue a summons" (Corrected, no ticket).
+  // Only the last is at odds with a car still parked at the spot. The others can be true with the car there: none says
+  // the car was gone, and illegal parking is a traffic infraction, not a crime. So for them every sentence says only
+  // that the closing does not say the car had gone, and what the photo shows.
+  const NO_TICKET = [R.NO_CRIME, 'Police said no action needed', R.CORRECTED];
+  const atOdds = cl => !!cl && R.labelOf(cl.label) === R.CORRECTED;
   // these closings already did something about the car: there is nothing for a later photo to show
   const DONE = ['Ticketed', 'Towed', 'Arrest'];
   // the rest say nothing a later photo could contradict (each sentence says why)
@@ -47,44 +51,50 @@
     'Other': "The city's words do not say what NYPD found, so a later photo contradicts nothing.",
     'Closed, no detail': 'The city gives no closing words, so a later photo contradicts nothing.',
   };
-  const labelKind = l => (CONTRADICTED.includes(l) ? 'contradicted' : DONE.includes(l) ? 'done' : 'unclear');
-  // The city's words in a short phrase that claims no more than they do, to be printed in quotation marks: a fixed
-  // short form for the city's standard wordings (in the order TTReport.bucket tests them), else the words themselves,
-  // cut to their first sentence. '' when there are no words: the app's own label (TTReport.bucket) is never quoted as
-  // if the city had written it.
+  const labelKind = l => { const x = R.labelOf(l); return NO_TICKET.includes(x) ? 'noticket' : DONE.includes(x) ? 'done' : 'unclear'; };
+  // The city's words to be printed in quotation marks: always a contiguous excerpt of the city's own text, word for word
+  // ("criminal" included; case and spacing aside), never a paraphrase. For the standard wordings (in the order
+  // TTReport.bucket tests them) it is the part of them that says what NYPD found, used only when the text holds it
+  // word for word; any other text is quoted from its own first sentence, only ever cut (shortQuote). '' when there are
+  // no words: the app's own label (TTReport.bucket) is never quoted as if the city had written it.
   const PHRASES = [
-    [/issued a summons/i, 'police issued a summons'],
-    [/made an arrest/i, 'police made an arrest'],
-    [/corrected without the need/i, 'condition corrected without a summons'],
-    [/upon their arrival/i, 'no violation observed on arrival'],
-    [/no evidence of a criminal violation/i, 'no evidence of a violation at that time'],
-    [/police action was not necessary/i, 'police action not necessary'],
-    [/does not fall under the jurisdiction/i, "not under NYPD's jurisdiction"],
-    [/reviewed your complaint and provided additional information/i, 'reviewed your complaint and provided additional information below'],
-    [/a report was prepared/i, 'a report was prepared'],
-    [/unable to gain entry/i, 'unable to gain entry'],
+    'issued a summons',
+    'made an arrest',
+    'the condition was corrected without the need to issue a summons',
+    'observed no criminal violation upon their arrival',
+    'observed no evidence of a criminal violation at that time',
+    'police action was not necessary',
+    'does not fall under the jurisdiction of the New York City Police Department',
+    'reviewed your complaint and provided additional information below',
+    'a report was prepared',
+    'unable to gain entry',
   ];
+  const flat = s => String(s || '').replace(/\s+/g, ' ').trim();
+  // the first sentence of the words (the opening "The ... Police Department responded to the complaint and" and
+  // "their investigation determined that" left off), cut to n words with "…" where it was cut
   function shortQuote(words, n = 12) {
-    const s = String(words || '').replace(/\s+/g, ' ').trim().replace(/^the (new york city )?police department (responded to the complaint and )?/i, '').replace(/^their investigation determined that /i, '');
+    const s = flat(words).replace(/^the (new york city )?police department (responded to the complaint and )?/i, '').replace(/^their investigation determined that /i, '');
     const first = ((s.match(/^.*?[.!?](\s|$)/) || [s])[0]).trim().replace(/[.!?]$/, '');
     const w = first.split(' ').filter(Boolean);
     return w.length > n ? w.slice(0, n).join(' ') + '…' : first;
   }
   function closingPhrase(label, words) {
-    const w = String(words || '').trim(); if (!w) return '';
-    for (const [re, p] of PHRASES) if (re.test(w)) return p;
+    const w = flat(words); if (!w) return '';
+    const lw = w.toLowerCase();
+    for (const p of PHRASES) if (lw.includes(p.toLowerCase())) return p;
     return shortQuote(w);
   }
-  // "as "police issued a summons"", or "with no closing words" when the city gave none
+  // 'as "issued a summons"', or "with no closing words" when the city gave none
   const closedAs = (label, words) => { const p = closingPhrase(label, words); return p ? `as "${p}"` : 'with no closing words'; };
   // A closing (closingOf) with no words to quote, said plainly: why there are none, and the app's own label said as a
-  // label, never in quotation marks. A report saved by tt-v14 kept the app's label of a city closing, not its words.
+  // label, never in quotation marks. A report saved by tt-v14 kept the app's label of a city closing, not its words:
+  // the kind of closing it recorded is named as the app names it today.
   function wordless(cl) {
-    if (cl.src === 'rider') return { why: "311's words were not entered", label: cl.label ? `chosen from the app's list: ${cl.label.toLowerCase()}` : '' };
-    if (cl.unkept) return { why: "the city's words were not kept by the older version of the app that looked it up", label: `that version's summary: ${String(cl.label).toLowerCase()}` };
+    if (cl.src === 'rider') return { why: "311's words were not entered", label: cl.label ? `chosen from the app's list: ${R.labelOf(cl.label).toLowerCase()}` : '' };
+    if (cl.unkept) return { why: "the city's words were not kept by the older version of the app that looked it up", label: `the kind of closing that version recorded: ${String(R.labelOf(cl.label)).toLowerCase()}` };
     return { why: 'the city gave no closing words', label: '' };
   }
-  // how a closing was worded: 'as "no violation observed on arrival"', 'with no closing words', or '(the reason)'
+  // how a closing was worded: 'as "observed no criminal violation upon their arrival"', 'with no closing words', or '(the reason)'
   function saidAs(cl) {
     const p = closingPhrase(cl.label, cl.words); if (p) return `as "${p}"`;
     if (cl.src === 'city' && !cl.unkept) return 'with no closing words';
@@ -218,11 +228,12 @@
     const cs = checksOf(r); if (!cs.length || r.city || cs.some(x => x.n > 0)) return false;
     return new Set(cs.map(x => nyDay(x.at))).size >= CITY.neverDays && cs[cs.length - 1].at - sentMs(r) >= CITY.finalH * 36e5;
   }
-  // the closing the app uses: the city's; or, until it arrives, the one the rider entered from 311's message
+  // the closing the app uses: the city's; or, until it arrives, the one the rider entered from 311's message.
+  // Its label is today's (TTReport.labelOf), whatever label the report was saved with.
   function closingOf(r) {
     const c = r.city, rc = follow(r).riderClosed;
     if (c && c.closed) {
-      const out = { at: ms(c.closed), src: 'city', label: c.result, words: c.resolution || '', key: c.key };
+      const out = { at: ms(c.closed), src: 'city', label: R.labelOf(c.result), words: c.resolution || '', key: c.key };
       if (c.resolution === undefined && c.result && c.result !== 'Closed, no detail') out.unkept = true; // saved by tt-v14
       if (rc && rc.at && isFinite(ms(rc.at))) {
         const diff = (ms(rc.at) - out.at) / 60e3;
@@ -230,13 +241,14 @@
       }
       return out;
     }
-    if (rc && rc.at && isFinite(ms(rc.at))) return { at: ms(rc.at), src: 'rider', label: rc.result || (rc.text ? R.bucket(rc.text, 'Closed') : 'Closed, no detail'), words: rc.text || '', key: c ? c.key : '' };
+    if (rc && rc.at && isFinite(ms(rc.at))) return { at: ms(rc.at), src: 'rider', label: R.labelOf(rc.result || (rc.text ? R.bucket(rc.text, 'Closed') : 'Closed, no detail')), words: rc.text || '', key: c ? c.key : '' };
     return null;
   }
-  // a rider's note of 311's closing message: the time they entered (New York time) and, if pasted, 311's words
+  // a rider's note of 311's closing message: the time they entered (New York time) and, if pasted, 311's words.
+  // The label is written as today's label.
   function riderClosed(r, at, text, result, enteredAt) {
     const local = String(at || '').slice(0, 19); if (!isFinite(ms(local))) return false;
-    ensure(r).riderClosed = { at: local, text: String(text || '').slice(0, 1000), result: result || (text ? R.bucket(text, 'Closed') : 'Gone when police came'), enteredAt: iso(enteredAt || Date.now()) };
+    ensure(r).riderClosed = { at: local, text: String(text || '').slice(0, 1000), result: R.labelOf(result || (text ? R.bucket(text, 'Closed') : R.NO_CRIME)), enteredAt: iso(enteredAt || Date.now()) };
     return true;
   }
 
@@ -361,7 +373,7 @@
       const later = inWin.find(x => x.seen === 'there' && x.at > d.firstGone.at);
       if (later) { ev.id = 'came-back'; ev.title = 'Gone, then there again'; say('warn', `You saw the spot empty ${fmtAt(d.firstGone.at)} and the car there ${fmtAt(later.at)}. It may have left and come back, so the app makes no record.`); return ev; }
       ev.id = 'gone-after'; ev.tone = 'ok'; ev.title = 'Gone after the closing';
-      say('ok', `You looked ${fmtAt(d.firstGone.at)}, ${fmtMin(d.firstGone.afterMin)} after the closing, and the car was gone. That does not go against the city's closing, so there is no record to make. It still counts in your re-checks.`);
+      say('ok', `You looked ${fmtAt(d.firstGone.at)}, ${fmtMin(d.firstGone.afterMin)} after the closing, and the car was gone. A record is made only from a photo of the car still there after the closing, so there is none to make. It still counts in your re-checks.`);
       return ev;
     }
     const there = inWin.filter(x => x.seen === 'there');
@@ -418,16 +430,19 @@
   }
 
   // ---------- the finding, in words ----------
-  // "NYPD closed this complaint as 'no violation observed on arrival'. 23 minutes later the car was still there."
+  // 'NYPD closed this complaint as "observed no criminal violation upon their arrival". The closing does not say the
+  // car had gone; a photo 23 minutes later shows the car still parked at the spot.' Only "the condition was corrected"
+  // is said to be at odds with the photo; a closing with no words to quote is followed by the photo alone.
   function headline(r, ev) {
     const cl = ev.closing, x = ev.look; if (!cl || !x) return '';
     const phrase = closingPhrase(cl.label, cl.words), gap = fmtMin(x.afterMin);
-    const car = x.plate === 'same' ? 'the car was still there' : 'a car was still parked at the same spot';
-    const tail = x.plate === 'unread' ? ' (its plate could not be read in that photo)' : x.plate === 'nofirst' ? ' (the first photo has no plate to compare)' : '';
+    const car = x.plate === 'same' ? 'the car still parked at the spot' : `a car still parked at the same spot (${x.plate === 'unread' ? 'its plate could not be read in that photo' : 'the first photo has no plate to compare'})`;
+    const photo = `a photo ${gap} later shows ${car}`;
+    const rest = !phrase ? `${cap(photo)}.` : atOdds(cl) ? `${cap(photo)}, at odds with those words.` : `The closing does not say the car had gone; ${photo}.`;
     const how = phrase ? ` as "${phrase}"` : ` (${wordless(cl).why})`;
-    if (cl.src === 'rider') return `Draft: the rider says 311 reported this complaint closed${how}. ${cap(gap)} later ${car}${tail}. The city has not published the closing yet.`;
+    if (cl.src === 'rider') return `Draft: the rider says 311 reported this complaint closed${how}. ${rest} The city has not published the closing yet.`;
     const pre = ev.match && ev.match.kind === 'time-place' ? 'Possible match: ' : '';
-    return `${pre}NYPD closed ${pre ? 'the' : 'this'} complaint${how}. ${cap(gap)} later ${car}${tail}.`;
+    return `${pre}NYPD closed ${pre ? 'the' : 'this'} complaint${how}. ${rest}`;
   }
   const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -443,10 +458,12 @@
     else if (m.kind === 'time-place') add('match-only-far', 'minor', `The only candidate, but logged ${m.mins != null ? fmtMin(Math.abs(m.mins)) + (m.mins < 0 ? ' before' : ' after') + ' the report' : 'at an unknown time'}${m.m != null ? ` and ${m.m} m away` : ''}.`);
     else add('match-none', 'major', 'No city row is matched yet.');
     if (cl && cl.src === 'rider') add('closing-rider', 'minor', "Closing time entered by the rider from 311's message; the city has not published it yet.");
-    // a car there later is at odds with these closings; it does not prove them false (it may have left and come back)
-    if (cl && labelKind(cl.label) === 'contradicted') {
-      const p = closingPhrase(cl.label, cl.words);
-      add('label', 'ok', p ? `NYPD closed it with words ("${p}") that a car still parked at the spot is at odds with.` : `${cl.src === 'rider' ? 'The closing the rider noted' : "NYPD's closing"} ${saidAs(cl)} is at odds with a car still parked at the spot.`);
+    // A car there later is at odds with "the condition was corrected" (it does not prove it false: the car may have
+    // left and come back). The other closings with no ticket can be true with the car there: said as such.
+    if (cl && labelKind(cl.label) === 'noticket') {
+      const p = closingPhrase(cl.label, cl.words), who = cl.src === 'rider' ? 'The closing the rider noted' : "NYPD's closing";
+      if (atOdds(cl)) add('label', 'ok', p ? `NYPD closed it with words ("${p}") that a car still parked at the spot is at odds with.` : `${who} ${saidAs(cl)} is at odds with a car still parked at the spot.`);
+      else add('label', 'ok', p ? `NYPD closed it as "${p}". Those words do not say the car had gone; the photo after the closing shows a car still parked at the spot.` : `${who} ${saidAs(cl)} does not say the car had gone; the photo after the closing shows a car still parked at the spot.`);
     }
     if (x && x.spot && x.spot.known) {
       const a1 = x.spot.acc1, a2 = x.spot.acc2, d = Math.round(x.spot.d);
@@ -492,19 +509,48 @@
   }
 
   // ---------- which photo may go into a record ----------
+  // When the record is made, the plate reader reads each photo again, on the very picture the record draws, and says
+  // where it read the plate (`box`, in that picture's pixels: ocr-worker.js gives boxes in the pixels of the bitmap it
+  // is handed). That box is covered like a detected plate (lib/redact.js planCovers, found.readBoxes).
   // A photo in which the app read a plate (the report's plate for the first, the look's for the second) goes in only
-  // when an automatic plate cover lies in it, or the rider drew a cover of their own on it. Fail closed, per photo: the
-  // detectors can load, run and find no plate box in a photo whose plate the reader read.
-  // covers: lib/redact.js planCovers() for that photo. -> { in, why: '' | 'plate', byRider }
+  // when a cover, the app's or the rider's, lies over all of the reader's box for that plate. When the reader gives no
+  // box for that plate at record time (it found no plate, gave no place, or read another plate), the app cannot say
+  // where the plate is: then the rule before the reader's box was known applies (a plate cover of the detectors' in it,
+  // or a cover of the rider's own), and the photo's line says so. Fail closed, per photo: the detectors can load, run
+  // and find no plate box in a photo whose plate the reader read.
+  // plateRead: the plate stored for that photo. covers: planCovers() for it, the reader's box included.
+  // read: the reader's answer at record time, { plate, box } (box from readBoxOf), or null. detected: planCovers()
+  // without the reader's box (the detectors' covers and the rider's). -> { in, why: '' | 'plate', byRider, on, note }
+  // on: 'box' (the reader's box was tested), 'any' (the earlier rule), '' (no plate read: nothing to look for)
   const SLOTS = ['first', 'second'];
   const PLATE_NOT_FOUND = 'the app read a plate in it but could not find it to cover';
   const PLATE_BACK = 'Drag across the plate to cover it yourself: a cover of your own puts the photo back in.';
-  function photoGate(plateRead, covers) {
-    const cs = covers || [];
-    if (!normPlate(plateRead)) return { in: true, why: '' };
-    if (cs.some(c => c.by === 'auto' && (c.kind === 'plate' || c.kind === 'mixed'))) return { in: true, why: '' };
-    if (cs.some(c => c.by === 'rider')) return { in: true, why: '', byRider: true };
-    return { in: false, why: 'plate' };
+  const RX = () => (typeof module === 'object' && module.exports ? require('./redact.js') : root.TTRedact);
+  // the reader's box for one picture W x H, kept inside it; null when there is none or it is not a box
+  function readBoxOf(res, W, H) {
+    const b = res && res.box; if (!b) return null;
+    const v = [b.x1, b.y1, b.x2, b.y2].map(Number); if (!v.every(isFinite) || !(W > 0) || !(H > 0)) return null;
+    const x1 = Math.max(0, Math.min(v[0], v[2])), y1 = Math.max(0, Math.min(v[1], v[3])), x2 = Math.min(W, Math.max(v[0], v[2])), y2 = Math.min(H, Math.max(v[1], v[3]));
+    return x2 - x1 >= 2 && y2 - y1 >= 2 ? { x1, y1, x2, y2 } : null;
+  }
+  const GATE_WHY = {
+    unread: 'The plate reader did not find the plate again in this photo, so the app could not check that a cover lies on it.',
+    nobox: 'The plate reader read the plate but did not say where it is in this photo, so the app could not check that a cover lies on it.',
+    other: 'The plate reader read another plate in this photo this time, so the app could not check that a cover lies on the plate it read before.',
+  };
+  function photoGate(plateRead, covers, read, detected) {
+    const cs = covers || [], stored = normPlate(plateRead), got = normPlate(read && read.plate), box = read && read.box;
+    if (!stored && !got) return { in: true, why: '', on: '' };
+    if (box && got && (!stored || got === stored)) {
+      const X = RX();
+      if (X.fullyCovered(box, cs.filter(c => c.by === 'auto'))) return { in: true, why: '', on: 'box' };
+      if (X.fullyCovered(box, cs)) return { in: true, why: '', byRider: true, on: 'box' };
+      return { in: false, why: 'plate', on: 'box' };
+    }
+    const why = GATE_WHY[!got ? 'unread' : !box ? 'nobox' : 'other'], ds = detected || cs;
+    if (ds.some(c => c.by === 'auto' && (c.kind === 'plate' || c.kind === 'mixed'))) return { in: true, why: '', on: 'any', note: `${why} It is in because the app covered a plate in it: check that it is this car's.` };
+    if (ds.some(c => c.by === 'rider')) return { in: true, why: '', byRider: true, on: 'any', note: `${why} It is in because you covered something in it: check that the plate is under a cover.` };
+    return { in: false, why: 'plate', on: 'any', note: why };
   }
   // ---------- how well the covers were measured (tools/bench/HIDING-RESULTS.md, seen on the data, on a laptop) ----------
   // One place, so a later measurement changes one line. Faces: street photos, counted by eye by one person, and what the
@@ -519,6 +565,17 @@
       `It covered ${plates} in test photos taken in daylight. Dark or rainy photos were never tested.`];
   }
   const TICK = 'I looked at both pictures: no plate and no face shows';
+  // The dialog's status line while a record's photos are covered. Covering one 1920 px photo took about 6 s on a laptop
+  // (3 to 11 s) and takes several times longer on a phone, so the line says which photo it is on and that it can take a
+  // minute or two: a slow phone is not a hang. Nothing is timed out for being slow. stage: 'read' (the plate reader
+  // finds the plate again), 'load' (the detectors start), 'cover' (plates and faces); i of n: the photo's place.
+  const SLOW = 'This can take a minute or two on a phone.';
+  function coverStatus(stage, slot, i, n) {
+    const which = `the ${slot} photo${n > 1 ? ` (${i} of ${n})` : ''}`;
+    if (stage === 'read') return `Finding the plate in ${which} again. ${SLOW}`;
+    if (stage === 'load') return `Starting the plate and face detectors, on this phone. ${SLOW}`;
+    return `Covering plates and faces in ${which}, on this phone. ${SLOW}`;
+  }
 
   // the words in a left-out photo's place, on the record and in the dialog
   const leftOutText = why => (why === 'plate' ? `Left out: ${PLATE_NOT_FOUND.replace(' in it ', ' in this photo ')}.` : 'Left out: plates and faces could not be covered on this phone.');
@@ -560,7 +617,7 @@
     const out = s => !!(extra.covers && extra.covers[s] === false), why = s => (extra.why && extra.why[s]) || 'detectors';
     const noPhotos = out('first') && out('second'), secondOut = out('second'), phrase = closingPhrase(cl.label, cl.words);
     const closedTxt = phrase ? `closed by NYPD ${fmtAt(cl.at)} as "${phrase}"${cl.src === 'rider' ? " (by the rider's note)" : ''}` : cl.src === 'rider' ? `closed ${fmtAt(cl.at)} by the rider's note of 311's message (311's words not entered)` : `closed by NYPD ${fmtAt(cl.at)} ${saidAs(cl)}`;
-    facts.shows = `Shows: ${key ? `city row ${key}` : 'a complaint'} ${closedTxt}, and ${secondOut ? 'the facts of ' : ''}a photo ${fmtMin(x.afterMin)} later at the same spot${n1 && n1 === n2 ? ' with the same plate read' : ''}${secondOut ? (why('second') === 'nophoto' ? ' (no copy of the photo was kept)' : ' (the photo itself stays on the phone)') : ''}.`;
+    facts.shows = `Shows: ${key ? `city row ${key}` : 'a complaint'} ${closedTxt}, and ${secondOut ? 'the facts of ' : ''}a photo ${fmtMin(x.afterMin)} later of a car still parked at the same spot${n1 && n1 === n2 ? ', with the same plate read' : ''}${secondOut ? (why('second') === 'nophoto' ? ' (no copy of the photo was kept)' : ' (the photo itself stays on the phone)') : ''}.`;
     facts.restsOn = `Rests on: ${key ? `the city's public row (NYC Open Data, 311 Service Requests, unique key ${key})` : "the rider's note of 311's closing message"}; this phone's clock (${ck ? 'checked against a server' : 'not checked'}) and GPS; the app's plate read.`;
     facts.notShown = `Does not show: whether or when an officer came; whether the car left and came back between the closing and the photo; ${ev.match && ev.match.kind === 'rider' ? "that the city row is the rider's own (the rider chose it after comparing)" : "that the city row is the rider's own complaint (it was matched by time and place)"}.`;
     facts.context = [extra.context && extra.context.precinct ? precinctSentence(extra.context.precinct, c) : '', extra.context && extra.context.minute ? sameMinuteSentence(extra.context.minute) : ''].filter(Boolean);
@@ -629,7 +686,7 @@
     const s = sentMs(r), age = minsBetween(s, now); if (!(age >= OFFER.minMin && age <= OFFER.hours * 60)) return null;
     const cl = closingOf(r), looks = looksOf(r);
     if (cl) {
-      if (labelKind(cl.label) !== 'contradicted' || minsBetween(cl.at, now) > AFTER.maxMin) return null;
+      if (labelKind(cl.label) !== 'noticket' || minsBetween(cl.at, now) > AFTER.maxMin) return null;
       if (looks.some(x => x.at > cl.at && (x.seen === 'there' || x.seen === 'gone'))) return null;
     } else if (looks.length && minsBetween(looks[looks.length - 1].at, now) < OFFER.againMin) return null;
     const d = metres(r, pos), limit = spotLimit(r.acc, pos.acc);
@@ -642,13 +699,13 @@
   }
   // the rider is standing on the block: no borough, so the line stays short above the camera
   const offerLine = o => `${placeBlock({ ...o.r, borough: '' })}: you reported a car here ${fmtMin(o.agoMin)} ago. Still there?`;
-  const AFTER_SEND = 'If you pass this spot again within a day, the app offers a quick photo. If NYPD then closes the complaint saying nothing was there, a photo taken after the closing can show a car still there.';
+  const AFTER_SEND = 'If you pass this spot again within a day, the app offers a quick photo. If NYPD then closes the complaint with no ticket, a photo taken after the closing can show whether the car was still there.';
   // under the look buttons while no closing is known: why a look now can count
   const LOOK_NOW = "NYPD often closes a complaint within hours, but the city's data shows the closing about a day later. A photo, or \"It's gone\", from this spot now counts if it turns out to be after the closing.";
 
   // ---------- counting: records, and every later look after a closing (still there, gone, could not tell) ----------
   function tally(reports, ctx = {}) {
-    const t = { reports: 0, sent: 0, ready: 0, waiting: 0, choose: 0, never: 0, open: 0, closed: 0, looks: { there: 0, gone: 0, unsure: 0 }, looksContradicted: { there: 0, gone: 0, unsure: 0 } };
+    const t = { reports: 0, sent: 0, ready: 0, waiting: 0, choose: 0, never: 0, open: 0, closed: 0, looks: { there: 0, gone: 0, unsure: 0 }, looksNoTicket: { there: 0, gone: 0, unsure: 0 } };
     for (const r of reports || []) {
       if (!r || r.kind === 'idling') continue; t.reports++;
       const ev = evaluate(r, ctx); if (!ev || ev.id === 'not-sent') continue;
@@ -662,7 +719,7 @@
       t.closed++;
       for (const x of looksAfter(r, cl)) {
         if (!(x.afterMin > 0 && x.afterMin <= AFTER.maxMin) || (x.spot.known && !x.spot.same)) continue;
-        t.looks[x.seen]++; if (labelKind(cl.label) === 'contradicted') t.looksContradicted[x.seen]++;
+        t.looks[x.seen]++; if (labelKind(cl.label) === 'noticket') t.looksNoTicket[x.seen]++;
       }
     }
     return t;
@@ -671,7 +728,7 @@
   function summaryLine(reports, ctx = {}) {
     const t = tally(reports, ctx), out = [];
     if (!t.sent) return { tone: 'warn', empty: true, text: "No report has gone to 311 yet. Once one has, this page follows it: when NYPD closes it, the city's time and words appear here, and a look at the same spot afterwards shows whether the car was still there." };
-    if (t.ready) out.push(`${plural(t.ready, 'report', 'reports')} closed by NYPD with no ticket, and a car still there in your photo after the closing.`);
+    if (t.ready) out.push(`${plural(t.ready, 'report', 'reports')} closed by NYPD with no ticket in the closing, and your photo after ${t.ready === 1 ? 'the' : 'each'} closing shows a car still parked at the spot.`);
     const n = t.looks.there + t.looks.gone + t.looks.unsure;
     if (n) out.push(`${plural(n, 're-check', 're-checks')} within ${AFTER.maxMin / 60} hours after a closing: ${[t.looks.there && `${t.looks.there} still there`, t.looks.gone && `${t.looks.gone} gone`, t.looks.unsure && `${t.looks.unsure} could not tell`].filter(Boolean).join(', ')}.`);
     if (t.choose) out.push(`${plural(t.choose, 'report needs', 'reports need')} you to pick its city row.`);
@@ -719,8 +776,8 @@
     return [POOL_COLS.join(','), ...(rows || []).map(r => POOL_COLS.map(c => cell(r[c])).join(','))].join('\n');
   }
 
-  const api = { FORMAT, VERSION, CITY, MATCH, SPOT, AFTER, OFFER, CLOCK, EXIF_AGREE_S, RIDER_DIFF_MIN, CONTRADICTED, DONE, UNCLEAR_WHY, SEEN,
-    labelKind, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, photoGate, leftOutText, HIDING, hidingWarning, TICK, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
+  const api = { FORMAT, VERSION, CITY, MATCH, SPOT, AFTER, OFFER, CLOCK, EXIF_AGREE_S, RIDER_DIFF_MIN, NO_TICKET, DONE, UNCLEAR_WHY, SEEN,
+    labelKind, atOdds, PHRASES, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, photoGate, readBoxOf, GATE_WHY, leftOutText, HIDING, hidingWarning, TICK, SLOW, coverStatus, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
     checksOf, candidates, applyCheck, choose, unchoose, matchOf, neverPublished, closingOf, riderClosed, nextCheckAt, dueForCheck, queryUrl,
     decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
     precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence,

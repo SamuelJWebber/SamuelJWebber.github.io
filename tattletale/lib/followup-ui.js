@@ -41,11 +41,12 @@
 .fu-looks figure { margin: 0; flex: 0 0 auto; width: 112px; }
 .fu-looks img, .fu-looks .ph { width: 112px; height: 82px; object-fit: cover; border-radius: 6px; display: grid; place-items: center; background: var(--paper); font-size: .8rem; color: var(--muted); }
 .fu-looks figcaption { font-size: .75rem; color: var(--muted); }
-.fu-offer { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: 4px 6px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 10px; padding: 6px 6px 6px 10px; margin-bottom: 10px; font-size: .8rem; line-height: 1.3; }
-.fu-offer p { margin: 0; min-width: 0; }
+/* #fu-offer lies inside the viewfinder, under its zoom buttons (index.html .vtop): it takes no room in the page */
+.fu-offer { align-self: stretch; display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; gap: 4px 6px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 10px; padding: 6px 6px 6px 10px; margin: 0; font-size: .8rem; line-height: 1.3; box-shadow: 0 2px 10px rgba(0,0,0,.35); }
+.fu-offer p { margin: 0; min-width: 0; grid-column: 1 / -1; }
 .fu-offer .btn { padding: 6px 12px; }
+.fu-offer .btn:first-of-type { grid-column: 2; }
 .fu-offer .x { min-width: 44px; padding: 0; }
-@media (max-width: 520px) { .fu-offer p { grid-column: 1 / -1; } .fu-offer .btn:first-of-type { grid-column: 2; } }
 .fu-sum { display: grid; gap: 8px; }
 .fu-sum p { margin: 0; }
 .fu-modal .card { max-width: 640px; display: flex; flex-direction: column; padding: 0; gap: 0; overflow: hidden; }
@@ -148,7 +149,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     return `<div class="fu-cands">${list.filter(Boolean).map(one).join('')}<p class="small" data-fu-how>${how}</p></div>`;
   }
   function closedFormHTML(r) {
-    const opts = [...F.CONTRADICTED, ...F.DONE, 'Other'];
+    const opts = [...F.NO_TICKET, ...F.DONE, 'Other'];
     return `<div class="fu-form" data-fu-form="${esc(r.id)}">
       <label class="f" for="fu-cl-at">When 311's message said it was closed (New York time)<input type="datetime-local" id="fu-cl-at" value="${esc(R.toLocalInput(new Date(now())).slice(0, 16))}"></label>
       <label class="f" for="fu-cl-label">What it said<select id="fu-cl-label">${opts.map(o => `<option>${esc(o)}</option>`).join('')}</select></label>
@@ -169,9 +170,9 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const c = r.city, cl = ev.closing;
     if (cl && c && c.closed && cl.src === 'city') {
       const m = F.minsBetween(c.created, c.closed), maybe = ev.match && ev.match.kind === 'time-place' ? '?' : '';
-      return chip(F.labelKind(cl.label) === 'done' ? 'ok' : F.labelKind(cl.label) === 'contradicted' || m < 10 ? 'bad' : 'warn', `NYPD closed in ${F.fmtMin(m)}${maybe}`);
+      return chip(F.labelKind(cl.label) === 'done' ? 'ok' : F.labelKind(cl.label) === 'noticket' || m < 10 ? 'bad' : 'warn', `NYPD closed in ${F.fmtMin(m)}${maybe}`);
     }
-    if (cl) return chip('warn', `Closed (your note): ${cl.label}`);
+    if (cl) return chip('warn', `Closed (your note): ${R.labelOf(cl.label)}`);
     return '';
   }
   const poolRows = list => (list || []).map(r => F.poolRow(r, { now: now(), appVersion: D.appVersion })).filter(Boolean);
@@ -190,10 +191,11 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     await D.store.save(r2); return true;
   }
   // only a city row the rider said is theirs may fill in "What happened"; what it filled in is noted, so taking the
-  // pick back can undo it (and nothing the rider chose themselves)
+  // pick back can undo it (and nothing the rider chose themselves). A row saved with an older label fills in today's.
   function settleOutcome(r) {
-    const c = r.city; if (!(c && (c.match === 'rider' || c.match === 'sr') && c.closed && (!r.outcome || r.outcome === 'Waiting') && (D.outcomes || []).includes(c.result))) return;
-    r.outcome = c.result; r.follow = r.follow && typeof r.follow === 'object' ? r.follow : { v: F.VERSION }; r.follow.outcomeSet = c.result;
+    const c = r.city, label = c && R.labelOf(c.result);
+    if (!(c && (c.match === 'rider' || c.match === 'sr') && c.closed && (!r.outcome || r.outcome === 'Waiting') && (D.outcomes || []).includes(label))) return;
+    r.outcome = label; r.follow = r.follow && typeof r.follow === 'object' ? r.follow : { v: F.VERSION }; r.follow.outcomeSet = label;
   }
   async function autoCheck() {
     if (checking || !online()) return; checking = true; let changed = false;
@@ -293,7 +295,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (k === 'pick') { const r = D.store.get(id); if (r && F.choose(r, b.dataset.key)) { settleOutcome(r); await D.store.save(r); D.toast('Saved as yours'); } D.redraw(); return; }
     if (k === 'unpick') {
       const r = D.store.get(id);
-      if (r && F.unchoose(r)) { if (r.follow.outcomeSet && r.outcome === r.follow.outcomeSet) r.outcome = 'Waiting'; delete r.follow.outcomeSet; await D.store.save(r); D.toast('Taken back: pick again, or none'); }
+      if (r && F.unchoose(r)) { if (r.follow.outcomeSet && R.labelOf(r.outcome) === R.labelOf(r.follow.outcomeSet)) r.outcome = 'Waiting'; delete r.follow.outcomeSet; await D.store.save(r); D.toast('Taken back: pick again, or none'); }
       D.redraw(); return;
     }
     if (k === 'closed311') { formFor = id; D.redraw(); return; }
@@ -356,14 +358,17 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     return { canvas: c, blob, stored: { w: bmp.width, h: h + X.stripRows(h) } };
   }
   const SLOTS = ['first', 'second'];
+  // every cover of a picture: the detectors' plates and faces, the plate reader's own box (readBoxes), the rider's
   const coversOf = slot => { const p = job.pics[slot]; return p && p.canvas && job.found[slot] ? X.planCovers(job.found[slot], p.canvas.width, p.canvas.height, { rider: job.rider[slot] }) : []; };
+  // the same without the reader's box: the rule for a photo whose plate the reader did not place this time
+  const detectedOf = slot => { const p = job.pics[slot], f = job.found[slot]; return p && p.canvas && f ? X.planCovers({ plates: f.plates, faces: f.faces }, p.canvas.width, p.canvas.height, { rider: job.rider[slot] }) : []; };
   // whether a photo goes into the record, and why not: the detectors failed (every photo out), none is kept, or the
-  // app read a plate in it that no automatic cover lies on and the rider has not covered it (F.photoGate)
+  // app read a plate in it and no cover lies on where the reader read it (F.photoGate)
   function gateOf(s) {
     const p = job.pics[s];
     if (job.fail) return { in: false, why: 'detectors' };
     if (!p || !p.canvas) return { in: false, why: 'nophoto' };
-    return F.photoGate(s === 'first' ? job.plate1 : job.k.plate, coversOf(s));
+    return F.photoGate(s === 'first' ? job.plate1 : job.k.plate, coversOf(s), job.readAt[s], detectedOf(s));
   }
   const gates = () => Object.fromEntries(SLOTS.map(s => [s, gateOf(s)]));
   const leftOutWhy = (s, g) => (g.why === 'nophoto' ? `Left out. ${job.pics[s].why}` : F.leftOutText(g.why));
@@ -378,21 +383,35 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const r = D.store.get(id), ev = r && F.evaluate(r, ctx()); if (!ev || !ev.record) { D.toast('No record can be made for this report yet.'); return; }
     if (job && job.worker) job.worker.end();
     const rec = (r.follow && r.follow.record) || {}, rc = rec.covers || {};
-    job = { id, k: ev.look.k, plate1: r.plate || '', rider: { first: [...(rc.first || [])], second: [...(rc.second || [])] }, stack: [], withRef: !!rec.withRef, pics: {}, found: {}, fail: '', t0: performance.now(), times: {} };
+    job = { id, k: ev.look.k, plate1: r.plate || '', rider: { first: [...(rc.first || [])], second: [...(rc.second || [])] }, stack: [], withRef: !!rec.withRef, pics: {}, found: {}, readAt: {}, fail: '', t0: performance.now(), times: {} };
     const my = job;
-    modal(`<div class="fu-head"><h2>Make the record</h2>${btn('rec-close', id, 'Close')}</div><div class="fu-scroll"><p class="small" id="fu-rec-status" role="status">Covering plates and faces, on this phone…</p><div id="fu-rec-body"></div></div>`);
+    modal(`<div class="fu-head"><h2>Make the record</h2>${btn('rec-close', id, 'Close')}</div><div class="fu-scroll"><p class="small" id="fu-rec-status" role="status">${esc(`Covering plates and faces, on this phone. ${F.SLOW}`)}</p><div id="fu-rec-body"></div></div>`);
     for (const s of SLOTS) my.pics[s] = await loadPhoto(s === 'first' ? r.id : my.k.photo);
-    // the first photo is read again, so the record can say whether both of the app's readers agree on its plate
-    const first = my.pics.first.canvas ? await within(D.read(await createImageBitmap(my.pics.first.canvas), { maxSide: 1600, zoom: true }).catch(() => null), 20000) : null;
+    // the status line says which photo the phone is on, and that it can take a minute or two (F.coverStatus); a slow
+    // phone is not a failure, so nothing here drops a photo for taking long
+    const have = SLOTS.filter(s => my.pics[s].canvas), say = (stage, s) => { if (job === my) status(F.coverStatus(stage, s, have.indexOf(s) + 1, have.length)); };
+    // Each photo is read again, on the very picture the record draws: the reader says where it read the plate (its
+    // box, in that picture's pixels), and that is covered whatever the detectors find. The first photo's read also
+    // tells whether both of the app's readers agree on its plate.
+    const rd = {}; my.readAt = {};
+    for (const s of SLOTS) {
+      const c = my.pics[s].canvas; if (c) say('read', s);
+      // a reader that gives nothing within 45 s leaves the earlier rule for that photo (F.photoGate), never a bare plate
+      rd[s] = c ? await within(D.read(await createImageBitmap(c), { maxSide: 1600, zoom: true }).catch(() => null), 45000) : null;
+      my.readAt[s] = rd[s] ? { plate: rd[s].plate || '', box: F.readBoxOf(rd[s], c.width, c.height) } : null;
+    }
+    const first = rd.first;
     my.reads = { first: { plate: r.plate, sure: first ? !!(first.plate && F.normPlate(first.plate) === F.normPlate(r.plate) && first.sure) : null }, second: { plate: my.k.plate || '', sure: my.k.plateSure ?? null } };
     // the detectors: any failure leaves every photo out (fail closed); the record is then text only and says why
     const t1 = performance.now();
     try {
+      if (have.length) say('load', have[0]);
       my.worker = await startWorker(); my.times.load = Math.round(performance.now() - t1);
       for (const s of SLOTS) {
         const p = my.pics[s]; if (!p.canvas) continue;
-        const res = await my.worker.detect(await createImageBitmap(p.canvas));
-        my.found[s] = { plates: res.plates || [], faces: res.faces || [] }; my.times[s] = res.ms;
+        say('cover', s);
+        const res = await my.worker.detect(await createImageBitmap(p.canvas)), rb = my.readAt[s] && my.readAt[s].box;
+        my.found[s] = { plates: res.plates || [], faces: res.faces || [], readBoxes: rb ? [rb] : [] }; my.times[s] = res.ms;
       }
     } catch (err) { my.fail = String(err && err.message || err || 'unknown error'); my.found = {}; }
     finally { if (my.worker) { my.worker.end(); my.worker = null; } }
@@ -424,7 +443,9 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
       for (const s of SLOTS) {
         const p = job.pics[s], label = s === 'first' ? 'First photo, when reported' : 'Second photo, after the closing';
         const out = p.canvas && !g[s].in ? `<div class="notice bad small" data-fu-out="${s}">${esc(F.leftOutText(g[s].why))} ${esc(F.PLATE_BACK)}</div>` : '';
-        h += `<div class="fu-pic">${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered. Tap to see it full size; drag to cover."></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}<span>${label}</span>${out}</div>`;
+        // the reader did not place the plate this time: the photo's line says the cover could not be checked on it
+        const note = p.canvas && g[s].note ? `<div class="notice warn small" data-fu-note="${s}">${esc(g[s].note)}</div>` : '';
+        h += `<div class="fu-pic">${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered. Tap to see it full size; drag to cover."></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}<span>${label}</span>${note}${out}</div>`;
       }
       h += `</div><div class="row">${btn('rec-undo', job.id, 'Undo my last cover', '', job.stack.length ? '' : ' disabled')}<span class="small muted" id="fu-rec-count">${coverCount()}</span></div>`;
       if (needTick()) h += `<label class="cb fu-tick" for="fu-rec-ok"><input type="checkbox" id="fu-rec-ok"><span>${esc(F.TICK)}</span></label>`;
@@ -439,7 +460,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const ok = $('#fu-rec-ok'); if (ok) ok.onchange = e => { job.checked = e.target.checked; if (job.out) makeRecord(); else shareState(); };
     for (const cv of document.querySelectorAll('canvas[data-fu-slot]')) paintPreview(cv), bindDrag(cv);
     paintZoom();
-    if (test()) test().recordJob = { fail: job.fail, gates: gates(), needTick: needTick(), times: { ...job.times }, found: JSON.parse(JSON.stringify(job.found)), sizes: Object.fromEntries(SLOTS.map(s => [s, job.pics[s].canvas ? { w: job.pics[s].canvas.width, h: job.pics[s].canvas.height, stored: job.pics[s].stored } : null])), covers: Object.fromEntries(SLOTS.map(s => [s, coversOf(s)])) };
+    if (test()) test().recordJob = { fail: job.fail, gates: gates(), reads: JSON.parse(JSON.stringify(job.readAt)), needTick: needTick(), times: { ...job.times }, found: JSON.parse(JSON.stringify(job.found)), sizes: Object.fromEntries(SLOTS.map(s => [s, job.pics[s].canvas ? { w: job.pics[s].canvas.width, h: job.pics[s].canvas.height, stored: job.pics[s].stored } : null])), covers: Object.fromEntries(SLOTS.map(s => [s, coversOf(s)])) };
   }
   const coverCount = () => SLOTS.map(s => { const cs = coversOf(s), a = cs.filter(x => x.by === 'auto').length, m = cs.length - a; return `${s === 'first' ? 'first photo' : 'second photo'} ${a} by the app${m ? ` + ${m} by you` : ''}`; }).join(', ');
   function paintPreview(cv) { const c = covered(cv.dataset.fuSlot, true); cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); }
