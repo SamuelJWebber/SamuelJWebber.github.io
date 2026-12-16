@@ -37,6 +37,14 @@ test('the link: what the helper writes comes back unchanged, and junk is refused
   assert.equal(S.decode('#sms=%7B%22m%22%3A%5B%7B%22at%22%3A1%2C%22text%22%3A%22a%20b%22%7D%5D%7D').msgs[0].text, 'a b');
 });
 
+test('the Android helper\'s link (HandoffTest.VECTOR in tattletale-android-test) reads back exactly', () => {
+  const VECTOR = '#sms=%7B%22v%22%3A1%2C%22m%22%3A%5B%7B%22at%22%3A1765900000000%2C%22from%22%3A%22311692%22%2C%22text%22%3A%22Your%20Service%20Request%20number%20is%20311-12345678.%20%E2%80%93%20%5C%22ok%5C%22%5Cnthanks%22%7D%5D%7D';
+  const p = S.decode(VECTOR);
+  assert.deepEqual(p.msgs, [{ at: 1765900000000, from: '311692', text: 'Your Service Request number is 311-12345678. – "ok"\nthanks' }]);
+  assert.deepEqual(S.useful(p.msgs[0]), ['12345678']);
+  assert.equal(S.decode('#sms=%7B%22v%22%3A1%2C%22test%22%3Atrue%7D').test, true);
+});
+
 test('one report waiting: the number goes on it, and it counts as sent', () => {
   const r = report({ status: 'opened' }), other = report({ channel: 'web', status: 'opened' });
   const out = S.apply([r, other], [{ at: T0 + 3 * 60e3, from: '311692', text: 'Your Service Request number is 311-12345678.' }], helpers);

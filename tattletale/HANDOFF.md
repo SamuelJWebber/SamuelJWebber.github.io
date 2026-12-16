@@ -1,7 +1,34 @@
 # HANDOFF: TattleTale NYC (`/tattletale/`)
 
-Written 2026-12-08 by a Claude Code session: round 2 of the plate work (night, smear, first visit, licence, Stats).
+Written 2026-12-08 by a Claude Code session (round 2 of the plate work: night, smear, first visit, licence, Stats);
+updated 2026-12-16 by a Claude chat session for the 311 number read from 311's text (branch `claude/tt-sms-1`).
 The site-wide HANDOFF is `../HANDOFF.md`. Rewrite this file, don't append. Nothing personal.
+
+## The 311 number from 311's text (2026-12-16, branch `claude/tt-sms-1`, NOT merged: merge = publish, Sam's yes)
+- Sam asked for the app to get the 311 number itself by reading texts. A web page cannot read SMS on Android (WebOTP
+  only takes one-time codes that end in `@site #code`, which 311 never sends), so there are three routes, all ending
+  in `takeTexts` and `lib/sms311.js` (pure, 12 node tests; `tools/tests/sms311-cases.json` holds invented replies):
+  1. **TattleTale 311 Reader**, a 23 KB Android helper in the private repo `tattletale-android-test`, `sms-helper/`,
+     branch `claude/sms-helper-1`. It sees texts as they arrive, keeps only those from 311-692 carrying a 311 number,
+     and posts a notification; the tap opens `#sms=<the text as JSON>` (fragment only, never sent to a server) in the
+     installed WebAPK if it finds one, else Chrome. No INTERNET permission. Sideloaded, so Android 15/16 need
+     "Allow restricted settings" before SMS can be allowed; not publishable on Google Play (SMS policy).
+  2. **Share sheet**: the manifest's share target already declared `text`; the service worker now keeps a text-only
+     share (`tt-share` cache, key `shared-text`) and `takeShared` files it.
+  3. **Paste the whole reply** into the sent bar's or My reports' 311-number field: only the number is kept.
+- Which report: a text to 311 (`channel: 'sms'`, opened or texted, no number yet) sent up to 24 h before the reply
+  (2 min of clock slack). One waiting: that one. Several: the one whose plate, then house number and street, the reply
+  names; else the oldest (311 answers in order), with "Move it to ..." buttons. None: a chooser of the last week's
+  reports without a number. A number already filed is never filed twice; a later "closed"/"resolved" text is kept in
+  `smsUpdates` and shown under "Did NYPD really come?" with minutes since sending. A number from a text counts as sent.
+- New fields on a report: `refFrom: 'text'`, `refAt`, `smsUpdates[]`. Not in the CSV yet.
+- Release `tt-v15` (sw, app.js stamp, `lib/sms311.js` in SHELL and index.html).
+- Tests 2026-12-16 (Linux, Chromium headless shell 156 via Playwright 1.64): `node --test` 92/92,
+  `sms.playwright.mjs` 11/11 (link, share sheet through the real service worker, paste, Move it, chooser, closed
+  text), `flow.playwright.mjs` 23/23 unchanged, Pages tests 10/10. Helper: 10 JVM tests, lint 0 errors, APK built.
+- **Unseen until a real reply:** 311's wording (every case is invented), whether Samsung Messages reports the sender
+  as `311692`, whether the notification opens the installed app or a Chrome tab, and the Android share sheet offering
+  TattleTale for text. Whether the SR number equals Open Data's `unique_key` was already unverified.
 
 ## State on 2026-12-08
 - **Live on `main` since 2026-12-08 (merge 7bb70f9): sw `tt-v14`**, which is `claude/tt-plates-2` (d102add, night, shake,
@@ -121,7 +148,8 @@ digits (New Jersey: and the last letter).
 4. Phone camera: does the page survive the trip to the camera app, and does the photo come back with a plate read?
 5. Light: does it reach a plate at 5 m, and does a reflective plate wash out close up?
 6. Everything from round 1: the video size granted, zoom, the full-size still, read time, heat, plates at 3 to 8 m.
-7. Send two or three real reports and paste the 311 numbers (never checked). Tap "Bad read" on every miss.
+7. Send two or three real reports. With the helper installed, tap its notification when 311 answers; without it,
+   share 311's reply to TattleTale. Check the number lands on the right report. Tap "Bad read" on every miss.
 
 ## Unverified
 - All of the above on a phone. iOS Safari was never run. Real NY and NJ plates.
