@@ -513,10 +513,11 @@ async function sharedAssist(d, canvas, res) {
 function showSentBar(r) {
   const bar = document.createElement('div'); bar.className = 'card'; bar.id = 'sent-bar';
   bar.innerHTML = `<div><b>Text to 311 opened</b> for ${esc(r.plate)} at ${esc(where(r))}. Press Send in Messages. My reports shows it as opened until you confirm it went.</div>
-    <label class="f" for="sent-ref">311 texts back a service request number. Paste it here to track the result<input id="sent-ref" class="mono" placeholder="311-12345678" autocomplete="off"></label>
+    <label class="f" for="sent-ref">${settings.readerSeen ? '311 texts back a service request number; TattleTale 311 Reader files it for you. Or paste' : '311 texts back a service request number. Share that text to TattleTale, or paste'} the whole text here<input id="sent-ref" class="mono" placeholder="311-12345678" autocomplete="off"></label>
     <div class="row"><button class="btn primary" type="button" id="sent-save">Save number</button><button class="btn" type="button" id="sent-yes">I sent it</button></div>
     <div class="row">${r.photoKept ? '<button class="btn small" type="button" id="sent-photo">Save photo</button>' : ''}<button class="btn small" type="button" id="sent-edit">Fix details and resend</button><button class="btn small" type="button" id="sent-undo">I didn't send it</button></div>`;
   $('#sent-bar')?.remove(); $('#view-report').prepend(bar);
+  bindRefInput($('#sent-ref'));
   $('#sent-save').onclick = () => {
     const l = store.get(r.id), ref = $('#sent-ref').value.trim();
     if (l) { l.ref = ref; if (TTReport.srDigits(ref)) TTReport.confirmSent(l); store.save(l); }
@@ -527,6 +528,75 @@ function showSentBar(r) {
   // not sent is not the same as unwanted: the report and its photo stay, as saved only (Delete is in My reports)
   $('#sent-undo').onclick = () => { const l = store.get(r.id); if (l) { l.status = 'logged'; delete l.sentAt; store.save(l); } bar.remove(); toast('Kept in My reports as saved, not sent'); };
   $('#sent-edit').onclick = () => { draft = store.get(r.id) || r; bar.remove(); go('result'); };
+}
+
+// ---------- 311's reply text: the number files itself (lib/sms311.js) ----------
+// A web page can't read texts. The number arrives three ways: TattleTale 311 Reader (an Android helper that sees texts
+// from 311-692 and opens #sms=...), the share sheet (long-press 311's reply > Share > TattleTale), or a paste of the
+// whole text into a 311-number field. All three end in takeTexts.
+function bindRefInput(input) {
+  if (!input) return;
+  const pull = () => {
+    const nums = TTSms.numbersIn(input.value);
+    if (nums.length === 1 && input.value.trim() !== TTSms.display(nums[0])) { input.value = TTSms.display(nums[0]); toast(`Found ${input.value} in the text`); }
+  };
+  input.addEventListener('input', pull); input.addEventListener('change', pull);
+}
+const shortWhere = r => [r.plate, where(r)].filter(Boolean).join(' · ') || 'a report';
+let smsNotice = '';
+async function takeTexts(msgs, via) {
+  if (!msgs.length) return;
+  const before = new Map(store.all().map(r => [r.id, r.status]));
+  const out = TTSms.apply(store.all(), msgs, { srDigits: TTReport.srDigits, confirmSent: TTReport.confirmSent });
+  for (const r of out.changed) store.save(r);
+  const lines = [];
+  for (const f of out.filed) {
+    let l = `<b>${esc(TTSms.display(f.digits))}</b> filed on ${esc(shortWhere(f.report))}, read from 311's text.`;
+    if (f.how === 'oldest') l += ` Several texts to 311 were waiting for a number; it went on the first one sent.${f.others.slice(0, 4).map(o => ` <button class="btn small" type="button" data-smsmove="${esc(f.report.id)}" data-to="${esc(o.id)}" data-prev="${esc(before.get(f.report.id) || 'opened')}">Move it to ${esc(shortWhere(o))}</button>`).join('')}`;
+    lines.push(l);
+  }
+  for (const u of out.updates) lines.push(`311 texted that ${esc(TTSms.display(u.digits))} is closed (${esc(fmtClock(new Date(u.at)))}).`);
+  smsNotice = lines.length ? `<div class="card" id="sms-notice">${lines.map(l => `<p>${l}</p>`).join('')}<div class="row"><button class="btn small" type="button" id="sms-ok">OK</button></div></div>` : '';
+  if (out.filed.length) openId = out.filed[out.filed.length - 1].report.id;
+  if (lines.length) go('log');
+  if (out.unplaced.length) placeNumbers(out.unplaced.map(u => u.digits));
+  else if (!lines.length) toast(via === 'share' ? 'No 311 number in that text.' : 'No new 311 number in those texts.');
+  if (currentView === 'log') renderLog();
+}
+// a number with no text to 311 waiting for it: ask which report it is (the last week's reports that have none)
+function placeNumbers(nums) {
+  const d = nums[0], week = Date.now() - 7 * 864e5;
+  const opts = store.all().filter(r => r.kind !== 'idling' && !TTReport.srDigits(r.ref) && ['opened', 'texted', 'web', 'logged'].includes(r.status) && new Date(r.sentAt || r.createdAt) >= week)
+    .sort((a, b) => new Date(b.sentAt || b.createdAt) - new Date(a.sentAt || a.createdAt)).slice(0, 8);
+  $('#modal-root').innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="Which report"><div class="card"><h2>${esc(TTSms.display(d))}</h2>
+    <p>311 sent this number, but no text to 311 in the last day is waiting for one. ${opts.length ? 'Which report is it?' : 'No report from the last week is missing a number.'}</p>
+    <div class="list">${opts.map(r => `<button class="btn" type="button" data-smsput="${esc(r.id)}">${esc(shortWhere(r))} · ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}</button>`).join('')}</div>
+    <div class="row"><button class="btn" type="button" id="sms-skip">${opts.length ? 'None of these' : 'Close'}</button></div></div></div>`;
+  const next = () => { $('#modal-root').innerHTML = ''; if (nums.length > 1) placeNumbers(nums.slice(1)); };
+  $('#sms-skip').onclick = next;
+  document.querySelectorAll('[data-smsput]').forEach(b => b.onclick = () => {
+    const r = store.get(b.dataset.smsput); if (!r) return next();
+    if (r.city?.match !== 'sr') { delete r.city; delete r.cityCheckedAt; }
+    r.ref = TTSms.display(d); r.refFrom = 'text'; r.refAt = new Date().toISOString(); TTReport.confirmSent(r); store.save(r);
+    toast(`${r.ref} filed on ${shortWhere(r)}`); openId = r.id; next(); go('log'); renderLog();
+  });
+}
+document.addEventListener('click', e => {
+  if (e.target.id === 'sms-ok') { smsNotice = ''; $('#sms-notice')?.remove(); return; }
+  const b = e.target.closest('[data-smsmove]'); if (!b) return;
+  const from = store.get(b.dataset.smsmove), to = store.get(b.dataset.to); if (!from || !to || !from.ref) return;
+  if (to.city?.match !== 'sr') { delete to.city; delete to.cityCheckedAt; }
+  to.ref = from.ref; to.refFrom = 'text'; to.refAt = from.refAt; TTReport.confirmSent(to);
+  from.ref = ''; delete from.refFrom; delete from.refAt; from.status = b.dataset.prev; if (from.city?.match === 'sr') { delete from.city; delete from.cityCheckedAt; }
+  store.save(from); store.save(to); smsNotice = ''; openId = to.id; toast(`Moved ${to.ref} to ${shortWhere(to)}`); renderLog();
+});
+// #sms=... from TattleTale 311 Reader; the fragment never reaches a server
+function takeSmsLink() {
+  const p = TTSms.decode(location.hash); if (!p) return false;
+  history.replaceState(null, '', '#log');
+  if (p.test) { settings.readerSeen = Date.now(); saveSettings(); toast('TattleTale 311 Reader is connected: 311 numbers will file themselves'); }
+  else { settings.readerSeen = settings.readerSeen || Date.now(); saveSettings(); takeTexts(p.msgs, 'reader'); }
+  return true;
 }
 
 // ---------- AI assist: Jev, an open-weights model, or your own computer (lib/ai.js) ----------
@@ -737,7 +807,7 @@ document.addEventListener('click', async e => {
     a.disabled = true;
     try {
       const c = canvasFrom(src, 4096), blob = await toBlob(c, 0.9);
-      const id = await misses.add({ blob, w: c.width, h: c.height, read: d._read || { plate: d.plate || '', via: 'live' }, shown: d.plate || '', truth: d.plateTouched ? d.plate : '', truthState: d.plateState || '', camera: d.camera || null, source: d.fromPhoto ? 'photo' : 'camera', app: 'tt-v14' });
+      const id = await misses.add({ blob, w: c.width, h: c.height, read: d._read || { plate: d.plate || '', via: 'live' }, shown: d.plate || '', truth: d.plateTouched ? d.plate : '', truthState: d.plateState || '', camera: d.camera || null, source: d.fromPhoto ? 'photo' : 'camera', app: 'tt-v15' });
       if (!id) toast(`Bad reads are full (${misses.MAX}). Save them as a .zip in About, then delete them.`);
       else { d._missId = id; toast('Kept on this phone. Type the right plate, then send as usual.'); }
     } catch { toast('Could not keep it: the phone refused to store the picture.'); }
@@ -1195,6 +1265,7 @@ let openId = null;
 function renderLog() {
   const el = $('#view-log'), list = store.all();
   el.innerHTML = `<div class="row" style="justify-content:space-between"><h2>My reports (${list.length})</h2><button class="btn small" type="button" id="csv"${list.length ? '' : ' disabled'}>Download CSV</button></div>
+    ${smsNotice}
     ${list.length ? '' : '<div class="card"><p>Nothing yet. Each report you text or file is saved here, on this phone only, with its 311 number and what happened.</p></div>'}
     <div class="list">${list.map(r => {
       const v = r.kind === 'idling' ? 'Idling truck (DEP)' : (VMAP[r.violation]?.label || 'Report');
@@ -1203,6 +1274,7 @@ function renderLog() {
       return `<button class="item" type="button" data-open="${esc(r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : '<span class="ph"></span>'}<span><span class="t">${esc(v)}</span><br><span class="s">${esc([r.plate && `${r.plate} ${r.plateState}`, fmtWhen(r.observedAt)].filter(Boolean).join(' · '))}</span><br><span class="s">${esc(where(r))}</span><span class="chips" style="margin-top:4px"><span class="chip">${esc(st)}</span><span class="chip ${cls}">${esc(r.outcome || 'Waiting')}</span>${cityChip(r)}${r.ref ? `<span class="chip mono">${esc(r.ref)}</span>` : ''}</span></span></button>` + (openId === r.id ? editorHTML(r) : '');
     }).join('')}</div>`;
   $('#csv') && ($('#csv').onclick = () => download(new Blob([TTReport.toCSV(list)], { type: 'text/csv' }), `tattletale-${new Date().toISOString().slice(0, 10)}.csv`));
+  bindRefInput($('#e-ref'));
   autoCheckCity();
 }
 function editorHTML(r) {
@@ -1212,7 +1284,9 @@ function editorHTML(r) {
     <label class="f" for="e-out">What happened<select id="e-out">${outs.map(o => `<option${(r.outcome || 'Waiting') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label></div>
     <label class="f" for="e-notes">Notes${r.kind === 'idling' ? ' (summons #, reward amount)' : ''}<input id="e-notes" value="${esc(r.notes || '')}"></label>
     ${r.status === 'opened' ? `<div class="notice warn small">${r.channel === 'web' ? 'The 311 website was opened' : 'Messages was opened'} ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}, but the app can't see whether you pressed ${r.channel === 'web' ? 'Submit' : 'Send'}. Paste the 311 number, or tap "I sent it".</div>` : ''}
+    ${r.refFrom === 'text' && r.ref ? `<p class="small muted">${esc(r.ref)} was read from 311's text${r.refAt ? ` (${esc(fmtClock(new Date(r.refAt)))})` : ''}. Wrong report? Clear it here and paste it on the right one.</p>` : ''}
     ${r.kind !== 'idling' && TTReport.isTracked(r) ? `<div class="track-nypd"><h3>Did NYPD really come?</h3>
+      ${(r.smsUpdates || []).map(u => `<p class="small">311 texted that it was closed ${esc(fmtClock(new Date(u.at)))}${r.sentAt ? `, ${Math.max(0, Math.round((new Date(u.at) - new Date(r.sentAt)) / 60e3))} min after you sent it` : ''}.</p>`).join('')}
       ${cityLines(r).length ? `<ul class="checks">${cityLines(r).map(([l, t]) => `<li class="${l}"><span class="i">${l === 'ok' ? '✓' : l === 'warn' ? '!' : '✕'}</span><span>${esc(t)}</span></li>`).join('')}</ul>` : `<p class="small muted">Sent ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}. The city publishes when 311 logged it and when NYPD closed it, overnight.</p>`}
       ${(r.rechecks || []).length ? `<div class="rechecks">${r.rechecks.map((k, i) => `<figure><img src="${k.thumb}" alt="Re-check photo"><figcaption>${esc(fmtClock(new Date(k.at)))}${k.plate ? ` · ${esc(k.plate)}` : ''}${k.photo ? ` <button class="btn small" type="button" data-log="kphoto" data-k="${i}" data-id="${esc(r.id)}">Save</button>` : ''}</figcaption></figure>`).join('')}</div>` : ''}
       <div class="row"><button class="btn small" type="button" data-log="city" data-id="${esc(r.id)}">Check the city's record</button><button class="btn small" type="button" data-log="recheck" data-id="${esc(r.id)}">Still there? Take a photo</button></div>
@@ -1228,6 +1302,7 @@ document.addEventListener('click', e => {
     const ref = $('#e-ref').value.trim();
     // a new SR number replaces a possible (nearest) match, and is checked again on the next pass
     if (ref !== (r.ref || '') && r.city?.match !== 'sr') { delete r.city; delete r.cityCheckedAt; }
+    if (ref !== (r.ref || '')) { delete r.refFrom; delete r.refAt; }
     r.ref = ref; r.outcome = $('#e-out').value; r.notes = $('#e-notes').value;
     if (r.kind !== 'idling' && TTReport.srDigits(ref)) TTReport.confirmSent(r);
     store.save(r); openId = null; toast('Saved'); renderLog();
@@ -1483,7 +1558,7 @@ function route() {
   if (v === 'about') { renderStorage(); renderReader(); }
   window.scrollTo(0, 0);
 }
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => { takeSmsLink(); route(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && currentView === 'report') { if (settings.camOK && !cam.on) startCamera(); else scanLoop(); } if (document.visibilityState === 'hidden') stopCamera(); });
 
 // ---------- start ----------
@@ -1504,6 +1579,9 @@ async function takeShared() {
       files.push(new File([blob], decodeURIComponent(r.headers.get('x-name') || 'shared'), { type: blob.type || r.headers.get('content-type') || '', lastModified: Number(r.headers.get('x-modified')) || Date.now() }));
     }
     if (files.length) openPicked(files, 'share');
+    // a text shared from Messages (long-press 311's reply > Share > TattleTale)
+    const t = await c.match('shared-text');
+    if (t) { await c.delete('shared-text'); const s = await t.json().catch(() => null); if (s && !files.length) takeTexts([{ at: s.at || Date.now(), from: '', text: [s.title, s.text].filter(Boolean).join('\n') }], 'share'); }
   } catch {}
 }
 $('#set-review').checked = !!settings.review;
@@ -1515,5 +1593,5 @@ if (settings.camOK) startLocation();
 if (navigator.permissions?.query) navigator.permissions.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted') startLocation(); }).catch(() => {});
 ocr.init();
 updateChips();
-store.init().then(() => { if (store.migrated) toast(`Moved ${store.migrated} reports to the new store`); store.dropOrphanPhotos().catch(() => {}); }, () => {}).finally(() => { if (location.hash === '#shared') { history.replaceState(null, '', '#report'); takeShared(); } route(); });
+store.init().then(() => { if (store.migrated) toast(`Moved ${store.migrated} reports to the new store`); store.dropOrphanPhotos().catch(() => {}); }, () => {}).finally(() => { if (location.hash === '#shared') { history.replaceState(null, '', '#report'); takeShared(); } takeSmsLink(); route(); });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});

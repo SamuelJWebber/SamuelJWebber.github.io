@@ -1,12 +1,12 @@
 /* TattleTale NYC service worker: works offline after the first visit. */
-const VERSION = 'tt-v14';
+const VERSION = 'tt-v15';
 // The plate reader's five big files (28 MB as sent) have a cache of their own, so a new release of the app does not
 // download them again. ocr-worker.js fills it (it also reads from it, so the files are kept even when they were asked
 // for before this worker took charge of the page, as on a first visit). Change the name here and in ocr-worker.js
 // together, and only when one of those files changes.
 const MODELS = 'tt-models-1';
 const BIG = /\/(vendor\/ort-wasm-simd-threaded\.wasm|models\/[\w.-]+\.onnx)$/;
-const SHELL = ['./', 'index.html', 'app.js', 'ocr-worker.js', 'lib/exifr.lite.umd.js', 'lib/geocode.js', 'lib/mp4meta.js', 'lib/ai.js', 'lib/report.js', 'lib/capture.js', 'lib/store.js', 'lib/queue.js', 'lib/backup.js', 'lib/misses.js', 'config.js', 'manifest.webmanifest', 'vendor/ort.wasm.min.js', 'vendor/ort-wasm-simd-threaded.mjs', 'models/keys.txt', 'geo/intersections.json', 'icons/icon-192.png', 'icons/icon-512.png', 'geo/index.json', 'geo/station-houses.json'];
+const SHELL = ['./', 'index.html', 'app.js', 'ocr-worker.js', 'lib/exifr.lite.umd.js', 'lib/geocode.js', 'lib/mp4meta.js', 'lib/ai.js', 'lib/report.js', 'lib/sms311.js', 'lib/capture.js', 'lib/store.js', 'lib/queue.js', 'lib/backup.js', 'lib/misses.js', 'config.js', 'manifest.webmanifest', 'vendor/ort.wasm.min.js', 'vendor/ort-wasm-simd-threaded.mjs', 'models/keys.txt', 'geo/intersections.json', 'icons/icon-192.png', 'icons/icon-512.png', 'geo/index.json', 'geo/station-houses.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
@@ -31,6 +31,9 @@ self.addEventListener('fetch', e => {
           const c = await caches.open('tt-share');
           for (let i = 0; i < files.length; i++) { const f = files[i]; await c.put('shared-media-' + i, new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name || 'shared'), 'x-modified': String(f.lastModified || Date.now()) } })); }
         }
+        // text alone: 311's reply shared from Messages, read for its service request number (lib/sms311.js)
+        const text = String(form.get('text') || ''), title = String(form.get('title') || '');
+        if (!files.length && (text || title)) await (await caches.open('tt-share')).put('shared-text', new Response(JSON.stringify({ at: Date.now(), title: title.slice(0, 500), text: text.slice(0, 4000) }), { headers: { 'content-type': 'application/json' } }));
       } catch (err) {}
       return Response.redirect(new URL('./#shared', self.registration.scope).href, 303);
     })());
