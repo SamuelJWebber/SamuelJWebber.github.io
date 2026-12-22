@@ -56,7 +56,7 @@ file's history. Nothing personal in here.
 - Setup: `cd tools/tests && npm install && npm install --no-save playwright@1.64 && npx playwright install chromium`.
 - `node --test` there: **239 of 239** at e48198e (2 s). From `tattletale/`, browser suites run tonight:
   `followup.playwright.mjs` 82 of 82 at 1041c59 (at 040013a one step failed, a fault in the test);
-  `phonecheck.playwright.mjs` 8 of 8 with Chromium's fake camera and 8 of 8 with none at 86734f2;
+  `phonecheck.playwright.mjs` 9 of 9 with Chromium's fake camera at e48198e (8 of 8 with none at 86734f2);
   `update.playwright.mjs` 16 of 16 (the update from the live release keeps every saved report, photo and setting;
   fixture-proven, `tt-v14` and `tt-v15` to `tt-v16`; run while code was still changing); `flow.playwright.mjs` 45
   of 45 at 1041c59 (an earlier run had 8 failures from a two-character repeat rule, since cut to one);
