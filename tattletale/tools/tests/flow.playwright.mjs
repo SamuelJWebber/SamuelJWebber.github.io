@@ -34,7 +34,7 @@ const PORT = server.address().port;
 const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 // Every live read a step writes straight into cam.live goes through window.__setLive, so none lacks the time its frame
 // was captured: ts when the read landed (age ms ago), frameAt when its frame was captured (readMs before that).
-const SET_LIVE = () => { window.__setLive = ({ age = 0, readMs = 250, ...o } = {}) => { const ts = Date.now() - age; return (cam.live = { state: 'NY', score: 5, agree: 2, unsure: false, rivals: 0, small: false, ...o, ts, frameAt: ts - readMs }); }; };
+const SET_LIVE = () => { window.__setLive = ({ age = 0, readMs = 250, ...o } = {}) => { const ts = performance.now() - age; return (cam.live = { state: 'NY', score: 5, agree: 2, unsure: false, rivals: 0, small: false, ...o, ts, frameAt: ts - readMs }); }; };
 try {
   const ctx = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'] });
   await ctx.route(u => !/^http:\/\/(127\.0\.0\.1|localhost)/.test(u.href), r => r.abort());

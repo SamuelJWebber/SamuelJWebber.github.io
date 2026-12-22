@@ -141,6 +141,9 @@ function updateOcrProgress() {
 }
 
 // ---------- camera and live plate scanning ----------
+// mono: the clock the one-tap rule compares (frame, photo, read and tap times). performance.now() never steps back or
+// jumps when the phone sets its clock (a network time fix); Date.now() does, so it is kept for what is stored or shown.
+const mono = () => performance.now();
 // The reader is only as good as the frame it is given, so the camera is asked for all the detail it has, the reader
 // looks only at what the viewfinder shows, smeared frames are skipped, and the rider can zoom and light the plate.
 const video = $('#cam'), vf = $('#vf');
@@ -288,7 +291,7 @@ async function scanLoop() {
         // in dim light one frame is too noisy to read: send a short burst, which the reader lines up and averages.
         // frameAt: when the frame was captured, taken before the grab (in a burst, the first and earliest frame). The
         // read lands hundreds of ms later; "read again after the photo" is judged by this time, never by that one.
-        const frameAt = Date.now(), first = await createImageBitmap(video, r.x, r.y, r.w, r.h), frames = [];
+        const frameAt = mono(), first = await createImageBitmap(video, r.x, r.y, r.w, r.h), frames = [];
         if (cam.dim) for (let i = 1; i < TTCapture.STACK.live; i++) { await nextFrame(); frames.push(await createImageBitmap(video, r.x, r.y, r.w, r.h)); }
         const res = await ocr.read(first, { refine: true, live: true, frames });
         noteLive(res, r, frameAt);
@@ -303,7 +306,7 @@ async function scanLoop() {
 // are sure of it and a second frame read the same (TTReport.plateUnsureLive), and that sure read is of a frame
 // captured after the photo (tapReport). ts: when the read landed; frameAt: when its frame was captured (scanLoop).
 function noteLive(res, r, frameAt) {
-  const now = Date.now(); cam.votes = cam.votes.filter(v => now - v.ts < 4000);
+  const now = mono(); cam.votes = cam.votes.filter(v => now - v.ts < 4000);
   if (res.ms) cam.facts.read = `${res.ms} ms${res.via === 'plate' ? '' : ' (no plate found)'}${res.stacked > 1 ? `, ${res.stacked} frames averaged` : ''}`;
   if (res.plate && res.score >= TTReport.PLATE_MIN_SCORE) {
     cam.votes.push({ plate: res.plate, ts: now, frameAt });
@@ -314,7 +317,7 @@ function noteLive(res, r, frameAt) {
   drawGuide();
 }
 // a plate read stays good for three seconds: long enough to tap, too short to carry over to the next car
-function livePlate() { return cam.live && Date.now() - cam.live.ts < 3000 ? cam.live : null; }
+function livePlate() { return cam.live && mono() - cam.live.ts < 3000 ? cam.live : null; }
 // the box around the plate the reader found, so the rider can see which car it means
 function drawGuide() {
   const el = $('#vf-box'); if (!el) return;
@@ -479,12 +482,12 @@ async function onViolationTap(vkey, btn) {
   try { await tapReport(vkey); } finally { tapBusy = false; btn?.removeAttribute('aria-busy'); tapHint(); }
 }
 async function tapReport(vkey) {
-  const t0 = Date.now();
+  const t0 = mono();
   // the first tap may be on a violation rather than on "Turn on camera and location": start both
   if (!cam.on) { startLocation(); const ok = await startCamera(); if (!ok) { toast('Camera is off. Pick a photo instead, or allow the camera in your browser settings.'); return; } await sleep(600); }
   const lp0 = livePlate();
   const { best: frame, rest } = await sharpFrame();
-  const shotAt = Date.now();
+  const shotAt = mono();
   // only the plate already read before the photo may be confirmed after it, so the photo shows the car that was read
   const plateNow = () => { const l = livePlate(); return l && lp0 && l.plate === lp0.plate ? l : null; };
   // What one tap needs from the camera. A read from before the photo may be the car before: it stays on screen up to
@@ -502,7 +505,7 @@ async function tapReport(vkey) {
   const sureNow = () => TTReport.readAfterShot(plateNow(), lp0?.plate, shotAt);
   const plateHope = () => !!lp0 && !lp0.rivals && !lp0.small && ocr.full;
   const placeOK = () => !!liveGate()?.ok;
-  while (Date.now() - t0 < TAP_WAIT_MS && !settings.review && isPhone() && !(sureNow() && placeOK())
+  while (mono() - t0 < TAP_WAIT_MS && !settings.review && isPhone() && !(sureNow() && placeOK())
     && (sureNow() || plateHope()) && (placeOK() || fixComing())) await sleep(80);
   const lp = plateNow() || lp0, fix = liveFix();
   let c = canvasFrom(frame, 1920);
@@ -510,7 +513,7 @@ async function tapReport(vkey) {
   const r = newReport(vkey, { place: here.place, lat: fix?.lat ?? here.lat, lon: fix?.lon ?? here.lon, plate: lp?.plate, state: lp?.state || 'NY', thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7), fix });
   r.plateUnsure = !!lp?.unsure; if (lp?.rivals) r.plateNote = 'rivals'; else if (lp && !ocr.full) r.plateNote = 'partial'; else if (lp?.small) r.plateNote = 'small';
   // after: read again after the photo; frameMs: when the shown read's frame was captured, from the end of the photo
-  if (lp) r._read = { plate: lp.plate, score: +lp.score.toFixed(2), agree: lp.agree, unsure: lp.unsure, via: 'live', waitedMs: Date.now() - t0, after: sureNow(), frameMs: Number.isFinite(lp.frameAt) ? lp.frameAt - shotAt : null };
+  if (lp) r._read = { plate: lp.plate, score: +lp.score.toFixed(2), agree: lp.agree, unsure: lp.unsure, via: 'live', waitedMs: Math.round(mono() - t0), after: sureNow(), frameMs: Number.isFinite(lp.frameAt) ? Math.round(lp.frameAt - shotAt) : null };
   const gate = TTReport.sendGate(r, TTReport.fixOf(r), Date.now());
   const others = !!r.street && gate.ok && isPhone() && !settings.review && !sentBefore(r);
   // a sure plate not read again after the photo, when nothing else stops the tap: the photo is read instead (below)
@@ -520,7 +523,7 @@ async function tapReport(vkey) {
   r._stop = !lp ? 'none' : stale ? 'stale' : lp.unsure ? 'unsure' : '';
   const ready = !!r.plate && !r.plateUnsure && others;
   if (ready) {
-    await within(keepPhoto(r, c), Math.max(800, 4200 - (Date.now() - t0)));
+    await within(keepPhoto(r, c), Math.max(800, 4200 - (mono() - t0)));
     if (tapStillCounts()) {
       r.message = smsBody(r); r.status = 'opened'; r.channel = 'sms'; r.sentAt = new Date().toISOString(); store.save(r); pendingSent = r.id;
       openSms(r.message);
