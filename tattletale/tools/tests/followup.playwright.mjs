@@ -126,6 +126,9 @@ function seedSet() {
   S.T1 = looked(t1, tRows); S.T2 = looked(t2, tRows);
   // Messages opened 30 hours ago and never confirmed; the only row the city has here was logged 2 hours ago
   S.LT = base('fuLT', 18, 30, { status: 'opened', ref: '' }); cityRows.set(S.LT.lat.toFixed(5), [cityRow({ key: '61230041', created: T0 - 2 * H, lat: S.LT.lat + 0.00002, lon: S.LT.lon })]);
+  // two reports from one spot, and the city has one row, closed with a summons: both matched to it automatically
+  const s1 = base('fuS1', 20, 26), s2 = base('fuS2', 20, 25.9, { plate: 'TST5678' }), sRow = [rowFor(s1, { key: '61230051', closed: T0 - 25.3 * H, words: WORDS.summons })];
+  S.S1 = looked(s1, sRow); S.S2 = looked(s2, sRow);
   // a busy spot: the city answered with 50 rows, the most the app asks for
   const cp = base('fuCP', 19, 26); S.CP = looked(cp, Array.from({ length: 50 }, (_, i) => rowFor(cp, { key: String(61240000 + i), created: Date.parse(cp.sentAt) + (i + 1) * M })));
   // the main story, at the spot the phone is at: sent 70 minutes ago, its photo kept
@@ -268,7 +271,7 @@ try {
       assert.ok(cityAsked.some(u => /within_circle\(location,40\.72460,/.test(u) && /complaint_type='Illegal Parking' AND created_date between/.test(u)), 'the search is by place and time, any descriptor');
       await openReport(page, 'fuL1'); const t = await panelText(page, 'fuL1');
       assert.equal(await stateOf(page, 'fuL1'), 'open');
-      assert.match(t, /Possible match, not confirmed: city row 61230001 is the only illegal-parking complaint the city logged within 150 m in that time, 3 minutes after you sent it, \d m away\./);
+      assert.match(t, /Possible match, not confirmed: city row 61230001 is the only illegal-parking complaint the city logged within 150 m between \d+:\d\d [AP]M and \d+:\d\d [AP]M on \w{3} \w{3} \d+, 3 minutes after you sent it, \d m away\./);
       // a match by time and place is a warning, never a tick, and says whose it may be
       assert.match(t, /so it cannot be certain\. It may be someone else's complaint about the same place\./);
       assert.equal(await page.locator('[data-fu-panel="fuL1"] ul.checks li.ok:has-text("Possible match")').count(), 0); assert.equal(await page.locator('[data-fu-panel="fuL1"] ul.checks li.warn:has-text("Possible match")').count(), 1);
@@ -323,7 +326,7 @@ try {
       assert.match(t, /Sent 3 hours ago\. The city's data is refreshed once a day and runs about a day behind; how long a complaint takes to appear in it has not been measured\. The app first looks after \w{3} \w{3} \d+, \d+:\d\d [AP]M: open My reports after that and it looks it up\./);
       assert.doesNotMatch(t, /cannot be there|publishes complaints/);
       assert.equal(await page.locator('[data-fu="check"][data-id="fuW"]').count(), 0, 'no look-up before the city can have it');
-      assert.match(t, /The city's data shows NYPD's closing about a day later\. A photo, or "It's gone", from this spot now counts if it turns out to be after the closing and within 3 hours of it; one before the closing makes no record by itself\. Of NYPD's closings with no ticket, 35% were entered within an hour of 311 logging the complaint, 57% within 2 hours and 69% within 3 \(complaints logged December 2025 to November 2026\)\./);
+      assert.match(t, /The city's data shows NYPD's closing later \(about a day, seen once, not measured\)\. A photo, or "It's gone", from this spot now counts if it turns out to be after the closing and within 3 hours of it; one before the closing makes no record by itself\. Of NYPD's closings with no ticket, 35% were entered within an hour of 311 logging the complaint, 57% within 2 hours and 69% within 3 \(complaints logged December 2025 to November 2026\)\./);
       // the look buttons come straight after the sentences, before anything else
       assert.ok(await page.evaluate(() => { const p = document.querySelector('[data-fu-panel="fuW"]'), l = p.querySelector('ul.checks'), b = p.querySelector('[data-fu="photo"]'); return !!(l.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) && l.nextElementSibling.contains(b); }), 'photo button right after the lines');
       await shot(page, 'wait-20h', card('fuW'));
@@ -350,7 +353,7 @@ try {
       await openReport(page, 'fuT1'); assert.equal(await stateOf(page, 'fuT1'), 'ambiguous');
       await page.click('[data-fu="pick"][data-id="fuT1"][data-key="61230031"]'); await page.waitForFunction(() => store.get('fuT1').city && store.get('fuT1').city.match === 'rider');
       await openReport(page, 'fuT2'); assert.equal(await stateOf(page, 'fuT2'), 'ambiguous');
-      assert.match(await panelText(page, 'fuT2'), /City row 61230031 is already picked for your report of .+, TST1234: it is shown as taken, not as a choice\. Move it here only if it is this report's and not that one's\./);
+      assert.match(await panelText(page, 'fuT2'), /City row 61230031 is picked for your report of .+, TST1234, so it is not offered here\. Move it here only if it is this report's\./);
       assert.equal(await page.locator('[data-fu="pick"][data-id="fuT2"][data-key="61230031"]').count(), 0, 'no "This one is mine" on a taken row');
       assert.match(await page.locator('[data-fu-panel="fuT2"] [data-fu-taken="61230031"]').innerText(), /Taken: you picked it for your report of .+, TST1234\./);
       assert.equal(await page.locator('[data-fu="pick"][data-id="fuT2"][data-key="61230032"]').count(), 1, 'the free row is still a choice');
@@ -363,7 +366,7 @@ try {
       await openReport(page, 'fuT1'); assert.equal(await stateOf(page, 'fuT1'), 'ambiguous');
       assert.equal(await page.locator('[data-fu-panel="fuT1"] [data-fu-taken="61230031"]').count(), 1, 'and now it is taken on the first report');
     });
-    await step('filed late: "I sent it" 30 hours after Messages was opened moves the search, and the row is a plain possible match', async () => {
+    await step('"I sent it" 30 hours after Messages was opened: the time is kept, the search does not move, and one line says so', async () => {
       await openReport(page, 'fuLT'); assert.equal(await stateOf(page, 'fuLT'), 'unconfirmed');
       const n = cityAsked.length;
       await page.click(`${card('fuLT')} [data-log="sent"][data-id="fuLT"]`);
@@ -373,20 +376,37 @@ try {
       const u = cityAsked.slice(n).find(x => x.includes(`within_circle(location,${S.LT.lat.toFixed(5)},`)); assert.ok(u, 'the app looked it up by itself');
       const m = u.match(/created_date between '([^']+)' and '([^']+)'/);
       assert.equal(m[1], ny(Date.parse(S.LT.sentAt) - 15 * M).slice(0, 19), 'from 15 minutes before the text was opened');
-      assert.equal(m[2], ny(Date.parse(got.said) + 6 * H).slice(0, 19), 'to 6 hours after the rider said it was sent');
-      await openReport(page, 'fuLT'); assert.equal(await stateOf(page, 'fuLT'), 'open');
-      assert.match(await panelText(page, 'fuLT'), /Possible match, not confirmed: city row 61230041, the only illegal-parking complaint within 150 m in that time, logged 28 hours after you opened the text to 311, \d m away\. It may be someone else's complaint about the same place\./);
-      await shot(page, 'filed-late', card('fuLT'));
+      assert.equal(m[2], ny(Date.parse(S.LT.sentAt) + 6 * H).slice(0, 19), 'to 6 hours after the opening: a tap over 12 hours late does not widen it');
+      // the stranger's row logged 28 hours after the opening is not this report's possible match
+      await openReport(page, 'fuLT'); assert.equal(await stateOf(page, 'fuLT'), 'not-yet');
+      const t = await panelText(page, 'fuLT');
+      assert.match(t, /You said it was sent .+, over 12 hours after you opened the text to 311: the search did not move\./); assert.doesNotMatch(t, /61230041|Possible match/);
+      await shot(page, 'said-late', card('fuLT'));
+    });
+    await step('one row, two reports: the one that picks it holds it alone, "What happened" is filled in, Stats counts one ticket', async () => {
+      const ticketed = async () => { await page.evaluate(() => { location.hash = 'stats'; }); await page.waitForSelector('#view-stats .tile'); const v = await page.evaluate(() => { const t = [...document.querySelectorAll('#view-stats .tile')].find(x => /ticketed/.test(x.textContent)); return t ? +t.querySelector('b').textContent : null; }); await page.evaluate(() => { location.hash = 'log'; }); return v; };
+      const before = await ticketed(); assert.notEqual(before, null);
+      await openReport(page, 'fuS1'); assert.match(await panelText(page, 'fuS1'), /City row 61230051 is also the match of your report of/, 'both matched automatically: said on both');
+      await page.click('[data-fu="pick"][data-id="fuS1"][data-key="61230051"]'); await page.waitForFunction(() => store.get('fuS1').city.match === 'rider');
+      await openReport(page, 'fuS1'); const t = await panelText(page, 'fuS1');
+      assert.match(t, /City row 61230051: you said this is yours\./); assert.doesNotMatch(t, /also the match/);
+      assert.equal(await page.evaluate(() => store.get('fuS1').outcome), 'Ticketed', 'the pick filled in "What happened"');
+      await openReport(page, 'fuS2'); assert.equal(await stateOf(page, 'fuS2'), 'taken');
+      assert.match(await panelText(page, 'fuS2'), /The app found one illegal-parking complaint within 150 m between .+, and no other\./);
+      assert.equal(await page.evaluate(() => store.get('fuS2').outcome), 'Waiting');
+      assert.equal(await ticketed(), before + 1, 'one closing, one ticket');
+      await shot(page, 'taken-only-row', card('fuS2'));
     });
     await step('a busy spot: the search was cut off at 50 rows, 20 are listed, and the panel says so', async () => {
       await openReport(page, 'fuCP'); assert.equal(await stateOf(page, 'fuCP'), 'ambiguous');
-      assert.match(await panelText(page, 'fuCP'), /The city returned 50 complaints for this spot, the most the app asks for in one look: there are more complaints at this spot than the app looked at, and yours may be one it did not see\./);
+      assert.match(await panelText(page, 'fuCP'), /The city returned 50 complaints, the most the app asks for: there may be more complaints here than the app looked at, and yours may be one of them\. 311's status page shows yours by its 311 number\./);
+      assert.match(await panelText(page, 'fuCP'), /The city logged at least 50 illegal-parking complaints within 150 m of here between /);
       assert.equal(await page.locator('[data-fu-panel="fuCP"] .fu-cand').count(), 20);
       await shot(page, 'cut-off', card('fuCP'));
     });
     await step('logged but open: when 311 logged it, and what a photo now would show', async () => {
       await openReport(page, 'fuO'); assert.equal(await stateOf(page, 'fuO'), 'open');
-      const t = await panelText(page, 'fuO'); assert.match(t, /NYPD had not closed it in the city's data as looked at .+\. The data runs about a day behind\./);
+      const t = await panelText(page, 'fuO'); assert.match(t, /NYPD had not closed it in the city's data as looked at [^.]+\./); assert.doesNotMatch(t, /about a day behind\.(?! )|runs about a day behind\./);
       assert.match(t, /A photo from the same spot now would show it 21 hours after 311 logged it\./);
       await shot(page, 'open', card('fuO'));
     });
@@ -568,7 +588,7 @@ try {
       assert.deepEqual(labels, [{ text: 'First photo, when reported', above: true }, { text: 'Second photo, after the closing', above: true }]);
       // the warning above the pictures: the measured misses in plain words, not small print
       const warn = page.locator('#fu-rec-warn');
-      assert.equal((await warn.innerText()).replace(/\s+/g, ' '), "The app often does not cover a face behind a windshield or a window, and it can miss a plate. In its test photos 4 of 8 such faces stayed visible, while every other face, 251 of them (most in photos it was tuned on), was covered. Before you share, look at the car's windshield and windows and cover any face you see. On 30 street photos it had never seen, counted by someone who did not build it, it left 2 of 69 faces at least partly visible (both in shadow behind glass). It covered all 67 plates in daylight test photos where the plate was the main subject, the photos its plate detector was chosen on. Dark or rainy photos, and phone photos, were never measured. Check both pictures yourself. Tap a picture to see it full size. Drag across anything the app missed to cover it.");
+      assert.equal((await warn.innerText()).replace(/\s+/g, ' '), "The app sometimes does not cover a face behind a windshield or a window, and it can miss a plate. In its test photos 5 of 21 such faces stayed visible, while 2 of 307 other faces did (some of those photos were used to tune it). Before you share, look at the car's windshield and windows and cover any face you see. On 30 street photos it had never seen, counted by someone who did not build it, it left 2 of 69 faces at least partly visible (both in shadow behind glass). It covered all 67 plates in daylight test photos where the plate was the main subject, the photos its plate detector was chosen on. Dark or rainy photos, and phone photos, were never measured. Check both pictures yourself. Tap a picture to see it full size. Drag across anything the app missed to cover it.");
       assert.ok(await page.evaluate(() => { const w = document.querySelector('#fu-rec-warn'), c = document.querySelector('canvas[data-fu-slot]'); return parseFloat(getComputedStyle(w).fontSize) >= 14 && (w.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING); }), 'the warning is above the pictures, at 14 px or more');
       // Close can be reached from the bottom of the dialog
       await toBottom(page); assert.ok(await inView(page, '[data-fu="rec-close"]'), 'Close in view at the bottom of the dialog');
