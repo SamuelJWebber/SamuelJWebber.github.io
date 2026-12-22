@@ -68,6 +68,56 @@
     const b = { x1: Math.max(0, cx - band[2] * w / 2), x2: Math.min(W, cx + band[2] * w / 2), y1: Math.max(0, readBox.y1 - band[1] * w), y2: Math.max(0, readBox.y1 - band[0] * w) };
     return b.x2 - b.x1 >= 2 && b.y2 - b.y1 >= 2 ? b : null;
   }
+  // ---------- rules 2 and 3 of the fourth measurement: the glass read again (OFF unless face.glass.zoom / .tone) ----------
+  // glass.zoom: 320 or 200: the glass regions read again in tiles of that many px, each enlarged to the detector's S
+  // (rule 2). glass.tone = { gamma, stretch: [lowPct, highPct] }: the regions read again after a tone change (rule 3):
+  // the region's own brightness range stretched between those percentiles, then gamma (0.5 lifts shadow); either
+  // alone or both. The toned read uses rule 2's tiles when zoom is set, else tiles of face.small px (the enlarged
+  // pass the whole picture already gets). glass.passes (the bench only): an explicit list of { tile, gamma, stretch }.
+  // A box from these reads is a face box like any other: the floor is face.min, or glass.floor inside a region.
+  function glassPasses(g, f) {
+    if (!g) return [];
+    const tone = g.tone && (g.tone.gamma > 0 || g.tone.stretch) ? g.tone : null, side = g.zoom > 0 ? g.zoom : (f && f.small) || (f && f.tile) || 320;
+    const list = Array.isArray(g.passes) ? g.passes : [...(g.zoom > 0 ? [{ tile: g.zoom }] : []), ...(tone ? [{ tile: side, gamma: tone.gamma, stretch: tone.stretch }] : [])];
+    return list.filter(p => p && p.tile > 0).map(p => {
+      const gamma = p.gamma > 0 && p.gamma !== 1 ? p.gamma : null, stretch = Array.isArray(p.stretch) ? p.stretch : null;
+      return { tile: p.tile, gamma, stretch, name: 'glass' + p.tile + (gamma ? 'g' : '') + (stretch ? 's' : '') };
+    });
+  }
+  // the regions to read: whole pixels, and a region nearly the same as an earlier one (the same plate found in two
+  // tiles) only once
+  function glassReadRegions(regions) {
+    const out = [];
+    for (const r of regions || []) {
+      const q = { x1: Math.floor(r.x1), y1: Math.floor(r.y1), x2: Math.ceil(r.x2), y2: Math.ceil(r.y2) };
+      if (q.x2 - q.x1 >= 8 && q.y2 - q.y1 >= 8 && !out.some(o => iou(o, q) > 0.7)) out.push(q);
+    }
+    return out;
+  }
+  // one pass's tiles over the regions (as glassReadRegions gives them): squares of pass.tile px, overlapping, each
+  // inside its region; a region smaller than a tile is read whole. Each tile carries the pass name and its region.
+  function glassTiles(regions, pass, overlap = 0.25) {
+    const out = [];
+    (regions || []).forEach((r, k) => {
+      const rw = r.x2 - r.x1, rh = r.y2 - r.y1;
+      for (const y of starts(rh, pass.tile, overlap)) for (const x of starts(rw, pass.tile, overlap)) out.push({ x: r.x1 + x, y: r.y1 + y, w: Math.min(pass.tile, rw - x), h: Math.min(pass.tile, rh - y), pass: pass.name, glass: k });
+    });
+    return out;
+  }
+  // the darkest and brightest levels to stretch between: the low and high percentiles of a 256-bin brightness histogram
+  function toneRange(hist, pct) {
+    let n = 0; for (let i = 0; i < 256; i++) n += hist[i] || 0;
+    if (!(n > 0) || !pct) return { lo: 0, hi: 255 };
+    const at = q => { let c = 0; for (let i = 0; i < 256; i++) { c += hist[i] || 0; if (c >= q * n) return i; } return 255; };
+    const lo = at(pct[0] / 100), hi = at(pct[1] / 100);
+    return hi > lo ? { lo, hi } : { lo: 0, hi: 255 };
+  }
+  // level -> level: stretched from [lo, hi] to [0, 255], then gamma (out = in ^ gamma on a 0 to 1 scale)
+  function toneLUT(o) {
+    const lo = o && o.lo != null ? o.lo : 0, hi = o && o.hi != null ? o.hi : 255, gamma = o && o.gamma > 0 ? o.gamma : 1, lut = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) lut[i] = Math.round(255 * Math.pow(Math.min(1, Math.max(0, (i - lo) / (hi - lo))), gamma));
+    return lut;
+  }
   function crediblePlate(b, W, H, p) {
     const lim = p && p.limit; if (!lim) return true;
     const w = b.x2 - b.x1, h = b.y2 - b.y1;
@@ -220,7 +270,7 @@
   // lower-cased file name without extension is divisible by 3 (the caller supplies the byte)
   const heldOut = firstByte => firstByte % 3 === 0;
 
-  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, faceRegions, unmirror, letterbox, decodePlates, decodeFaces, decodeFaceRegion, STRIDES, credibleFace, crediblePlate, glassRegions, glassBand, area, iou, grow, merge, inside, fullyCovered, coveredShare, planCovers, toNorm, fromNorm, dragRect, heldOut };
+  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, faceRegions, unmirror, letterbox, decodePlates, decodeFaces, decodeFaceRegion, STRIDES, credibleFace, crediblePlate, glassRegions, glassBand, glassPasses, glassReadRegions, glassTiles, toneRange, toneLUT, centreIn, area, iou, grow, merge, inside, fullyCovered, coveredShare, planCovers, toNorm, fromNorm, dragRect, heldOut };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTRedact = api;
 })(typeof self !== 'undefined' ? self : this);

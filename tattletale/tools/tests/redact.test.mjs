@@ -328,3 +328,76 @@ test('glass: the band that needs no detector is drawn only for the plate the rea
   assert.ok(T.fullyCovered({ x1: 520, y1: 200, x2: 560, y2: 250 }, covers), 'a head behind the glass is under it whether or not a detector saw it');
   assert.equal(T.planCovers({ plates: [{ ...read, score: 0.9 }], faces: [] }, 1280, 960, { tune: withGlass(g) }).filter(c => c.kind === 'glass').length, 0, 'no reader box, no band');
 });
+
+// ---------- rules 2 and 3 of the fourth measurement (the glass read again, enlarged and toned): off by default ----------
+import fs from 'node:fs';
+test('glass rules 2 and 3 off: tiles, face regions and covers are exactly what they were before the rules existed', () => {
+  const snap = JSON.parse(fs.readFileSync(new URL('./fixtures/redact-covers-before-glass.json', import.meta.url), 'utf8'));
+  assert.deepEqual(clone(T.TUNE), snap.tune, 'the shipped TUNE is the one of before: no glass, no zoom, no tone');
+  assert.deepEqual(T.glassPasses(T.TUNE.face.glass, T.TUNE.face), [], 'so the worker reads nothing more');
+  assert.equal(snap.cases.length, 40);
+  for (const [i, c] of snap.cases.entries()) {
+    assert.deepEqual(clone(T.planCovers(c.found, c.W, c.H, { rider: c.rider })), c.covers, `covers of case ${i}`);
+    assert.deepEqual(clone(T.faceRegions(c.W, c.H, T.TUNE.face)), c.faceRegions, `face regions of case ${i}`);
+    assert.deepEqual(clone(T.tiles(c.W, c.H, T.TUNE.plate.tile, T.TUNE.plate.overlap)), c.plateTiles, `plate tiles of case ${i}`);
+  }
+  // rule 1 and the band alone (as last run left them) ask for no extra read either
+  assert.deepEqual(T.glassPasses({ ...GLASS, band: [2.5, 4.5, 5] }, T.TUNE.face), []);
+});
+
+test('glass rule 2: the enlarged pass reads the glass again in tiles of zoom px, and names its boxes', () => {
+  assert.deepEqual(T.glassPasses({ ...GLASS, zoom: 200 }, T.TUNE.face), [{ tile: 200, gamma: null, stretch: null, name: 'glass200' }]);
+  assert.deepEqual(T.glassPasses({ ...GLASS, zoom: 320 }, T.TUNE.face).map(p => p.name), ['glass320']);
+  const regions = T.glassReadRegions(T.glassRegions([{ x1: 500, y1: 600, x2: 600, y2: 650 }], 1280, 960, GLASS)); // 200..900 x 0..500
+  const tiles = T.glassTiles(regions, T.glassPasses({ ...GLASS, zoom: 200 }, T.TUNE.face)[0], 0.25);
+  assert.ok(tiles.length >= 12, `${tiles.length} tiles`);
+  for (const t of tiles) { assert.ok(t.x >= 200 && t.y >= 0 && t.x + t.w <= 900 && t.y + t.h <= 500, 'inside the glass'); assert.ok(t.w <= 200 && t.h <= 200); assert.equal(t.pass, 'glass200'); assert.equal(t.glass, 0); }
+  // every point of the region is in some tile, and neighbours overlap
+  assert.ok(T.fullyCovered(regions[0], tiles.map(t => ({ x1: t.x, y1: t.y, x2: t.x + t.w, y2: t.y + t.h }))));
+  assert.ok(tiles.some(t => t.x > 200 && t.x < 400), 'tiles overlap their neighbours');
+  // the detector then sees a 200 px tile at 640: a 20 px face is read at 64 px
+  assert.equal(T.letterbox(200, 200, T.TUNE.face.S).k, 3.2);
+  // a region smaller than a tile is read whole; the same plate found twice gives one region to read
+  assert.equal(T.glassTiles([{ x1: 10, y1: 10, x2: 150, y2: 110 }], { tile: 200, name: 'glass200' }).length, 1);
+  const twice = T.glassRegions([{ x1: 500, y1: 600, x2: 600, y2: 650 }, { x1: 501, y1: 601, x2: 601, y2: 650 }, { x1: 1000, y1: 700, x2: 1080, y2: 740 }], 1280, 960, GLASS);
+  assert.equal(twice.length, 3); assert.equal(T.glassReadRegions(twice).length, 2);
+});
+
+test('glass rule 3: the tone change (shadow lifted, the range stretched), alone and with rule 2', () => {
+  const tone = { gamma: 0.5, stretch: [2, 98] };
+  assert.deepEqual(T.glassPasses({ ...GLASS, tone }, T.TUNE.face), [{ tile: 320, gamma: 0.5, stretch: [2, 98], name: 'glass320gs' }], 'alone: the size of the enlarged pass the picture already gets');
+  assert.deepEqual(T.glassPasses({ ...GLASS, zoom: 200, tone }, T.TUNE.face).map(p => p.name), ['glass200', 'glass200gs'], "with rule 2: rule 2's tiles, plain and toned");
+  assert.deepEqual(T.glassPasses({ ...GLASS, tone: { gamma: 0.5 } }, T.TUNE.face).map(p => p.name), ['glass320g']);
+  assert.deepEqual(T.glassPasses({ ...GLASS, tone: { stretch: [2, 98] } }, T.TUNE.face).map(p => p.name), ['glass320s']);
+  // gamma 0.5 lifts shadow and keeps black and white where they are
+  const g = T.toneLUT({ gamma: 0.5 });
+  assert.equal(g[0], 0); assert.equal(g[255], 255); assert.equal(g[64], 128); assert.equal(g[16], 64);
+  for (let i = 1; i < 256; i++) assert.ok(g[i] >= g[i - 1] && g[i] >= i, 'never darker, order kept');
+  // no change asked, no change made
+  assert.deepEqual([...T.toneLUT({})], Array.from({ length: 256 }, (_, i) => i));
+  // a dim region: 2% of pixels under 20, 2% over 90 -> stretched so 20 is black and 90 is white
+  const hist = new Array(256).fill(0); hist[5] = 10; hist[20] = 300; hist[50] = 400; hist[90] = 285; hist[200] = 5;
+  assert.deepEqual(T.toneRange(hist, [2, 98]), { lo: 20, hi: 90 });
+  const s = T.toneLUT({ ...T.toneRange(hist, [2, 98]) });
+  assert.equal(s[20], 0); assert.equal(s[90], 255); assert.equal(s[55], 128); assert.equal(s[5], 0); assert.equal(s[200], 255);
+  // both: stretched first, then lifted
+  assert.equal(T.toneLUT({ lo: 20, hi: 90, gamma: 0.5 })[37.5 | 0], Math.round(255 * Math.sqrt(17 / 70)));
+  // a flat region (one level) is left alone rather than divided by zero
+  const flat = new Array(256).fill(0); flat[77] = 100; assert.deepEqual(T.toneRange(flat, [2, 98]), { lo: 0, hi: 255 });
+});
+
+test('glass rules 2 and 3: a box from the glass reads is a face box like any other, and the score script reads those passes', () => {
+  const plate = { x1: 500, y1: 600, x2: 600, y2: 650, score: 0.9 };
+  const seen = { x1: 520, y1: 300, x2: 560, y2: 350, score: 0.45, pass: 'glass200gs' }, dim = { x1: 620, y1: 300, x2: 660, y2: 350, score: 0.2, pass: 'glass200' };
+  const g = { ...GLASS, floor: undefined, zoom: 200, tone: { gamma: 0.5, stretch: [2, 98] } };
+  const covers = T.planCovers({ plates: [plate], faces: [seen, dim] }, 1280, 960, { tune: withGlass(g) });
+  assert.ok(T.fullyCovered(seen, covers), 'over the usual floor: covered'); assert.ok(!T.fullyCovered(dim, covers), 'without rule 1 the floor stays 0.3 in the glass too');
+  assert.ok(T.fullyCovered(dim, T.planCovers({ plates: [plate], faces: [seen, dim] }, 1280, 960, { tune: withGlass({ ...g, floor: 0.15 }) })), 'with rule 1 its floor applies to them');
+  assert.deepEqual([...S.passesOf(withGlass(g).face)], ['base', 'small', 'glass200', 'glass200gs']);
+  assert.deepEqual([...S.passesOf(T.TUNE.face)], ['base', 'small'], 'and none when it is off');
+  // scored from a run that recorded every pass: only the passes the setting reads count
+  const row = { tune: 'wide', W: 1280, H: 960, plates: [{ x1: 500, y1: 600, x2: 600, y2: 650, s: 0.9 }], faces: [{ x1: 520, y1: 300, x2: 560, y2: 350, s: 0.45, p: 'glass200gs' }] };
+  const label = { faces: [{ x1: 522, y1: 302, x2: 558, y2: 348, marks: ['behind-glass'] }] };
+  assert.equal(S.scorePhoto(label, row, withGlass(g)).faces[0].hidden, true);
+  assert.equal(S.scorePhoto(label, row, clone(T.TUNE)).faces[0].hidden, false, 'the shipped covers do not read that pass');
+});

@@ -37,7 +37,7 @@ export function unionArea(boxes, W, H) { // exact area of the union of boxes cli
 }
 export const median = a => { const s = [...a].sort((p, q) => p - q); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0; };
 // the passes a setting reads (the names hiding-measure.mjs gives each face box)
-export const passesOf = f => { const p = ['base', ...(f.small > 0 ? ['small'] : [])]; return new Set(f.mirror ? [...p, ...p.map(x => x + '-m')] : p); };
+export const passesOf = f => { const p = ['base', ...(f.small > 0 ? ['small'] : [])]; return new Set([...(f.mirror ? [...p, ...p.map(x => x + '-m')] : p), ...T.glassPasses(f.glass, f).map(x => x.name)]); };
 const clone = o => JSON.parse(JSON.stringify(o));
 const LOW = { below: 0.5, grow: { x: 0.45, top: 0.7, bottom: 0.35, px: 8 } };
 export function setting({ min, small, mirror, low }) {

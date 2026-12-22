@@ -14,7 +14,8 @@
 //   --save-covered  each picture with the covers that tune draws (JPEG, <name>-covered.jpg)
 //   --resize   scale each photo to this width before detecting (for timing, e.g. 1920; boxes are then in that size)
 // Each line: { file, W, H, ms, plateMs, faceMs, runs, faceRuns, tune, plates: [{x1,y1,x2,y2,s}], faces: [{x1,y1,x2,y2,s,p}] }
-// where p is the pass that found the face (base, small, base-m, small-m).
+// where p is the pass that found the face (base, small, base-m, small-m; glass320, glass200gs and the like when the
+// tune file switches on face.glass.zoom / .tone / .passes: then glassRuns and glassMs are those reads and their time).
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import http from 'node:http';
@@ -110,7 +111,7 @@ const main = async () => {
       let r; try { r = await page.evaluate(([i, tune, width]) => window.detect(i, tune, width), [i, tune, resize]); } catch (e) { r = { error: String(e.message).slice(0, 200) }; }
       const keep = b => ({ x1: Math.round(b.x1), y1: Math.round(b.y1), x2: Math.round(b.x2), y2: Math.round(b.y2), s: +b.score.toFixed(3), ...(b.pass ? { p: b.pass } : {}) });
       const faceRuns = r.W ? T.faceRegions(r.W, r.H, tune.face).length : 0;
-      out.write(JSON.stringify({ file: f, W: r.W, H: r.H, ms: r.ms, plateMs: r.plateMs, faceMs: r.faceMs, runs: r.runs, faceRuns, tune: tuneArg, resize: resize || undefined, error: r.error || (r.type === 'error' ? r.message : undefined), plates: (r.plates || []).map(keep), faces: (r.faces || []).map(keep) }) + '\n');
+      out.write(JSON.stringify({ file: f, W: r.W, H: r.H, ms: r.ms, plateMs: r.plateMs, faceMs: r.faceMs, runs: r.runs, faceRuns, ...(r.glassRuns ? { glassRuns: r.glassRuns, glassMs: r.glassMs } : {}), tune: tuneArg, resize: resize || undefined, error: r.error || (r.type === 'error' ? r.message : undefined), plates: (r.plates || []).map(keep), faces: (r.faces || []).map(keep) }) + '\n');
       if (saveDir && r.plates) {
         const covers = T.planCovers({ plates: r.plates, faces: r.faces }, r.W, r.H, { tune });
         const b64 = await page.evaluate(([i, width, c]) => window.cover(i, width, c), [i, resize, covers]);
