@@ -117,13 +117,15 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     // what 311 filed, when it differs from what was sent: only for the row the rider said is theirs
     if (ev.match && ev.match.kind === 'rider' && r.city) { const w = R.cityMismatch(r, r.city); if (w.length) h += `<ul class="checks">${w.map(t => li(['warn', t])).join('')}</ul>`; }
     // a pick can be taken back (a wrong "This one is mine"): the choices come back
-    if (r.city && r.city.match === 'rider') h += `<div class="row">${btn('unpick', id, 'Not mine: show the choices again')}</div>`;
+    if (r.city && (r.city.match === 'rider' || r.city.match === 'sr')) h += `<div class="row">${btn('unpick', id, r.city.match === 'sr' ? 'Not mine' : 'Not mine: show the choices again')}</div>`;
     // a look at the spot is time-limited: its buttons come straight after the lines that say whether it would count
     const look = [];
     if (A.includes('photo')) look.push(btn('photo', id, 'Still there: take a photo', 'primary'));
     if (A.includes('gone')) look.push(btn('gone', id, "It's gone"), btn('unsure', id, "Can't tell"));
     if (look.length) h += `<div class="row">${look.join('')}</div>${ev.closing ? '' : `<p class="tip">${esc(F.LOOK_NOW)}</p>`}`;
     if (ev.id === 'ambiguous' || ev.id === 'taken' || (ev.match && ev.match.kind === 'time-place')) h += candsHTML(r, ev);
+    // a record made earlier that this report no longer makes (its row went to another report): never dropped silently
+    { const gone = F.recordNotice(r, ev); if (gone) h += `<div class="notice warn small" data-fu-stale>${esc(gone)}</div>`; }
     if (ev.record) {
       const rec = f.record, stale = rec && rec.madeAt ? staleRecord(r, ev, rec) : '';
       h += `<div class="row">${btn('record', id, stale ? 'Make the record again' : 'Make the record', 'primary')}</div>`;
@@ -211,7 +213,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
   // pick back can undo it (and nothing the rider chose themselves). A row saved with an older label fills in today's.
   function settleOutcome(r) {
     const c = r.city, label = c && R.labelOf(c.result);
-    if (!(c && (c.match === 'rider' || c.match === 'sr') && c.closed && (!r.outcome || r.outcome === 'Waiting') && (D.outcomes || []).includes(label))) return;
+    if (!(c && c.match === 'rider' && c.closed && (!r.outcome || r.outcome === 'Waiting') && (D.outcomes || []).includes(label))) return;
     // a row another of the rider's reports is on fills in nothing: one closing must not count twice (Stats, ticketed)
     if (F.sharedOf(r, F.cityIndex(D.store.all())).length) return;
     r.outcome = label; r.follow = r.follow && typeof r.follow === 'object' ? r.follow : { v: F.VERSION }; r.follow.outcomeSet = label;

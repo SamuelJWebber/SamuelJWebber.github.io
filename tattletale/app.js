@@ -1453,7 +1453,7 @@ async function renderStats() {
       <p class="tip" id="s-note">Source: NYC Open Data, 311 Service Requests, last 12 months, grouped by NYPD's closing note. Time to close runs from when 311 logged the complaint to when NYPD entered a result.</p>
       <div class="row"><button class="btn small" type="button" id="s-copy">Copy these numbers</button></div>
     </div>
-    <div class="card"><h3>Your reports</h3><div class="stat"><div class="tile"><b>${mine.length}</b><span>reports</span></div><div class="tile"><b>${mineSent}</b><span>sent to 311${mineOpened ? ` (+${mineOpened} opened, not confirmed)` : ''}</span></div><div class="tile"><b>${mine.filter(r => /Ticketed|Summons|Upheld|Reward/.test(r.outcome)).length}</b><span>ticketed</span></div></div>
+    <div class="card"><h3>Your reports</h3><div class="stat"><div class="tile"><b>${mine.length}</b><span>reports</span></div><div class="tile"><b>${mineSent}</b><span>sent to 311${mineOpened ? ` (+${mineOpened} opened, not confirmed)` : ''}</span></div><div class="tile"><b>${mine.filter(r => /Ticketed|Summons|Upheld|Reward/.test(r.outcome) && !(window.TTFollow && window.TTFollow.unsettledOutcome && window.TTFollow.unsettledOutcome(r))).length}</b><span>ticketed</span></div></div>
       ${bars(Object.entries(byV).sort((a, b) => b[1] - a[1]))}</div>`;
   $('#s-detail').onchange = e => { statDetail = e.target.value; renderStats(); };
   const detail = statDetail, stale = () => detail !== statDetail || !$('#s-city');

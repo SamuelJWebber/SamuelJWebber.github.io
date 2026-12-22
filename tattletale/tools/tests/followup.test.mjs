@@ -408,7 +408,7 @@ test('a wrong pick can be taken back: the candidates come back, and the next loo
   checked(two, [otherRow(), row()], 50); assert.equal(two.city, undefined, 'a later look does not bring the old pick back');
   const one = report(); checked(one, [row()], 26); F.choose(one, '61234567'); F.unchoose(one);
   assert.equal(one.city.match, 'time-place', 'one candidate: back to a possible match'); assert.match(text(ev(one, 27)), /Possible match, not confirmed/);
-  const sr = report({ city: { ...row(), key: '1', match: 'sr' } }); assert.equal(F.unchoose(sr), false, 'a row matched by an older version by number is not a pick');
+  const sr = report({ city: { ...row(), key: '1', match: 'sr' } }); assert.equal(F.unchoose(sr), true, '"Not mine" works on a row an older version found by number'); assert.equal(sr.city, undefined);
 });
 
 test('same car: an unreadable second plate is said, never silent; a different plate makes no record', () => {
@@ -783,17 +783,34 @@ const v14 = (over = {}) => { const r = report({ ...over }); delete r.follow; ret
 const oldLook = (over = {}) => ({ at: '2026-11-20T16:04:00.000Z', lat: 40.72265, lon: -73.99822, plate: 'TST1234', thumb: '', photo: 'x#k1', ...over });
 const oldCity = (match, over = {}) => ({ ...R.cityRecord(row(over), match), ...(match ? {} : { match: undefined }) });
 
-test('tt-v14 reports: a row matched by number is the rider\'s; "nearest" is a possible match by an older version', () => {
-  const sr = v14({ city: oldCity('sr'), cityCheckedAt: after(26), rechecks: [oldLook()] });
+test('tt-v14 reports: a row found by 311 number is a possible match until the rider picks it; "nearest" is a possible match by an older version', () => {
+  const sr = v14({ city: oldCity('sr'), cityCheckedAt: after(26), rechecks: [oldLook()], outcome: 'Police saw no criminal violation' });
+  // the city's row key is never a 311 number: the rider never said this row is theirs, and the app does not say so
   let e = ev(sr, 27);
+  assert.equal(e.match.kind, 'time-place'); assert.equal(e.match.sr, true); assert.equal(e.match.strong, false); assert.equal(e.title, 'Possible match: closed, and still there');
+  assert.doesNotMatch(text(e), /you said this is yours/);
+  assert.equal(e.lines[0][0], 'warn'); assert.equal(e.lines[0][1], "Possible match, not confirmed: city row 61234567, which an older version of the app found by looking up your 311 number as the city's row key. That key is not a 311 number, so it may be someone else's complaint, anywhere in the city.");
+  const gs = F.grade(sr, e, {}).reasons[0]; assert.equal(gs.code, 'match-number'); assert.equal(gs.level, 'minor');
+  assert.match(F.recordFacts(sr, e, {}).source, /\(found by an older version of the app by 311 number; not confirmed\)\.$/);
+  // it is looked at again, like any possible match (the old release's look counts as one, 26 hours after sending)
+  assert.equal(F.nextCheckAt(sr, after(30)), Date.parse(after(46)));
+  // what the old release wrote into "What happened" from that row is not counted until the rider picks the row
+  assert.equal(F.unsettledOutcome(sr), true); assert.equal(F.unsettledOutcome(report({ outcome: 'Ticketed' })), false);
+  const again = JSON.parse(JSON.stringify(sr)); F.applyCheck(again, [], after(47));
+  assert.equal(again.city, undefined, 'a new look that does not find it drops it'); assert.equal(again.follow.srOutcome, 'Police saw no criminal violation'); assert.equal(F.unsettledOutcome(again), true);
+  const found = JSON.parse(JSON.stringify(sr)); F.applyCheck(found, [row()], after(47)); assert.equal(found.city.match, 'time-place'); assert.equal(F.unsettledOutcome(found), true);
+  const notMine = JSON.parse(JSON.stringify(sr)); assert.equal(F.unchoose(notMine), true); assert.equal(notMine.city, undefined); assert.equal(F.unsettledOutcome(notMine), true);
+  // the rider picks it: now it is theirs, and counted
+  assert.equal(F.choose(sr, '61234567'), true); assert.equal(F.unsettledOutcome(sr), false);
+  e = ev(sr, 27);
   assert.equal(e.match.kind, 'rider'); assert.equal(e.id, 'ready', 'old re-check, no accuracy: 6 m within the 50 m of two unknown accuracies');
   assert.match(text(e), /City row 61234567: you said this is yours\./);
   assert.equal(e.headline, 'NYPD closed this complaint as "observed no criminal violation upon their arrival". The closing does not say the car had gone; a photo 23 minutes later shows the car still parked at the spot.');
   const g = F.grade(sr, e, {}); assert.ok(g.reasons.some(x => x.code === 'gps-acc-unknown')); assert.ok(g.reasons.some(x => x.code === 'clock-unchecked')); assert.ok(g.reasons.some(x => x.code === 'time-phone'));
-  assert.equal(F.nextCheckAt(sr, after(30)), null, 'closed and matched by number: settled');
+  assert.equal(F.nextCheckAt(sr, after(30)), null, 'closed and picked: settled');
   // tt-v14 kept the app's label of a closing, not the city's words: said so, never an empty quote or the label quoted
   // tt-v14 saved the label "Gone when police came": shown as today's label, the report itself left as it was
-  const bare = v14({ city: { ...oldCity('sr'), result: 'Gone when police came' }, cityCheckedAt: after(26), rechecks: [oldLook()] }); delete bare.city.resolution;
+  const bare = v14({ city: { ...oldCity('sr'), result: 'Gone when police came' }, cityCheckedAt: after(26), rechecks: [oldLook()] }); delete bare.city.resolution; F.choose(bare, '61234567');
   const eb = ev(bare, 27); assert.equal(eb.id, 'ready'); assert.equal(eb.closing.label, 'Police saw no criminal violation'); assert.equal(bare.city.result, 'Gone when police came');
   assert.match(text(eb), /NYPD closed it Fri Nov 20, 10:41 AM, 38 minutes after 311 logged it \(the kind of closing that version recorded: police saw no criminal violation; the city's words were not kept by the older version of the app that looked it up\)\./);
   assert.equal(eb.headline, "NYPD closed this complaint (the city's words were not kept by the older version of the app that looked it up). A photo 23 minutes later shows the car still parked at the spot.");
@@ -801,7 +818,7 @@ test('tt-v14 reports: a row matched by number is the rider\'s; "nearest" is a po
   assert.doesNotMatch(text(eb) + eb.headline + JSON.stringify(fbare), /as ""|gone when police came|at odds/i);
   assert.equal(fbare.reasons.find(x => x.code === 'label').text, "NYPD's closing (the kind of closing that version recorded: police saw no criminal violation; the city's words were not kept by the older version of the app that looked it up) does not say the car had gone; the photo after the closing shows a car still parked at the spot.");
   assert.equal(F.poolRow(bare, { now: after(27) }).closing_label, 'Police saw no criminal violation', 'the pooled row carries today\'s label');
-  const oldMoved = v14({ city: { ...oldCity('sr'), result: 'Moved along, no ticket' }, cityCheckedAt: after(26), rechecks: [oldLook()] }); delete oldMoved.city.resolution;
+  const oldMoved = v14({ city: { ...oldCity('sr'), result: 'Moved along, no ticket' }, cityCheckedAt: after(26), rechecks: [oldLook()] }); delete oldMoved.city.resolution; F.choose(oldMoved, '61234567');
   const em = ev(oldMoved, 27); assert.equal(em.id, 'ready'); assert.match(F.grade(oldMoved, em, {}).reasons.find(x => x.code === 'label').text, /corrected, no ticket; .+\) is at odds with a car still parked at the spot\.$/);
   for (const match of ['nearest', undefined]) {
     const n = v14({ city: oldCity(match), cityCheckedAt: after(26) }); e = ev(n, 27);
@@ -898,11 +915,10 @@ test('only one row published and one report picked it: the other report does not
   }
   // alone (no list), the second report reads as before: the check needs the rider's other reports
   assert.equal(F.evaluate(b, { now: after(27) }).id, 'ready');
-  // a row matched by number by an old release is taken too, but is not offered to move
+  // a row an old release found by 311 number is not a pick: it takes nothing from another report
   const old = readyReport(); old.id = 'onC'; old.city.match = 'sr';
   const eo = F.evaluate(b, { now: after(27), reports: [old, b] });
-  assert.equal(eo.id, 'taken'); assert.equal(eo.taken['61234567'].movable, false); assert.doesNotMatch(text(eo), /move it here/);
-  assert.equal(F.move([old, b], b, '61234567'), null);
+  assert.equal(eo.id, 'ready'); assert.deepEqual(eo.taken, {}); assert.equal(F.takenBy([old, b], '61234567', 'onB'), null);
 });
 
 test('filed late: the search runs to 6 hours after the rider said it was sent; without that time it runs as before', () => {
@@ -1036,7 +1052,7 @@ test('a late "I sent it": within 12 hours of the opening it widens the search; l
   }
   const r = said(72); checked(r, [row()], 80);
   const lines = ev(r, 81).lines.map(l => l[1]);
-  assert.ok(lines.includes('You said it was sent Mon Nov 23, 10:00 AM, over 12 hours after you opened the text to 311: the search did not move.'), lines.join(' | '));
+  assert.ok(lines.includes('You told the app it was sent at Mon Nov 23, 10:00 AM, over 12 hours after you opened the text to 311: the search did not move.'), lines.join(' | '));
   assert.ok(!text(ev(said(7), 30)).includes('the search did not move'));
   // 12 days later the report does not wait for ever: looks at days 12 and 13 find nothing, and it is "not found"
   const old = said(12 * 24); checked(old, [], 12 * 24 + 1); checked(old, [], 13 * 24 + 1);
@@ -1080,4 +1096,36 @@ test('"Save my records as a file" writes one city row once, by the tally\'s rule
   // two rows, two reports: both written; and one report alone reads as before
   const c = readyReport({}, { unique_key: '61234599' }); assert.deepEqual(keys([pair()[0], c]), ['61234567', '61234599']);
   assert.equal(F.poolRow(pair()[0], { now: after(27) }).city_key, '61234567');
+});
+
+
+// ---------- the update from the live release (2026-12-22): old data read wrongly, and a record that vanished ----------
+test('a record made on a possible match does not vanish when another report picks that row: the panel says so, and the saved file keeps it', () => {
+  const a = readyReport(), b = readyReport({ plate: 'TST5678' }); a.id = 'rvA'; b.id = 'rvB'; b.plate = 'TST5678';
+  a.follow.record = { madeAt: after(27), grade: 'fair', hashes: { record: 'aa11', first: 'bb22', second: 'cc33' }, closing: { src: 'city', at: Date.parse('2026-11-20T15:41:00.000Z'), key: '61234567', match: 'time-place' } };
+  const list = [a, b];
+  assert.equal(F.recordNotice(a, F.evaluate(a, { now: after(28), reports: list })), '', 'while the report still makes the record, nothing is said here');
+  assert.equal(F.choose(b, '61234567', list), true, "the other report's row was not a pick, so the pick is allowed");
+  const ea = F.evaluate(a, { now: after(28), reports: list });
+  assert.equal(ea.id, 'taken'); assert.equal(ea.record, false);
+  assert.equal(F.recordNotice(a, ea), 'The record made Sat Nov 21, 1:00 PM is out of date: it rests on city row 61234567, which you picked for your report of Fri Nov 20, 10:00 AM, TST5678. Do not share it.');
+  // "Save my records as a file": the picked report's row, and the old record's hashes on a row of its own
+  const rows = F.poolRows(list, { now: after(28) });
+  assert.deepEqual(rows.map(x => [x.city_key, x.sha256_record, x.record_made]), [['', 'aa11', true], ['61234567', '', false]]);
+  assert.deepEqual(rows[0].reasons, ['major:record-out-of-date']); assert.deepEqual(Object.keys(rows[0]).sort(), [...F.POOL_COLS].sort());
+  assert.match(F.poolCSV(rows), /aa11/);
+  // a report with no record made says nothing and writes nothing
+  delete a.follow.record; assert.equal(F.recordNotice(a, F.evaluate(a, { now: after(28), reports: list })), ''); assert.equal(F.poolRows(list, { now: after(28) }).length, 1);
+});
+
+test('a look saved by tt-v15 that came back with 20 rows is "at least 20", never an exact count', () => {
+  const many = n => Array.from({ length: n }, (_, i) => rowAt(i + 1, { unique_key: String(61500000 + i) }));
+  const r = report(); checked(r, many(20), 26);
+  assert.equal(r.follow.checks[0].raw, 20); assert.match(text(ev(r, 27)), /The city logged 20 illegal-parking complaints/, 'tonight\'s look asked for 50 and got 20: exact');
+  // as tt-v15 left it: no raw count, 10 candidates kept, nothing noted about a cut-off
+  const old = JSON.parse(JSON.stringify(r)); delete old.follow.checks[0].raw; old.follow.cands = old.follow.cands.slice(0, 10);
+  const t = text(ev(old, 27));
+  assert.match(t, /The city logged at least 20 illegal-parking complaints within 150 m of here/); assert.doesNotMatch(t, /The city logged 20 /);
+  assert.match(t, /The city returned 20 complaints, the most the app asked for: there may be more complaints here than the app looked at/);
+  const few = JSON.parse(JSON.stringify(old)); few.follow.checks[0].n = 12; assert.match(text(ev(few, 27)), /The city logged 12 illegal-parking complaints/);
 });
