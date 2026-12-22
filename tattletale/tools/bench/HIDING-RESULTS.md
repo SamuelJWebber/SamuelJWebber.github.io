@@ -3,6 +3,90 @@
 Seen on the data, on a laptop (headless Chromium, the app's own `redact-worker.js`). Nothing here was measured on a
 phone. Least flattering figure first.
 
+## Faces behind glass, fourth measurement, development, 2026-12-22: the choice, frozen before any held-out number
+By `HIDING-SPEC.md`, "Faces behind glass, fourth measurement". **Nothing in this section used the held-out photos:**
+no detector ran on them for it, and their labels were not read. The section was committed before the one held-out
+scoring. Everything below is from the development photos (the three earlier sets, 86 pictures, 8 labelled faces
+behind glass, 251 others), which are **tuned on**: these figures are not a result.
+
+### What was tried (the spec's closed list; all four rules now exist as code, all switched off in the app)
+- Rule 1, a lower face floor inside the glass above a plate (0.2, 0.15, 0.1). Rule 2, the glass read again in 320 px
+  or 200 px tiles enlarged to 640. Rule 3, the glass read again after gamma 0.5, a stretch between its 2nd and 98th
+  percentiles, or both. Rule 4, the band over where heads sit. Every combination of rules 1 to 3 (47 settings), then
+  the band alone and with the best of them.
+- Scored in Node by `tools/bench/hiding-glass.mjs` from recorded boxes: the wide-open runs of 2026-12-15 and one new
+  run of the app's own worker (headless Chromium, 2026-12-22) that made all eight glass reads on the 86 pictures
+  (1,240 extra reads, 54 ms each). The reader's own plate box is not in a recorded run; for the band the detector's
+  plate boxes scoring 0.5 or more stand in for it.
+
+### Development table (seen on the data, tuned on; seconds are for a 1920 px wide photo, from the time per read)
+| | glass faces left visible | other faces left | pictures more than 25% / 50% covered (of 86) | share covered: median, mean, most | added seconds per photo: mean, most |
+| --- | --: | --: | --: | --: | --: |
+| the covers as shipped | 4 of 8 | 0 of 251 | 1 / 0 | 4.6%, 6.5%, 36.0% | 0 |
+| rule 1: floor 0.2 **(the choice)** | **3 of 8** | 0 of 251 | 1 / 0 | 5.0%, 6.7%, 36.0% | 0 |
+| rule 1: floor 0.15 | 3 of 8 | 0 of 251 | 1 / 0 | 5.1%, 7.0%, 36.0% | 0 |
+| rule 1: floor 0.1 | 3 of 8 | 0 of 251 | 1 / 0 | 5.4%, 7.3%, 36.0% | 0 |
+| rule 2: 320 px tiles | 4 of 8 | 0 of 251 | 1 / 0 | 4.6%, 6.6%, 36.0% | 0.2, 2.1 |
+| rule 2: 200 px tiles | 4 of 8 | 0 of 251 | 2 / 0 | 4.9%, 7.2%, 41.7% | 0.4, 4.8 |
+| rule 3: gamma 0.5 | 4 of 8 | 0 of 251 | 1 / 0 | 4.8%, 6.5%, 36.0% | 0.2, 2.1 |
+| rule 3: stretch | 4 of 8 | 0 of 251 | 2 / 0 | 4.8%, 6.8%, 36.0% | 0.2, 2.1 |
+| rule 3: gamma and stretch | 4 of 8 | 0 of 251 | 2 / 0 | 4.9%, 6.9%, 36.0% | 0.2, 2.1 |
+| rules 1 + 2: floor 0.2, 320 px | 3 of 8 | 0 of 251 | 2 / 0 | 5.1%, 7.2%, 36.0% | 0.2, 2.1 |
+| rules 1 + 2: floor 0.2, 200 px | 3 of 8 | 0 of 251 | 5 / 0 | 5.4%, 8.2%, 44.0% | 0.4, 4.8 |
+| rules 1 + 3: floor 0.2, gamma | 3 of 8 | 0 of 251 | 1 / 0 | 5.1%, 7.1%, 36.0% | 0.2, 2.1 |
+| rules 1 + 2 + 3: floor 0.2, 320 px, gamma and stretch | 3 of 8 | 0 of 251 | 2 / 0 | 5.2%, 7.3%, 36.0% | 0.3, 4.3 |
+| rules 1 + 2 + 3: floor 0.2, 200 px, gamma and stretch | 3 of 8 | 0 of 251 | 6 / 0 | 5.4%, 8.8%, 45.0% | 0.8, 9.6 |
+| the most that was tried: floor 0.1, 200 px, gamma and stretch | 3 of 8 | 0 of 251 | 11 / 2 | 6.8%, 10.8%, 62.1% | 0.8, 9.6 |
+| rule 4: the band alone | 4 of 8 | 0 of 251 | 5 / 3 | 5.9%, 9.0%, 62.2% | 0 |
+| rules 1 + 4: floor 0.2 and the band | 3 of 8 | 0 of 251 | 5 / 3 | 5.9%, 9.2%, 62.2% | 0 |
+
+- **No setting hides more than 5 of the 8.** The same three stay visible under all 49: a driver behind a food
+  truck's windshield, a dim face behind a shop window, a driver seen through a side window.
+- **Rules 2 and 3 hide nothing more, alone or with anything.** They only read the glass above a plate, and of the 8
+  faces only one sits in such a region (the taxi driver rule 1 already hides). There the extra reads score that
+  face at most 0.07, lower than the ordinary read's 0.28. On the other seven no plate scoring 0.5 lies under the
+  face, so no rule on the list reads or covers there. 34 of the 86 pictures have a glass region at all.
+- So rules 2 and 3 cost time and covered area and buy nothing here; with one face inside a region, this says little
+  about what they would do on a set made of drivers behind windshields. They stay in the code, off.
+- With every switch off the worker gives what it gave on 2026-12-15: the 30 pictures of the third set run again
+  through it, every plate and face box and the count of reads equal to the recorded run (seen on the data), and
+  a unit test compares tiles and covers on 40 invented cases with the code as it was (fixture-proven).
+- Plates: the 222 plate photos were not run again. No rule on the list touches a plate cover; the unit test that
+  compares plate tiles and covers with the code as it was holds (fixture-proven, not rerun on the photos).
+- Time: the spec's 10 s cap is read as the second measurement read its cap, on the median photo (5.5 s estimated at
+  1920 px for the shipped covers; the slowest development photo is over 10 s already, without any glass rule).
+  Rule 1 adds no detector read. Measured at 1920 px on the 30 pictures of the third set, one run each: median 3.2 s
+  shipped, 3.9 s with the choice. That is within what the same run varied by that night on a shared laptop (52 to
+  73 s for the same 30 pictures), so it is not told apart from no added time. Nothing was timed on a phone.
+
+### The choice, by the spec's rule
+Most glass faces hidden among the settings that leave no other face newly visible, put no picture over 25% covered
+that is not so today, and keep the time; ties by least mean share covered, then fastest: **rule 1 alone, floor 0.2.**
+As the spec says, with 8 faces this choice is weak by construction; it is the difference of one face.
+
+    TUNE.face.glass = { floor: 0.2, plateMin: 0.5, wide: 7, up: [1, 6], band: null }
+
+The same values as a tune file: `tools/bench/glass-choice-tune.json`. `TUNE` in `lib/redact.js` still carries no
+`glass`: the app's covers are unchanged, and stay so unless the held-out scoring lowers the count of glass faces
+left visible.
+
+One fault found on the way and fixed (it would have made the held-out run meaningless): the worker decoded face
+boxes from 0.3 up whatever the glass floor, so rule 1, switched on, never saw a box to keep. It now decodes down to
+the glass floor when rule 1 is on (`faceFloor`, unit-tested), and at 0.3 as before when it is off.
+
+### The one held-out scoring (to be run once, after this commit; baseline and choice from the same run)
+From `tattletale/`, with `PHOTOS` the held-out photo folder, `LABELS` the rater's finished label file and `OUT` a
+folder outside the repository. The first command opens a browser:
+
+    node tools/bench/hiding-measure.mjs PHOTOS OUT/glass-choice.jsonl --tune tools/bench/glass-choice-tune.json --save-covered OUT/covered-choice
+    node tools/bench/hiding-score.mjs --labels LABELS --boxes OUT/glass-choice.jsonl --tune today --json OUT/score-baseline.json
+    node tools/bench/hiding-score.mjs --labels LABELS --boxes OUT/glass-choice.jsonl --tune tools/bench/glass-choice-tune.json --json OUT/score-choice.json
+
+The run records every face box from 0.2 up; scored with `--tune today` only those from 0.3 up count, which is the
+shipped covers exactly (checked on a development set: the 30 pictures of the third set, run both ways, give the same boxes from 0.3 up, 6,844 of them, the same covered area on every picture and the same 2 of 69 left; with the choice's values 1 of 69). Each score prints faces left visible with a 95%
+interval, by mark (`behind-glass`, `reported-car`), every face left with its file (for the count by photo), the
+median share covered and seconds per photo; `--save-covered` writes the pictures for the rater's look.
+
 ## Plates (OpenALPR `endtoend/us`, 222 photos, one labelled plate each)
 - **Held out, final values: 67 of 67 labelled plates fully inside the covers (95% interval 94.6 to 100%).** The data
   are consistent with up to about 1 plate in 20 being missed on photos like these.
@@ -16,6 +100,7 @@ phone. Least flattering figure first.
   measured.
 
 ## Faces behind glass, fourth measurement (2026-12-15): started, no result yet
+(Superseded for the development figures and the choice by the section of 2026-12-22 at the top.)
 By `HIDING-SPEC.md`, "Faces behind glass, fourth measurement" (plan committed 16543f5 at 15:09 New York time, before
 anything was tried). **There is no held-out figure.** 35 held-out photos are fetched; their labelling had started.
 

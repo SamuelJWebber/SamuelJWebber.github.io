@@ -301,3 +301,30 @@ detector scores at least 0.5 (and passes the size test of the third measurement)
 itself read; a face box counts inside a region when its centre lies in it; the band of rule 4 is drawn only above
 the reader's own box. The code is in `lib/redact.js` (`glassRegions`, `glassBand`, `TUNE.face.glass`) and is off:
 `TUNE` carries no `glass`, so the app's covers are unchanged.
+
+### Reading 2 of the fourth measurement (2026-12-22; no held-out photo had been scored or looked at for it)
+Made precise while writing rules 2 and 3 and scoring the development photos. The first four were fixed before any
+development number of 2026-12-22 existed; the last three were made after development numbers were seen, and say so.
+1. **Rule 2** reads each glass region again in square tiles of 320 or 200 px (overlapping by a quarter, each inside
+   the region; a region smaller than a tile is read whole), each enlarged to the detector's 640. Regions that are
+   nearly the same (the same plate found in two tiles, overlap above 0.7) are read once.
+2. **Rule 3** reads the region again in tiles after the tone change: the stretch is between the 2nd and 98th
+   percentiles of the region's own brightness (taken from a copy at most 256 px on a side), then gamma 0.5; "both"
+   is the stretch first, then the gamma. Alone, its tiles are 320 px (the enlarged pass every picture already
+   gets); with rule 2, rule 2's tiles, read plain and toned.
+3. A box from these reads is a face box like any other: it counts from 0.3, or from rule 1's floor when rule 1 is
+   on and its centre is in a region; the size test of the third measurement treats it as a box of the ordinary pass.
+4. In the worker the regions come from the plate boxes just detected (0.5 or more, passing the size test) and from
+   the reader's boxes when the page sends them; the bench has no reader box.
+5. (After development numbers.) **The time cap (c)** is read on the median development photo at 1920 px, as the
+   second measurement read its cap: the slowest development photo takes more than 10 s with the shipped covers, so
+   read on the slowest photo the cap would rule out the baseline itself.
+6. (After development numbers.) **A fault in rule 1 as left on 2026-12-15:** the worker decoded face boxes from 0.3
+   up whatever the glass floor, so the rule, switched on, had no box to keep (its development figure came from
+   wide-open runs, which keep boxes from 0.05). The worker now decodes down to the glass floor when rule 1 is on.
+   Off, nothing changes.
+7. (After development numbers.) `hiding-measure.mjs` cut scores to three places by rounding; it now cuts them
+   without rounding up, so that a 0.2996 box in a run that keeps boxes from 0.2 is not scored as having reached 0.3.
+   Runs recorded before 2026-12-22 were rounded.
+The held-out set is scored once, baseline and choice from one run of the worker with the choice's values: scored
+with the shipped values, only boxes from 0.3 up count, which are the shipped covers.

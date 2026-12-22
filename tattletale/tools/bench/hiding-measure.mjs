@@ -109,7 +109,8 @@ const main = async () => {
     const t0 = Date.now();
     for (const [i, f] of files.entries()) {
       let r; try { r = await page.evaluate(([i, tune, width]) => window.detect(i, tune, width), [i, tune, resize]); } catch (e) { r = { error: String(e.message).slice(0, 200) }; }
-      const keep = b => ({ x1: Math.round(b.x1), y1: Math.round(b.y1), x2: Math.round(b.x2), y2: Math.round(b.y2), s: +b.score.toFixed(3), ...(b.pass ? { p: b.pass } : {}) });
+      // scores are cut to three places, never rounded up: a 0.2996 box must not be scored as if it had reached 0.3
+      const keep = b => ({ x1: Math.round(b.x1), y1: Math.round(b.y1), x2: Math.round(b.x2), y2: Math.round(b.y2), s: Math.floor(b.score * 1000) / 1000, ...(b.pass ? { p: b.pass } : {}) });
       const faceRuns = r.W ? T.faceRegions(r.W, r.H, tune.face).length : 0;
       out.write(JSON.stringify({ file: f, W: r.W, H: r.H, ms: r.ms, plateMs: r.plateMs, faceMs: r.faceMs, runs: r.runs, faceRuns, ...(r.glassRuns ? { glassRuns: r.glassRuns, glassMs: r.glassMs } : {}), tune: tuneArg, resize: resize || undefined, error: r.error || (r.type === 'error' ? r.message : undefined), plates: (r.plates || []).map(keep), faces: (r.faces || []).map(keep) }) + '\n');
       if (saveDir && r.plates) {
