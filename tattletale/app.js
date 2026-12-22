@@ -487,8 +487,8 @@ const photoName = (r, k = '') => `tattletale-${r.plate || 'car'}-${String(r.obse
 let lastShot = null, pendingSent = null;
 // the fix behind here.place, as the send gate sees it
 const liveFix = () => here.placeAt ? { ...here.placeAt, source: 'current' } : null;
-// A text already opened in the last 30 minutes for this plate, or for a plate a misread away from it (one or two
-// characters added, dropped or changed) from within 40 m, or from the same street when either has no GPS
+// A text already opened in the last 30 minutes for this plate, or for a plate a misread away from it (one
+// character added, dropped or changed) from within 40 m, or from the same street when either has no GPS
 // (TTReport.sentBefore): the same car tapped twice, or misread the second time. It never goes out in one tap again;
 // the check screen says when the first one was opened. -> { prev, near } or null
 const sentBefore = r => TTReport.sentBefore(store.all(), r, Date.now());

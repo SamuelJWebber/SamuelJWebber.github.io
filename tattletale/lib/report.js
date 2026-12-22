@@ -156,11 +156,12 @@
     }
     return prev[b.length];
   }
-  // A misread of the same plate: at most two characters added, dropped or changed when the shorter plate has 6 or
-  // more (a NY plate has 7: a look-alike pair such as 0/D or 8/B, or a character lost at the plate's edge, often comes
-  // with a second slip), at most one on a shorter plate (two would be a third of it). Two different cars this close
-  // within 40 m and 30 minutes are rare, and a false catch costs only a stop on the check screen.
-  const nearLimit = (a, b) => (Math.min(String(a || '').length, String(b || '').length) >= 6 ? 2 : 1);
+  // A misread of the same plate: one character added, dropped or changed (edit distance 1). Not two: the commonest
+  // bike-lane blockers are fleet vans, parked together, whose plates are numbered in sequence (TST2011, TST2044), and
+  // two changed characters would stop every one of them after the first; the app's own browser test, a rider
+  // reporting such a row, showed it (2026-12-22). A misread of two characters is left to the check of the plate
+  // against the photo. A false catch costs only a stop on the check screen.
+  const nearLimit = () => 1;
   function nearPlate(a, b) {
     a = String(a || ''); b = String(b || '');
     if (!a || !b || a === b) return 0;

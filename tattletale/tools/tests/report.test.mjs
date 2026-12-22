@@ -325,17 +325,18 @@ test('same car twice: a text for this plate in the last 30 minutes is found anyw
   assert.equal(R.sentBefore([sent], { ...now, plate: '' }, NOW), null, 'no plate');
 });
 
-test('same car twice: a plate a misread away (one or two characters added, dropped or changed), texted within 40 m in the last 30 minutes, is caught; farther or three off is not', () => {
+test('same car twice: a plate a misread away (one character added, dropped or changed), texted within 40 m in the last 30 minutes, is caught; farther or two off is not', () => {
   const at = (m, o = {}) => report({ id: 'p', plate: 'TST1234', sentAt: new Date(NOW - 5 * 60e3).toISOString(), lat: BROADWAY.lat + m / 111320, lon: BROADWAY.lon, ...o });
   const now = report({ id: 'n', status: 'draft', plate: 'TST1284', sentAt: undefined });
   assert.deepEqual(R.sentBefore([at(30)], now, NOW), { prev: at(30), near: true, edits: 1, by: 'gps' }, '3 read as 8, 30 m away');
   assert.equal(R.sentBefore([at(45)], now, NOW), null, '45 m away');
-  // the red team's holes (2026-12-22): a character dropped or added, and two characters off
+  // the red team's holes (2026-12-22): a character dropped or added
   assert.equal(R.sentBefore([at(30)], { ...now, plate: 'TST123' }, NOW)?.edits, 1, 'a character dropped');
   assert.equal(R.sentBefore([at(30, { plate: 'TST12345' })], { ...now, plate: 'TST1234' }, NOW)?.edits, 1, 'a character more');
-  assert.equal(R.sentBefore([at(30, { plate: 'TST1888' })], now, NOW)?.edits, 2, 'two characters off');
-  assert.equal(R.sentBefore([at(30)], { ...now, plate: 'TS1284' }, NOW)?.edits, 2, 'one dropped and one changed');
-  assert.equal(R.sentBefore([at(30, { plate: 'TST1888' })], { ...now, plate: 'TST9874' }, NOW), null, 'three characters off');
+  // two off is not caught: a fleet's plates numbered in sequence (TST2011, TST2044), parked together, would all stop
+  assert.equal(R.sentBefore([at(30, { plate: 'TST1888' })], now, NOW), null, 'two characters off');
+  assert.equal(R.sentBefore([at(30, { plate: 'TST2011' })], { ...now, plate: 'TST2044' }, NOW), null, 'a fleet in sequence');
+  assert.equal(R.sentBefore([at(30)], { ...now, plate: 'TS1284' }, NOW), null, 'one dropped and one changed');
   assert.equal(R.sentBefore([at(30, { sentAt: new Date(NOW - 40 * 60e3).toISOString() })], now, NOW), null, '40 minutes ago');
   assert.equal(R.sentBefore([at(30, { status: 'logged' })], now, NOW), null, 'never opened');
   // the exact plate wins over a near one
@@ -347,8 +348,8 @@ test('same car twice: a plate a misread away (one or two characters added, dropp
 test('same car twice: the edit distance, and how near counts as a misread on a short plate', () => {
   assert.equal(R.plateEdits('TST1234', 'TST1234'), 0); assert.equal(R.plateEdits('TST1234', 'TST134'), 1); assert.equal(R.plateEdits('TST1234', 'TST12344'), 1);
   assert.equal(R.plateEdits('TST1234', 'TTS1234'), 2, 'two characters swapped'); assert.equal(R.plateEdits('', 'TST'), 3);
-  assert.equal(R.nearPlate('TST1234', 'TTS1234'), 2); assert.equal(R.nearPlate('TST1234', 'TST1234'), 0, 'the same plate is not near, it is the same');
-  assert.equal(R.nearPlate('TST12', 'TST1'), 1); assert.equal(R.nearPlate('TST12', 'TSX13'), 0, 'two off on a 5-character plate is another plate');
+  assert.equal(R.nearPlate('TST1234', 'TTS1234'), 0, 'two off'); assert.equal(R.nearPlate('TST1234', 'TST1234'), 0, 'the same plate is not near, it is the same');
+  assert.equal(R.nearPlate('TST12', 'TST1'), 1); assert.equal(R.nearPlate('TST1234', 'TST11234'), 1);
   assert.equal(R.nearPlate('', 'TST1234'), 0);
   assert.equal(R.offWords(1), 'one character'); assert.equal(R.offWords(2), 'two characters');
 });
