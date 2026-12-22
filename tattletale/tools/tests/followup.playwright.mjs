@@ -380,7 +380,7 @@ try {
       // the stranger's row logged 28 hours after the opening is not this report's possible match
       await openReport(page, 'fuLT'); assert.equal(await stateOf(page, 'fuLT'), 'not-yet');
       const t = await panelText(page, 'fuLT');
-      assert.match(t, /You said it was sent .+, over 12 hours after you opened the text to 311: the search did not move\./); assert.doesNotMatch(t, /61230041|Possible match/);
+      assert.match(t, /You told the app it was sent at .+, over 12 hours after you opened the text to 311: the search did not move\./); assert.doesNotMatch(t, /61230041|Possible match/);
       await shot(page, 'said-late', card('fuLT'));
     });
     await step('one row, two reports: the one that picks it holds it alone, "What happened" is filled in, Stats counts one ticket', async () => {
@@ -442,9 +442,14 @@ try {
       assert.match(await panelText(page, 'fuPP'), /the app read a different plate in it\. It may be another car or a misread, so the app makes no record from it\./);
       await shot(page, 'other-plate', card('fuPP'));
     });
-    await step('a report saved by tt-v14 (matched by number, an old re-check) opens and reads correctly', async () => {
+    await step('a report saved by tt-v14 (a row found by 311 number, an old re-check): a possible match with "Not mine", until the rider picks it', async () => {
       await openReport(page, 'fuV14'); assert.equal(await stateOf(page, 'fuV14'), 'ready');
-      const t = await panelText(page, 'fuV14'); assert.match(t, /City row 61230014: you said this is yours\./);
+      const t = await panelText(page, 'fuV14');
+      // the city's row key is never a 311 number: the app does not say the rider chose this row
+      assert.doesNotMatch(t, /you said this is yours/); assert.match(t, /Possible match: closed, and still there/);
+      assert.match(t, /Possible match, not confirmed: city row 61230014, which an older version of the app found by looking up your 311 number as the city's row key\. That key is not a 311 number, so it may be someone else's complaint, anywhere in the city\./);
+      assert.equal(await page.locator('[data-fu="unpick"][data-id="fuV14"]').innerText(), 'Not mine');
+      assert.equal(await page.evaluate(() => TTFollow.unsettledOutcome(store.get('fuV14'))), true, 'what tt-v14 wrote into "What happened" is not counted yet');
       // tt-v14 kept the app's label, not the city's words: said as such, never quoted, and in today's label
       assert.match(t, /\(the kind of closing that version recorded: police saw no criminal violation; the city's words were not kept by the older version of the app that looked it up\)\./); assert.doesNotMatch(t, /as ""|"Gone when police came"|"Police saw no criminal violation"/i); assert.match(t, /Your photo .+, 18 minutes after the closing, at the same spot \(3 m from the report\), the same plate read\./);
       // its "What happened" was saved as "Gone when police came": shown and offered as today's label, rewritten only on Save
@@ -455,6 +460,10 @@ try {
       await shot(page, 'old-v14', card('fuV14'));
       await page.click('[data-log="save"][data-id="fuV14"]'); await page.waitForFunction(() => store.get('fuV14').outcome !== 'Gone when police came');
       assert.equal(await page.evaluate(() => store.get('fuV14').outcome), 'Police saw no criminal violation', "the rider's Save writes today's label");
+      // the rider compares and picks it: from here on it is theirs
+      await openReport(page, 'fuV14'); await page.click('[data-fu="pick"][data-id="fuV14"][data-key="61230014"]'); await page.waitForFunction(() => store.get('fuV14').city.match === 'rider');
+      await openReport(page, 'fuV14'); assert.match(await panelText(page, 'fuV14'), /City row 61230014: you said this is yours\./);
+      assert.equal(await page.evaluate(() => TTFollow.unsettledOutcome(store.get('fuV14'))), false);
     });
 
     // ---- the main story: 311 says closed, the rider passes again, takes the photo, makes the record ----
