@@ -1,4 +1,4 @@
-# How well a record hides plates and faces: results (plates 2026-12-10; faces 2026-12-10 and 2026-12-15, by the rules in HIDING-SPEC.md)
+# How well a record hides plates and faces: results (plates 2026-12-10; faces 2026-12-10, 2026-12-15 and 2026-12-22, by the rules in HIDING-SPEC.md)
 
 Seen on the data, on a laptop (headless Chromium, the app's own `redact-worker.js`). Nothing here was measured on a
 phone. Least flattering figure first.
@@ -133,7 +133,7 @@ median share covered and seconds per photo; `--save-covered` writes the pictures
   usually the main subject. Plates far in the background, at a steep angle, dirty, at night or smeared were not
   measured.
 
-## Faces behind glass, fourth measurement (2026-12-15): started, no result yet
+## Faces behind glass, fourth measurement (2026-12-15): how it started (the result is at the top of this file)
 (Superseded for the development figures and the choice by the section of 2026-12-22 at the top.)
 By `HIDING-SPEC.md`, "Faces behind glass, fourth measurement" (plan committed 16543f5 at 15:09 New York time, before
 anything was tried). **There is no held-out figure.** 35 held-out photos are fetched; their labelling had started.
