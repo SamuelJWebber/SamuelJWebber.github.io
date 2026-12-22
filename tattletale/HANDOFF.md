@@ -19,12 +19,13 @@ file's history. Nothing personal in here.
   captured after the photo, so the car before's plate cannot go out with the next car's photo. Since 2026-12-22 the
   frame, photo, read and tap times are on the phone's steady clock (`performance.now`), so a clock change cannot make
   an old read count. A plate one character added, dropped or changed from one texted in the last 30 minutes (edit
-  distance 1; not 2, which stopped every fleet van numbered in sequence in the browser test), from within 40 m or, with no GPS on either, the same street in the same
-  borough, stops on the check screen. A reader that dies or does not answer (10 s for a camera read, 60 s for others)
-  is restarted once; a second failure stops it with "The plate reader stopped. Reload the app." and no tap opens a
-  text by itself. **Chosen photos** (gallery or share menu) go out in one tap on a single still read that is sure on
-  its own: no second frame, no read after the photo. One line under the camera says what a tap will do; the check
-  screen's first line says why it stopped; the buttons no longer move under the thumb; the 311 website steps are in the order the rider does them.
+  distance 1; 2 stopped every fleet van numbered in sequence in the browser test), from within 40 m or, with no GPS
+  on either, the same street in the same borough, stops on the check screen. A reader that dies or does not answer
+  (10 s for a camera read, 60 s for others) is restarted once; a second failure stops it with "The plate reader
+  stopped. Reload the app." and no tap opens a text by itself. **Chosen photos** (gallery or share menu) go out in
+  one tap on a single still read that is sure on its own: no second frame, no read after the photo. One line under
+  the camera says what a tap will do; the check screen's first line says why it stopped; the buttons no longer move
+  under the thumb; the 311 website steps are in the order the rider does them.
 - **After 311** (My reports): a 311 number is not the key of the city's open data, so the app finds the city's row
   by time and place: 150 m, from 15 minutes before the text or website was opened to 6 hours after it, or after "I
   sent it" when that tap came within 12 hours of the opening; a later tap does not move the search and the panel
