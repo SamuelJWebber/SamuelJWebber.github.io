@@ -715,7 +715,8 @@ try {
       // a cover narrower than a plate (20 px of the picture, widened to the drag floor of W / 60) does not bring it back
       await page.mouse.move(b.x + 100 * k, b.y + 100 * k); await page.mouse.down(); await page.mouse.move(b.x + 120 * k, b.y + 300 * k, { steps: 6 }); await page.mouse.up();
       assert.deepEqual(await page.evaluate(() => window.__curbTest.recordJob.gates.second), { in: false, why: 'unchecked', on: 'unread', note: `${FU.GATE_WHY.unread} ${FU.SMALL_COVER}` });
-      await page.click('[data-fu="rec-undo"]');
+      // the undo button is below the pictures: at 375 px the click scrolls the page, so the picture is found again
+      await page.click('[data-fu="rec-undo"]'); await cv.scrollIntoViewIfNeeded(); Object.assign(b, await cv.boundingBox());
       await page.mouse.move(b.x + PLATE[0] * k, b.y + PLATE[1] * k); await page.mouse.down(); await page.mouse.move(b.x + PLATE[2] * k, b.y + PLATE[3] * k, { steps: 6 }); await page.mouse.up();
       assert.deepEqual(await page.evaluate(() => window.__curbTest.recordJob.gates.second), { in: true, why: '', on: 'unread', byRider: true, note: `${FU.GATE_WHY.unread} It is in because you drew a cover on it now: check that the plate is under it.` });
       assert.equal(await page.locator('[data-fu-out="second"]').count(), 0, 'the notice is gone');
