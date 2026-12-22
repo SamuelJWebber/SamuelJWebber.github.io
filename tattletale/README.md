@@ -95,7 +95,7 @@ One tap opens the text only when the plate is sure and the place is sure. Anythi
 The record is one picture: the city's row key and closing words, both photos, a strength grade with its reasons, and what it shows, rests on and does not show.
 
 - Every plate and face the app finds is covered. The reported plate is also covered at the box where the app's own reader read it (a box under 8 by 4 px, or one that is no box, does not count as a cover), and anywhere you cover by hand.
-- A photo in which the app cannot check that the reported car's plate is covered is left out, until you draw a cover at least plate-sized (2% by 1% of the photo's width) or tap "No plate shows in this photo". The record says which you did. If the detectors cannot load, no photo goes in.
+- A photo in which the app cannot check that the reported car's plate is covered is left out, until you draw a cover at least plate-sized (2% by 1% of the photo's width) or tap "No plate shows in this photo". "No plate shows" lets the photo in on your word alone: that is a choice (you say there is no plate), and the record then says the plate reader did not check this photo's plate. The record says which you did. If the detectors cannot load, no photo goes in.
 - Boxes of a size no face or plate can have are dropped, so a false one does not black out a whole picture.
 - The record cannot be shared until you have ticked that you looked at both pictures, which open at full size.
 
@@ -109,7 +109,7 @@ The record is one picture: the city's row key and closing words, both photos, a 
 | --- | --- |
 | Plates, 67 held-out photos (daylight, the plate the main subject, photos the detector was chosen on; 49 of the 67 photos are one series) | 0 of 67 (95% range: up to about 1 in 20 missed). Not a figure for photos let in by "No plate shows" or a rider's own cover |
 | Faces, a fresh set of 30 photos (third measurement) | 2 of 69 (95% range 0.8 to 10%), both in shadow behind glass: a driver behind a windshield, a driver behind a side window |
-| Fourth measurement, 35 held-out photos of people behind glass and in cars (2026-12-22, scored once) | 3 of 69 (95% 1.5% to 12.0%); behind glass 1 of 13; in the reported car 1 of 25. A lower face floor inside a car's glass, chosen on other photos beforehand, left the same three visible, so it was not shipped |
+| Fourth measurement, 35 held-out photos of people behind glass and in cars (2026-12-22, scored once; labels frozen before scoring by the raters' own record, outside git: the label file's hash first appears in the results commit) | 3 of 69 (95% 1.5% to 12.0%); behind glass 1 of 13; in the reported car 1 of 25. A lower face floor inside a car's glass, chosen on other photos beforehand, left the same three visible, so it was not shipped |
 | Faces behind a windshield or a window, all four sets | 5 of 21 (4 of 8 in the first three sets, 1 of 13 in the fourth) |
 | All other faces, all four sets (the first two sets were used to tune the covers) | 2 of 307 (0 of 251, then 2 of 56) |
 
@@ -151,14 +151,14 @@ npm ci
 node --test
 ```
 
-That is the unit suite: **238 of 238 pass** (run 2026-12-22 at commit 86734f2, Node 24 on Windows). It covers the rules for what a report says and when one tap is allowed, the reader's restart, the store, the photo queue, the copy out and in, the bad reads, the follow-up and the record, the covers, the files kept for offline use, the preview server, and the benchmark's scoring. A job in `.github/workflows/tests.yml` runs it on every push and pull request (added 2026-12-22 on Node 22; not yet seen to run on GitHub).
+That is the unit suite: **238 of 238 pass** (run 2026-12-22 at commit 040013a, Node 24 on Windows). It covers the rules for what a report says and when one tap is allowed, the reader's restart, the store, the photo queue, the copy out and in, the bad reads, the follow-up and the record, the covers, the files kept for offline use, the preview server, and the benchmark's scoring. A job in `.github/workflows/tests.yml` runs it on every push and pull request (added 2026-12-22 on Node 22; not yet seen to run on GitHub).
 
 The browser suites run in headless Chromium, from this folder, with made-up data only (invented `TST` plates, drawn images, hand-written city rows) and every outside request aborted. They need Playwright (`npm install --no-save playwright@1.64` in `tools/tests`, then `npx playwright install chromium`) and are not run on GitHub.
 
 | Suite | What it walks | Last count |
 | --- | --- | --- |
-| `node tools/tests/flow.playwright.mjs` | One tap, the gate, the camera, the plate models, the dim-light burst, Anti-blur, Phone camera, first visit and offline, bad reads, migration, the queue, the copy and storage | 45 of 45 (2026-12-22, before tonight's one-tap commits). A run during them: 37 of 45, the 8 failures from a two-character repeat rule, since cut to one character (2c9ee4e); not rerun since |
-| `node tools/tests/followup.playwright.mjs` | Every state of After 311 at 375 and 412 px wide, its records checked pixel by pixel | 82 of 82 (2026-12-22, at 5e32d6a) |
+| `node tools/tests/flow.playwright.mjs` | One tap, the gate, the camera, the plate models, the dim-light burst, Anti-blur, Phone camera, first visit and offline, bad reads, migration, the queue, the copy and storage | 45 of 45 (2026-12-22, at 2c9ee4e, after tonight's one-tap commits; a run before that commit had 8 failures from a two-character repeat rule, since cut to one character) |
+| `node tools/tests/followup.playwright.mjs` | Every state of After 311 at 375 and 412 px wide, its records checked pixel by pixel | 81 of 82 (2026-12-22, at 040013a: the cover-gate step fails at 375 px wide) |
 | `node tools/tests/update.playwright.mjs` | The update a phone makes from the live release (`tt-v14`) to this copy: it keeps every saved report, photo and setting; a download that fails half-way; two tabs; going back; a full phone | 16 of 16 (2026-12-22, run while code was still changing; not rerun at the final commit) |
 | `node tools/tests/phonecheck.playwright.mjs` | Check this phone, every check, in Chromium posing as an Android phone | 8 of 8 (2026-12-22) |
 | `node tools/tests/rider.playwright.mjs --size 375x812 --out <folder>` | The rider's walk, every screen photographed, taps and seconds counted. The pictures in this README come from it | 52 screens, no errors (2026-12-22, before tonight's fixes; not rerun) |

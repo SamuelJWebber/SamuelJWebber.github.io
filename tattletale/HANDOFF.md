@@ -38,9 +38,10 @@ file's history. Nothing personal in here.
 - **The record** ("closed, and still there"): two photos with plates and faces covered, the reported plate also at
   the box where the app's reader read it (a box under 8 by 4 px, or one that is no box, is not a cover); a photo whose
   plate cover cannot be checked is left out until the rider draws a cover at least plate-sized (2% by 1% of the
-  photo's width) or says no plate shows; a warning that the app "sometimes" does not cover a face behind a windshield
-  or window, with the figure (5 of 21), and a tick before Share; a match the rider has not picked is never graded
-  better than "fair".
+  photo's width) or says no plate shows ("No plate shows" lets it in on the rider's word alone, a choice, with a line
+  saying the reader did not check its plate); a warning that the app "sometimes" does not cover a face behind a
+  windshield or window, with the figure (5 of 21), and a tick before Share; a match the rider has not picked is
+  never graded better than "fair".
 - **Check this phone** (About, or `#check`; new 2026-12-22): times the plate reader on a drawn test plate
   (`TST4567`) against the 1.8 s a tap waits, and reports the camera, the time to cover a record's photo, storage,
   whether Messages opens with a filled-in test text, and the browser. Nothing is sent; the copy holds figures only.
@@ -54,13 +55,13 @@ file's history. Nothing personal in here.
 
 ## Tests (2026-12-22, a Windows laptop, Node 24, Chromium via Playwright 1.64; `BURN-2026-12-22.md` has the last counts)
 - Setup: `cd tools/tests && npm install && npm install --no-save playwright@1.64 && npx playwright install chromium`.
-- `node --test` there: **238 of 238** at 86734f2 (2 s). From `tattletale/`, browser suites run tonight:
-  `followup.playwright.mjs` 82 of 82 at 5e32d6a; `phonecheck.playwright.mjs` 8 of 8; `update.playwright.mjs` 16 of
-  16 (the update from the live release keeps every saved report, photo and setting; fixture-proven, `tt-v14` and
-  `tt-v15` to `tt-v16`; run while code was still changing); `flow.playwright.mjs` 45 of 45 before tonight's one-tap
-  commits, then 37 of 45 during them (8 failures from a two-character repeat rule, since cut to one: 2c9ee4e);
-  `rider.playwright.mjs --size 375x812 --out <folder>` (the walk) 52 screens, no errors, before tonight's fixes.
-  Flow, update and the walk were not rerun at the final commit.
+- `node --test` there: **238 of 238** at 040013a (2 s). From `tattletale/`, browser suites run tonight:
+  `followup.playwright.mjs` 81 of 82 at 040013a (the cover-gate step fails at 375 px wide);
+  `phonecheck.playwright.mjs` 8 of 8; `update.playwright.mjs` 16 of 16 (the update from the live release keeps
+  every saved report, photo and setting; fixture-proven, `tt-v14` and `tt-v15` to `tt-v16`; run while code was still
+  changing); `flow.playwright.mjs` 45 of 45 at 2c9ee4e (a run before it had 8 failures from a two-character repeat
+  rule, since cut to one); `rider.playwright.mjs --size 375x812 --out <folder>` (the walk) 52 screens, no errors, before tonight's fixes.
+  Update and the walk were not rerun after tonight's fixes.
 - `live-followup.playwright.mjs` is run by hand only: at most 6 requests to NYC Open Data, through Node with a
   plain `User-Agent`, stopping at the first 403 or 429. Run once, 2026-12-15: 4 requests, all answered.
 - `node tools/phone-preview.mjs`: serves this copy at `http://localhost:8377/tattletale/` on this computer only;
@@ -75,7 +76,8 @@ file's history. Nothing personal in here.
   nothing. Third (the covers as they are): **2 of 69 faces left visible** (95% 0.8 to 10.0%), both in shadow behind
   glass (drivers); no picture more than 25% covered.
 - **Fourth measurement, 2026-12-22, held out:** 35 photos of people behind glass and in cars, labels frozen before
-  scoring, scored once: **3 of 69 left visible** (95% 1.5 to 12.0%); behind glass 1 of 13; in the reported car 1
+  scoring by the raters' own record, outside git (the label file's hash first appears in the results commit
+  0d9cb7a), scored once: **3 of 69 left visible** (95% 1.5 to 12.0%); behind glass 1 of 13; in the reported car 1
   of 25. The choice frozen on development photos (glass rule 1, a lower face floor inside a car's glass) left the
   same three, so nothing shipped; rules 2 to 4 are in the code, off. A third person looked through the 35 covered
   pictures: no recognisable face, no readable plate; two pictures ruined by covers (about 80% and 60%).
@@ -107,10 +109,11 @@ file's history. Nothing personal in here.
   first of the two hours, so the rider's own row can be dropped from the candidates (one hour a year; not fixed).
 - A misread that repeats in every frame (TST1284 for TST1234) goes out in one tap: the rule does not check
   characters against anything but the reader.
-- Going back to `tt-v14` online overwrites the city row of matched reports; `tt-v16` restores the pick at its next
-  look, but only within 14 days of sending.
-- A half-failed update runs the new code under the old service worker: it opens offline with every report, but
-  leaves a record's photos out (the cover worker was not fetched).
+- Going back to tt-v14 with a connection lets its own look-up overwrite the city row of reports tt-v16 matched; the
+  pick survives in `follow.pick` and returns at the next look, but only within 14 days of sending.
+- After a half-failed update the new app code runs under the old service worker: the app keeps working, but files it
+  did not fetch on that visit (`redact-worker.js`, `check/test-plate.png`) are missing offline until the next visit
+  with a connection, so a record then leaves its photos out.
 - iOS Safari was never run. The idling video flow was not exercised. Fonts still load from Google.
 - The photo gate fails closed: when the reader cannot find the plate again at record time, the photo is out until
   the rider draws a plate-sized cover or says no plate shows. On a phone where the reader often misses, that will
