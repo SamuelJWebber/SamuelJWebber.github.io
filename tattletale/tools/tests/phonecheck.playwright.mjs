@@ -32,6 +32,8 @@ try {
   const ctx = await browser.newContext({ ...devices['Pixel 7'], permissions: NO_CAMERA ? [] : ['camera', 'clipboard-read', 'clipboard-write'] });
   await ctx.route(u => !/^http:\/\/(127\.0\.0\.1|localhost)/.test(u.href), r => { outside.push(r.request().url()); r.abort(); });
   await ctx.addInitScript(() => { window.__curbTest = {}; });
+  // every camera track any page code opens, so a step can see that each was stopped (readyState 'ended')
+  await ctx.addInitScript(() => { const md = navigator.mediaDevices; if (!md || !md.getUserMedia) return; const g = md.getUserMedia.bind(md); window.__tracks = []; md.getUserMedia = async c => { const s = await g(c); window.__tracks.push(...s.getTracks()); return s; }; });
   const page = await ctx.newPage();
   const pageErrors = []; page.on('pageerror', e => pageErrors.push(e.message));
   await page.goto(`http://localhost:${PORT}/index.html#about`);
@@ -84,8 +86,23 @@ try {
       assert.ok(!c.error, c.error);
       assert.ok(c.width > 0 && c.height > 0 && c.firstFrameMs >= 0 && c.openMs >= 0);
       assert.ok(await page.evaluate(() => [...document.querySelectorAll('video')].every(v => !v.srcObject)), 'no camera left open');
+      const states = await page.evaluate(() => window.__tracks.map(t => t.readyState));
+      assert.ok(states.length >= 1 && states.every(x => x === 'ended'), `every camera track stopped: ${states}`);
       assert.match(await item('camera').getAttribute('class'), /^(ok|warn|bad)$/);
     }
+  });
+
+  if (!NO_CAMERA) await step('the camera: leaving the screen half-way stops every track and marks the result not finished, not bad', async () => {
+    await page.click('#pc-run-camera');
+    await page.evaluate(() => { location.hash = 'about'; });
+    await page.waitForFunction(() => { const r = (window.__curbTest.phoneCheck || {}).results; return r && r.camera && !document.querySelector('#pc-run-camera').disabled; }, null, { timeout: 30000 });
+    await page.waitForTimeout(300);
+    const c = (await res()).camera, states = await page.evaluate(() => window.__tracks.map(t => t.readyState));
+    assert.equal(c.unfinished, true, JSON.stringify(c));
+    assert.ok(states.every(x => x === 'ended'), `a camera track left running: ${states}`);
+    assert.equal(await item('camera').getAttribute('class'), 'warn');
+    assert.match(await item('camera').innerText(), /Not finished/);
+    await page.evaluate(() => { location.hash = 'check'; }); await page.waitForFunction(() => !document.querySelector('#view-check').hidden);
   });
 
   await step('covering: the real cover worker on a drawn picture, timed, the worker ended', async () => {
