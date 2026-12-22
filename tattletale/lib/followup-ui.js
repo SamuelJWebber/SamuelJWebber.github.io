@@ -192,7 +192,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
   // row for that key shows the address 311 gave the complaint
   const ROWS_HOLD = "No plate, photo, name or 311 number, and no GPS point. Each row holds the city's row key, and the city's public row for that key shows the address 311 gave the complaint.";
   const ROWS_WHAT = n => `${n} row${n === 1 ? '' : 's'}. ${ROWS_HOLD}`;
-  const poolRows = list => (list || []).map(r => F.poolRow(r, { now: now(), appVersion: D.appVersion })).filter(Boolean);
+  const poolRows = list => F.poolRows(list || [], { now: now(), appVersion: D.appVersion });
   function summaryHTML(list) {
     const s = F.summaryLine(list, ctx()), n = poolRows(list).length;
     return `<div class="notice ${s.empty ? 'warn' : s.tone} fu-sum" id="fu-sum"><p>${esc(s.text)}</p>${n ? `<div class="row"><button class="btn small" type="button" data-fu="rows">Save my records as a file</button><span class="small" data-fu-rows-what>${esc(ROWS_WHAT(n))}</span></div>` : ''}</div>`;

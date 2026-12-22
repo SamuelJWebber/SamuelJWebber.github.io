@@ -79,14 +79,14 @@ test('matching by time and place: one close candidate is a strong possible match
   const r = report(); checked(r, [row()], 26);
   assert.equal(r.city.match, 'time-place'); assert.equal(r.follow.checks[0].n, 1);
   const m = F.matchOf(r); assert.equal(m.strong, true); assert.equal(m.m, 3); assert.equal(m.mins, 3.1);
-  assert.match(text(ev(r, 27)), /Possible match, not confirmed: city row 61234567 is the only illegal-parking complaint the city logged within 150 m in that time, 3 minutes after you sent it, 3 m away\./);
+  assert.match(text(ev(r, 27)), /Possible match, not confirmed: city row 61234567 is the only illegal-parking complaint the city logged within 150 m between 9:45 AM and 4:00 PM on Fri Nov 20, 3 minutes after you sent it, 3 m away\./);
   const far = report(); checked(far, [row({ latitude: '40.72355', longitude: '-73.99760' })], 26);
   assert.equal(F.matchOf(far).strong, false, '120 m away is a candidate, not a strong match');
   const two = report(); checked(two, [otherRow(), row()], 26);
   assert.equal(two.city, undefined); assert.equal(two.follow.cands.length, 2);
   assert.equal(two.follow.cands[0].key, '61234567', 'nearest in time and place first');
   const e = ev(two, 27); assert.equal(e.id, 'ambiguous'); assert.ok(e.actions.includes('pick'));
-  assert.match(text(e), /The city logged 2 illegal-parking complaints within 150 m of here in the hours after you sent this\. 311 numbers are not in the city's data/);
+  assert.match(text(e), /The city logged 2 illegal-parking complaints within 150 m of here between 9:45 AM and 4:00 PM on Fri Nov 20\. 311 numbers are not in the city's data/);
   assert.equal(F.choose(two, '61234601'), true); assert.equal(two.city.match, 'rider'); assert.equal(two.city.key, '61234601');
   checked(two, [otherRow(), row()], 50);
   assert.equal(two.city.key, '61234601', "a later look keeps the rider's choice");
@@ -119,7 +119,7 @@ test('logged, still open: how long after logging a look saw the car, or would', 
   const r = report(); checked(r, [openRow()], 21);
   let e = ev(r, 22); assert.equal(e.id, 'open');
   assert.match(text(e), /311 logged it Fri Nov 20, 10:03 AM, for the 5th Precinct\./);
-  assert.match(text(e), /NYPD had not closed it in the city's data as looked at Sat Nov 21, 7:00 AM\. The data runs about a day behind\./);
+  assert.match(text(e), /NYPD had not closed it in the city's data as looked at Sat Nov 21, 7:00 AM\.(?! The data runs)/);
   assert.match(text(e), /A photo from the same spot now would show it 21 hours after 311 logged it\./);
   r.rechecks = [look({ at: '2026-11-20T15:30:00.000Z' })];
   e = ev(r, 22); assert.match(text(e), /Your look at Fri Nov 20, 10:30 AM saw the car 27 minutes after 311 logged it\./);
@@ -589,7 +589,7 @@ test('the grade: strong only with every reason met; each missing one is named', 
   // says what would settle it
   assert.equal(g.grade, 'fair', JSON.stringify(g.reasons));
   assert.deepEqual(g.reasons.map(x => `${x.level}:${x.code}`), ['minor:match-only-close', 'ok:label', 'ok:spot-ok', 'ok:plate-both-sure', 'ok:time-exif', 'ok:clock-ok', 'ok:gap-close']);
-  assert.equal(g.reasons[0].text, 'The only illegal-parking complaint the city logged within 150 m in that time, 3 minutes after the report and 3 m away. Matched by time and place only, so it may be someone else\'s complaint about the same place: it is settled when you compare it with your 311 number on 311\'s status page and tap "This one is mine".');
+  assert.equal(g.reasons[0].text, 'The only illegal-parking complaint the city logged within 150 m between 9:45 AM and 4:00 PM on Fri Nov 20, 3 minutes after the report and 3 m away. Matched by time and place only, so it may be someone else\'s complaint about the same place: it is settled when you compare it with your 311 number on 311\'s status page and tap "This one is mine".');
   const nr = report({ ref: '' }); checked(nr, [row()], 26); nr.rechecks = [look()];
   assert.match(F.grade(nr, ev(nr, 27), { reads }).reasons[0].text, /it is settled when you compare it with what you sent and tap "This one is mine"\.$/);
   for (const x of [F.recordFacts(r, e, { reads }), F.grade(r, e, { reads })]) assert.notEqual(x.grade, 'strong', 'not "strong" before the pick');
@@ -720,7 +720,7 @@ test('the offer of a second look: same spot, sent in the last day, not after a c
   // what an early look usually is, and when a look is likelier to come after the closing (study table S18)
   assert.equal(F.AFTER_SEND, 'If you pass this spot again within a day, the app offers a quick photo. A look in the first hour usually comes before NYPD closes the complaint, which by itself makes no record; one 2 to 3 hours after sending is more likely to come after the closing. If NYPD closes it with no ticket, a photo taken after the closing can show whether the car was still there.');
   assert.doesNotMatch(F.AFTER_SEND + F.LOOK_NOW, /proof|as gone|nothing was there|officer|nobody came/);
-  assert.equal(F.LOOK_NOW, 'The city\'s data shows NYPD\'s closing about a day later. A photo, or "It\'s gone", from this spot now counts if it turns out to be after the closing and within 3 hours of it; one before the closing makes no record by itself. Of NYPD\'s closings with no ticket, 35% were entered within an hour of 311 logging the complaint, 57% within 2 hours and 69% within 3 (complaints logged December 2025 to November 2026).');
+  assert.equal(F.LOOK_NOW, 'The city\'s data shows NYPD\'s closing later (about a day, seen once, not measured). A photo, or "It\'s gone", from this spot now counts if it turns out to be after the closing and within 3 hours of it; one before the closing makes no record by itself. Of NYPD\'s closings with no ticket, 35% were entered within an hour of 311 logging the complaint, 57% within 2 hours and 69% within 3 (complaints logged December 2025 to November 2026).');
   assert.deepEqual([F.CLOSED_BY.of, F.CLOSED_BY.h1, F.CLOSED_BY.h2, F.CLOSED_BY.h3], [415651, 146627, 236343, 287344], 'S18 (the 2-hour count from the same rows)');
   // the offer says what a look now will usually be, while no closing is known; with one known it says nothing more
   assert.equal(F.offerNote(F.nearbyOffer([r], pos, after(0.25))), "Now is usually before NYPD's closing", '15 minutes');
@@ -852,7 +852,7 @@ test('a city row picked for one report is shown as taken on another, refused as 
   assert.equal(F.choose(a, '61234567', list), true);
   const eb = ev(b, 27, { reports: list });
   assert.equal(eb.id, 'ambiguous'); assert.deepEqual(Object.keys(eb.taken), ['61234567']); assert.equal(eb.taken['61234567'].id, 'tkA'); assert.equal(eb.taken['61234567'].movable, true);
-  assert.ok(eb.lines.some(l => l[0] === 'warn' && l[1] === "City row 61234567 is already picked for your report of Fri Nov 20, 10:00 AM, TST1234: it is shown as taken, not as a choice. Move it here only if it is this report's and not that one's."), text(eb));
+  assert.ok(eb.lines.some(l => l[0] === 'warn' && l[1] === "City row 61234567 is picked for your report of Fri Nov 20, 10:00 AM, TST1234, so it is not offered here. Move it here only if it is this report's."), text(eb));
   // the same row cannot be picked for the second report
   assert.equal(F.choose(b, '61234567', list), false); assert.equal(b.city, undefined);
   assert.equal(F.takenBy(list, '61234567', 'tkB').id, 'tkA'); assert.equal(F.takenBy(list, '61234567', 'tkA'), null); assert.equal(F.takenBy(list, '61234590', 'tkB'), null);
@@ -873,10 +873,14 @@ test('only one row published and one report picked it: the other report does not
   for (const list of [[a, b], [b, a]]) {
     const eb = F.evaluate(b, { now: after(27), reports: list });
     assert.equal(eb.id, 'taken'); assert.equal(eb.title, 'The city row here is picked for another report'); assert.equal(eb.record, false); assert.equal(eb.closing, null);
-    assert.equal(eb.lines[0][1], "City row 61234567, the only illegal-parking complaint the app found within 150 m in that time, is the one you picked for your report of Fri Nov 20, 10:00 AM, TST1234. One city row is one complaint, so it is not offered here again. If it is this report's and not that one's, move it here.");
+    assert.deepEqual(eb.lines.map(l => l[1]), ['The app found one illegal-parking complaint within 150 m between 9:47 AM and 4:02 PM on Fri Nov 20, and no other.', "City row 61234567 is picked for your report of Fri Nov 20, 10:00 AM, TST1234, so it is not offered here. Move it here only if it is this report's."]);
     assert.ok(eb.actions.includes('pick')); assert.ok(!text(eb).includes('Possible match'));
     const ea = F.evaluate(a, { now: after(27), reports: list });
-    assert.equal(ea.id, 'ready'); assert.deepEqual(ea.shared, [{ id: 'onB', at: Date.parse(b.sentAt), plate: 'TST5678', picked: false, match: 'time-place' }]);
+    // the report that picked the row does not say it is "also the match" of the one it was taken from; its grade
+    // does not drop; and it shares the row with nobody, so "What happened" (and Stats' ticketed tile) can be filled in
+    assert.equal(ea.id, 'ready'); assert.deepEqual(ea.shared, []); assert.ok(!text(ea).includes('also the match'), text(ea));
+    assert.deepEqual(F.sharedOf(a, F.cityIndex(list)), []);
+    const ga = F.grade(a, ea); assert.equal(ga.reasons.find(x => x.code === 'match-rider').level, 'ok'); assert.ok(!ga.reasons.some(x => x.code === 'match-shared'));
     // the closing is counted once, on the report that picked it, whichever comes first in the list
     const t = F.summaryLine(list, { now: after(27) }).tally;
     assert.equal(t.closed, 1); assert.equal(t.ready, 1); assert.equal(t.maybe, 0); assert.equal(t.taken, 1); assert.equal(t.looks.there, 1);
@@ -912,7 +916,7 @@ test('filed late: the search runs to 6 hours after the rider said it was sent; w
   checked(r, [lateRow], 30);
   const m = F.matchOf(r); assert.equal(r.city.key, '61239001'); assert.equal(m.strong, false, 'two times 7 hours apart: never a strong match');
   // the words say what the app knows: when the text was opened, and when the rider said it was sent
-  assert.match(text(ev(r, 31)), /city row 61239001, the only illegal-parking complaint within 150 m in that time, logged 7 hours 5 minutes after you opened the text to 311, 3 m away\. It may be someone else's complaint about the same place\./);
+  assert.match(text(ev(r, 31)), /city row 61239001, the only illegal-parking complaint within 150 m between 9:45 AM and 11:00 PM on Fri Nov 20, logged 7 hours 5 minutes after you opened the text to 311, 3 m away\. It may be someone else's complaint about the same place\./);
   // not found: 72 hours count from the later time, and the sentence names both times and what is not known
   const n = report(); R.confirmSent(n); n.follow = { v: 1, saidSentAt: hoursOn(7) };
   checked(n, [], 21); checked(n, [], 45); checked(n, [], 73);
@@ -958,18 +962,24 @@ test('a busy spot: 50 rows are asked for, the 20 nearest in time and place are k
   assert.equal(r.follow.cands[0].key, '61234567', "the row nearest the send is kept, wherever the server put it");
   assert.deepEqual(r.follow.cands.slice(1).map(c => c.mins), Array.from({ length: 19 }, (_, i) => 52 + i), 'then the next nearest in time');
   const e = ev(r, 27); assert.equal(e.id, 'ambiguous');
-  assert.ok(e.lines.some(l => l[0] === 'warn' && l[1] === 'The city returned 50 complaints for this spot, the most the app asks for in one look: there are more complaints at this spot than the app looked at, and yours may be one it did not see.'), text(e));
+  assert.ok(e.lines.some(l => l[0] === 'warn' && l[1] === "The city returned 50 complaints, the most the app asks for: there may be more complaints here than the app looked at, and yours may be one of them. 311's status page shows yours by its 311 number."), text(e));
+  // exactly 50 may be all there are: never "there are more" as a fact; and the count is what the look found, not the 20 kept
+  assert.doesNotMatch(text(e), /there are more complaints/i);
+  assert.match(text(e), /The city logged at least 50 illegal-parking complaints within 150 m of here between 9:45 AM and 4:00 PM on Fri Nov 20\./);
+  const noRef = report({ ref: '' }); checked(noRef, [...many(49), rowAt(2, { unique_key: '61234567' })], 26);
+  assert.match(text(ev(noRef, 27)), /yours may be one of them\. If 311 texts you a number, paste it in the 311 number box/);
   // fewer than the limit, more than are kept: said too
   const some = report(); checked(some, many(25), 26);
   assert.equal(some.follow.capped, undefined); assert.equal(some.follow.more, 5);
-  assert.match(text(ev(some, 27)), /There are more complaints at this spot than the app shows: it keeps the 20 nearest in time and place, and 5 more are not listed\. Yours may be one of them\./);
+  assert.match(text(ev(some, 27)), /The app lists the 20 complaints nearest in time and place; 5 more are not listed, and yours may be one of them\./);
+  assert.match(text(ev(some, 27)), /The city logged 25 illegal-parking complaints within 150 m of here/, 'the number the look found, not the 20 kept');
   // a search that was cut off never yields a strong match, even with one row left in the window
   const cut = report(); checked(cut, [...Array.from({ length: 49 }, (_, i) => rowAt(-600 - i, { unique_key: String(61400000 + i) })), rowAt(3)], 26);
   assert.equal(cut.city.key, '61234567'); assert.equal(cut.follow.capped, 50); assert.equal(F.matchOf(cut).strong, false);
-  assert.match(text(ev(cut, 27)), /more complaints at this spot than the app looked at/);
+  assert.match(text(ev(cut, 27)), /there may be more complaints here than the app looked at/);
   // an ordinary look says nothing of the kind, and a later look that is not cut off clears the note
   checked(cut, [rowAt(3)], 50); assert.equal(cut.follow.capped, undefined); assert.equal(F.matchOf(cut).strong, true);
-  assert.doesNotMatch(text(ev(cut, 51)), /more complaints at this spot/);
+  assert.doesNotMatch(text(ev(cut, 51)), /more complaints here/);
 });
 
 test('no sentence says what 311 did or when the city will publish: every state of a report that is not in the data', () => {
@@ -977,7 +987,13 @@ test('no sentence says what 311 did or when the city will publish: every state o
   const a = report(); said.push(text(ev(a, 3)), ev(a, 3).title, text(ev(a, 30)));
   checked(a, [], 21); said.push(text(ev(a, 22)), ev(a, 22).title);
   checked(a, [], 45); checked(a, [], 73); const e = ev(a, 74); said.push(text(e), e.title, F.summaryLine([a], { now: after(74) }).text);
-  for (const s of said) assert.doesNotMatch(s, /never published|did not publish|311 never|cannot be there|will be there|will appear|publishes complaints|\d+ to \d+ hours/i, s);
+  const o = report(); checked(o, [openRow()], 21); assert.equal(ev(o, 22).id, 'open'); said.push(text(ev(o, 22)), F.LOOK_NOW);
+  // a draft record's own lines, with no city row matched
+  const d = report(); F.riderClosed(d, '2026-11-20T10:35:00', WORDS.gone, '', after(1)); d.rechecks = [look()];
+  const fd = F.recordFacts(d, ev(d, 2)); assert.equal(fd.logged, 'No city row is matched to this report yet.'); said.push(fd.logged, fd.source, fd.closed);
+  for (const s of said) assert.doesNotMatch(s, /never published|did not publish|311 never|311 has not published|cannot be there|will be there|will appear|publishes complaints|\d+ to \d+ hours/i, s);
+  // "about a day" is said only with "not measured" in the same sentence
+  for (const s of said) for (const m of s.matchAll(/about a day/g)) assert.match(s.slice(m.index, m.index + 110), /measured/, s);
   assert.equal(e.id, 'not-found'); assert.equal(F.summaryLine([a], { now: after(74) }).tally.notFound, 1);
   assert.equal(F.neverPublished, undefined, 'the rule is named for what it knows'); assert.equal(typeof F.notFound, 'function');
 });
@@ -994,4 +1010,63 @@ test('one closing is counted once however two reports came to share the row: bot
   // one picked, one automatic, in either order: counted as the picked one's, never as a second "possible match"
   [a, b] = pair(); F.choose(b, '61234567');
   for (const list of [[a, b], [b, a]]) { t = tallyOf(list); assert.equal(t.closed, 1); assert.equal(t.ready, 1); assert.equal(t.maybe, 0); assert.equal(t.looks.there, 1); assert.equal(t.sent, 2); }
+});
+
+
+// ---------- the second break-in (2026-12-22): what the first round of fixes left open ----------
+test('a late "I sent it": within 12 hours of the opening it widens the search; later it does not, and the panel says so in one line', () => {
+  assert.equal(F.SAID_MAX_H, 12);
+  const said = h => { const r = report(); r.follow = { v: 1, saidSentAt: hoursOn(h) }; return r; };
+  assert.equal(F.windowOf(said(11.9)).to, Date.parse(SENT) + 17.9 * 3600e3);
+  // 3 days later, or 12 days later: the window is the opening's, and a stranger's row from the days between is never a candidate
+  for (const h of [12.1, 72, 12 * 24]) {
+    const r = said(h); assert.deepEqual(F.windowOf(r), F.windowOf(report())); assert.equal(F.queryUrl(r), F.queryUrl(report())); assert.equal(F.saidLater(r), false);
+    assert.deepEqual(F.candidates([rowAt(28 * 60, { unique_key: '61239010' })], r), []);
+  }
+  const r = said(72); checked(r, [row()], 80);
+  const lines = ev(r, 81).lines.map(l => l[1]);
+  assert.ok(lines.includes('You said it was sent Mon Nov 23, 10:00 AM, over 12 hours after you opened the text to 311: the search did not move.'), lines.join(' | '));
+  assert.ok(!text(ev(said(7), 30)).includes('the search did not move'));
+  // 12 days later the report does not wait for ever: looks at days 12 and 13 find nothing, and it is "not found"
+  const old = said(12 * 24); checked(old, [], 12 * 24 + 1); checked(old, [], 13 * 24 + 1);
+  const e = ev(old, 13 * 24 + 2); assert.equal(e.id, 'not-found'); assert.equal(F.nextCheckAt(old, after(13 * 24 + 2)) == null || e.id === 'not-found', true);
+  assert.equal(F.summaryLine([old], { now: after(20 * 24) }).tally.waiting, 0);
+  // 20 days later the app no longer looks by itself, and says so in place of "the app looks it up"
+  const never = said(20 * 24), en = ev(never, 20 * 24 + 1);
+  assert.equal(F.nextCheckAt(never, after(20 * 24 + 1)), null);
+  assert.match(text(en), /the app no longer looks by itself 14 days after the opening: tap "Look in the city's data"\./); assert.doesNotMatch(text(en), /and the app looks it up/); assert.ok(en.actions.includes('check'));
+});
+
+test('a said-sent time earlier than the opening (the clock went back) is ignored: the two times are never swapped', () => {
+  const r = report(); r.follow = { v: 1, saidSentAt: hoursOn(-2) };
+  assert.deepEqual(F.windowOf(r), F.windowOf(report())); assert.equal(F.saidLater(r), false);
+  checked(r, [], 21); checked(r, [], 45); checked(r, [], 73);
+  const e = ev(r, 74); assert.equal(e.id, 'not-found');
+  assert.match(e.lines[0][1], /in the 6 hours after you opened the text to 311\.$/); assert.doesNotMatch(text(e), /8:00 AM|told the app/);
+});
+
+test('a draft record for a report whose row another report picked says what is known, and the panel names the taken row', () => {
+  const a = readyReport(), b = readyReport({ plate: 'TST5678' }); a.id = 'drA'; b.id = 'drB'; b.plate = 'TST5678';
+  F.choose(a, '61234567'); F.riderClosed(b, '2026-11-20T10:41:00', WORDS.gone, '', after(1));
+  const eb = F.evaluate(b, { now: after(27), reports: [a, b] });
+  assert.equal(eb.id, 'ready'); assert.equal(eb.draft, true); assert.equal(eb.demoted, true);
+  assert.ok(eb.lines.some(l => l[1] === "City row 61234567 is picked for your report of Fri Nov 20, 10:00 AM, TST1234, so it is not offered here. Move it here only if it is this report's."), text(eb));
+  const f = F.recordFacts(b, eb);
+  assert.equal(f.logged, "No city row is matched to this report: the one the app found is picked for another of the rider's reports."); assert.equal(f.source, '');
+  assert.doesNotMatch(JSON.stringify(f), /311 has not published this complaint|61234567/);
+});
+
+test('"Save my records as a file" writes one city row once, by the tally\'s rule', () => {
+  const pair = () => { const a = readyReport(), b = readyReport({ plate: 'TST5678' }); a.id = 'plA'; b.id = 'plB'; b.plate = 'TST5678'; return [a, b]; };
+  const keys = list => F.poolRows(list, { now: after(27) }).map(x => x.city_key);
+  let [a, b] = pair(); assert.deepEqual(keys([a, b]), ['61234567'], 'both matched automatically');
+  [a, b] = pair(); F.choose(b, '61234567');
+  for (const list of [[a, b], [b, a]]) { const rows = F.poolRows(list, { now: after(27) }); assert.deepEqual(rows.map(x => x.city_key), ['61234567']); assert.equal(rows[0].match, 'rider', 'the row is the picked report\'s'); }
+  [a, b] = pair(); F.choose(a, '61234567'); F.choose(b, '61234567'); assert.deepEqual(keys([a, b]), ['61234567'], 'both picked (older saved data)');
+  // a report whose row was taken, with its own typed-in closing, keeps a row of its own, without the city key
+  [a, b] = pair(); F.choose(a, '61234567'); F.riderClosed(b, '2026-11-20T10:41:00', WORDS.gone, '', after(1));
+  assert.deepEqual(keys([a, b]), ['61234567', '']);
+  // two rows, two reports: both written; and one report alone reads as before
+  const c = readyReport({}, { unique_key: '61234599' }); assert.deepEqual(keys([pair()[0], c]), ['61234567', '61234599']);
+  assert.equal(F.poolRow(pair()[0], { now: after(27) }).city_key, '61234567');
 });

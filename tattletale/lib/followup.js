@@ -145,14 +145,26 @@
   // rider tapped "I sent it" or pasted a 311 number, when they SAID it was sent (follow.saidSentAt, noteSaidSent).
   // Never when 311 received it. A report saved before saidSentAt existed has only the first, and behaves as before.
   const sentMs = r => ms(r.sentAt || r.createdAt);
-  const saidMs = r => { const v = ms(r && r.follow && r.follow.saidSentAt); return isFinite(v) && R.isSent(r) ? v : NaN; };
-  const lateMs = r => { const s = sentMs(r), q = saidMs(r); return isFinite(q) ? Math.max(s, q) : s; };
-  const earlyMs = r => { const s = sentMs(r), q = saidMs(r); return isFinite(q) ? Math.min(s, q) : s; };
+  // The said time moves the search only when it is no earlier than the opening (a clock that went back is ignored,
+  // so the two times are never swapped) and at most SAID_MAX_H hours after it. A tap days later usually means "I sent
+  // it back then", and a window of days would mostly hold strangers' complaints: then the search stays at the opening,
+  // and the panel says so (saidTooLate).
+  const SAID_MAX_H = 12;
+  const saidRaw = r => { const v = ms(r && r.follow && r.follow.saidSentAt); return isFinite(v) && R.isSent(r) ? v : NaN; };
+  const saidMs = r => { const v = saidRaw(r), s = sentMs(r); return isFinite(v) && v >= s && v - s <= SAID_MAX_H * 36e5 ? v : NaN; };
+  const saidTooLate = r => { const v = saidRaw(r); return isFinite(v) && v - sentMs(r) > SAID_MAX_H * 36e5 ? v : NaN; };
+  const lateMs = r => { const s = sentMs(r), q = saidMs(r); return isFinite(q) ? q : s; };
+  const earlyMs = r => sentMs(r);
   // minutes between the two times; the wording changes only when they are 5 minutes or more apart
   const spanMin = r => (lateMs(r) - earlyMs(r)) / 60e3;
   const saidLater = r => spanMin(r) >= 5;
   // the search window, in ms: 15 minutes before the earlier time to 6 hours after the later one
   const windowOf = r => ({ from: earlyMs(r) - CITY.beforeMin * 60e3, to: lateMs(r) + CITY.afterH * 36e5 });
+  // the window in words, for every sentence that rests on it: "between 9:45 AM and 4:00 PM on Fri Nov 20"
+  function windowWords(r) {
+    const w = windowOf(r); if (!isFinite(w.from) || !isFinite(w.to)) return 'in the search window';
+    return nyDay(w.from) === nyDay(w.to) ? `between ${fmtClock(w.from)} and ${fmtClock(w.to)} on ${fmtDay(w.from)}` : `between ${fmtAt(w.from)} and ${fmtAt(w.to)}`;
+  }
   // called when the rider confirms a send ("I sent it", or a 311 number pasted): `was` is the status before. Only a
   // confirmation that moves the report from opened to sent records the time; a number pasted later does not move it.
   function noteSaidSent(r, was, at) {
@@ -301,7 +313,9 @@
   // the other reports on this report's city row (ctx.cityIndex, or one made from ctx.reports)
   function sharedOf(r, index) {
     const k = r && r.city && r.city.key != null ? String(r.city.key) : '';
-    return k && index ? (index.get(k) || []).filter(x => x.id !== r.id) : [];
+    // a report that picked the row shares it only with other reports that picked it: one that was merely matched to
+    // it by time and place has lost it (viewOf), so it is not "also the match"
+    return k && index ? (index.get(k) || []).filter(x => x.id !== r.id && (!isPicked(r) || x.picked)) : [];
   }
   const indexOf = ctx => ctx.cityIndex || (ctx.reports ? cityIndex(ctx.reports) : null);
   const sharedLine = (key, list) => `City row ${key} is also the match of your report of ${list.map(x => `${fmtAt(x.at)}${x.plate ? `, ${x.plate}` : ''}`).join(' and of ')}: ${list.length === 1 ? 'one of them is not this complaint' : 'at most one of them is this complaint'}.`;
@@ -435,21 +449,26 @@
     const tk = Object.keys(taken);
     // the search was cut off: said wherever the row is not the rider's own pick
     if (match.kind !== 'rider') {
-      if (fo.capped) say('warn', `The city returned ${fo.capped} complaints for this spot, the most the app asks for in one look: there are more complaints at this spot than the app looked at, and yours may be one it did not see.`);
-      else if (fo.more) say('warn', `There are more complaints at this spot than the app shows: it keeps the ${CITY.keep} nearest in time and place, and ${fo.more} more ${fo.more === 1 ? 'is' : 'are'} not listed. Yours may be one of them.`);
+      if (fo.capped) say('warn', `The city returned ${fo.capped} complaints, the most the app asks for: there may be more complaints here than the app looked at, and yours may be one of them. ${hasRef(r) ? "311's status page shows yours by its 311 number." : NO_REF}`);
+      else if (fo.more) say('warn', `The app lists the ${CITY.keep} complaints nearest in time and place; ${fo.more} more ${fo.more === 1 ? 'is' : 'are'} not listed, and yours may be one of them.`);
+      const tooLate = saidTooLate(r);
+      if (isFinite(tooLate)) say('warn', `You said it was sent ${fmtAt(tooLate)}, over ${SAID_MAX_H} hours after you ${openedWhat(r)}: the search did not move.`);
     }
+    const win = windowWords(r), takenLine = k => `City row ${k} is picked for ${ofReport(taken[k])}, so it is not offered here.${taken[k].movable ? " Move it here only if it is this report's." : ''}`;
     if (!closing) {
       // every row the search found here is picked for another report: nothing is offered as a fresh choice
       if (tk.length && (match.kind === 'none' || (match.kind === 'ambiguous' && match.cands.every(x => taken[String(x.key)])))) {
         ev.id = 'taken'; ev.title = tk.length === 1 ? 'The city row here is picked for another report' : 'The city rows here are picked for other reports';
-        for (const k of tk) say('warn', `City row ${k}, ${tk.length === 1 ? 'the only illegal-parking complaint the app found' : 'an illegal-parking complaint the app found'} within ${CITY.radiusM} m in that time, is the one you picked for ${ofReport(taken[k])}. One city row is one complaint, so it is not offered here again.${taken[k].movable ? " If it is this report's and not that one's, move it here." : ''}`);
-        say('warn', `No other complaint was found for this report${last ? ` when the city's data was looked at ${fmtAt(last.at)}` : ''}.`);
+        say('warn', `The app found ${tk.length === 1 ? 'one illegal-parking complaint' : `${tk.length} illegal-parking complaints`} within ${CITY.radiusM} m ${win}, and no other.`);
+        for (const k of tk) say('warn', takenLine(k));
         ev.actions.push('pick'); return withActions(ev, r, null);
       }
       if (match.kind === 'ambiguous') {
         ev.id = 'ambiguous'; ev.title = 'Which complaint is yours?';
-        say('warn', `The city logged ${match.n} illegal-parking complaints within ${CITY.radiusM} m of here in the hours after you sent this. 311 numbers are not in the city's data, so the app cannot tell which is yours. ${hasRef(r) ? "Look up your 311 number on 311's status page, compare its address and status, then pick yours below." : 'There is no 311 number on this report: compare the time, address and type below with what you sent, and pick one only if you are sure.'} If none is yours, pick none of them.`);
-        for (const k of tk) say('warn', `City row ${k} is already picked for ${ofReport(taken[k])}: it is shown as taken, not as a choice.${taken[k].movable ? " Move it here only if it is this report's and not that one's." : ''}`);
+        // the count is what the last look found (not the number kept); "at least" when the look was cut off
+        const found = last && !last.legacy && last.n >= match.n ? last.n : match.n;
+        say('warn', `The city logged ${fo.capped ? 'at least ' : ''}${found} illegal-parking complaints within ${CITY.radiusM} m of here ${win}. 311 numbers are not in the city's data, so the app cannot tell which is yours. ${hasRef(r) ? "Look up your 311 number on 311's status page, compare its address and status, then pick yours below." : 'There is no 311 number on this report: compare the time, address and type below with what you sent, and pick one only if you are sure.'} If none is yours, pick none of them.`);
+        for (const k of tk) say('warn', takenLine(k));
         ev.actions.push('pick'); return withActions(ev, r, null);
       }
       if (match.kind === 'none') {
@@ -467,7 +486,8 @@
           ev.id = 'wait-city'; ev.title = "Waiting for the city's data";
           say('warn', now < s + CITY.firstH * 36e5
             ? `Sent ${ago} ago. The city's data is refreshed once a day and runs about a day behind; how long a complaint takes to appear in it has not been measured. The app first looks after ${fmtAt(s + CITY.firstH * 36e5)}: open My reports after that and it looks it up.`
-            : `Sent ${ago} ago. Not looked up in the city's data yet: open My reports with a connection and the app looks it up.`);
+            : nextAt == null ? `Sent ${ago} ago. Not looked up in the city's data, and the app no longer looks by itself ${CITY.stopDays} days after the opening: tap "Look in the city's data".`
+              : `Sent ${ago} ago. Not looked up in the city's data yet: open My reports with a connection and the app looks it up.`);
         } else {
           ev.id = 'not-yet'; ev.title = 'Not in the city\'s data yet';
           say('warn', `Not in the city's data when looked at ${fmtAt(last.at)}. The data is refreshed once a day and runs about a day behind (how far behind has not been measured)${nextAt ? `: the app looks again after ${fmtAt(nextAt)}` : ''}.`);
@@ -478,7 +498,7 @@
       // matched, not closed
       ev.id = 'open'; ev.title = 'Logged, not closed yet';
       say('ok', `311 logged it ${fmtAt(c.created)}${c.precinct ? `, for ${precinctName(c.precinct)}` : ''}.`);
-      say('warn', `NYPD had not closed it in the city's data${last ? ` as looked at ${fmtAt(last.at)}` : ''}. The data runs about a day behind.`);
+      say('warn', `NYPD had not closed it in the city's data${last ? ` as looked at ${fmtAt(last.at)}` : ''}.`);
       const seenAfter = looksOf(r).filter(x => x.seen === 'there' && x.at > ms(c.created));
       if (seenAfter.length) { const x = seenAfter[seenAfter.length - 1]; say('ok', `Your look at ${fmtAt(x.at)} saw the car ${fmtMin(minsBetween(c.created, x.at))} after 311 logged it.`); }
       else if (minsBetween(s, now) <= OFFER.hours * 60) say('warn', `A photo from the same spot now would show it ${fmtMin(minsBetween(c.created, now))} after 311 logged it.`);
@@ -491,6 +511,8 @@
       ? `NYPD closed it ${fmtAt(closing.at)}${c && c.created ? `, ${fmtMin(minsBetween(c.created, closing.at))} after 311 logged it${said[0] === '(' ? '' : ','}` : ''} ${said}.`
       : `You entered that 311 said it was closed ${fmtAt(closing.at)} ${said}. The city has not published its closing yet, so anything made from this is a draft.`);
     if (closing.note) say('warn', closing.note);
+    // the row the app found here is another report's pick: named, also beside a closing the rider entered
+    if (ev.draft) for (const k of tk) say('warn', takenLine(k));
     const kind = labelKind(closing.label);
     // a closing the rider entered is waiting for the city's: the look-up stays on offer in every state below
     const draftCheck = () => { if (ev.draft && R.isSent(r) && !ev.actions.includes('check')) ev.actions.push('check'); return ev; };
@@ -564,10 +586,11 @@
   const whenWords = (r, mins) => (mins == null || !isFinite(mins) ? '' : `${fmtMin(Math.abs(mins))} ${mins < 0 ? 'before' : 'after'} ${r && saidLater(r) ? `you ${openedWhat(r)}` : 'you sent it'}`);
   // every match by time and place says it may be someone else's complaint (MAYBE_OTHER)
   function matchLine(m, r) {
+    const win = windowWords(r);
     const c = m.cand, at = `${whenWords(r, m.mins) || 'near the time you sent it'}${m.m != null ? `, ${m.m} m away` : ''}`;
     if (m.n == null) return `Possible match, not confirmed: city row ${c.key}, the nearest illegal-parking complaint in time (looked up by an older version of the app). ${MAYBE_OTHER}`;
-    if (m.strong) return `Possible match, not confirmed: city row ${c.key} is the only illegal-parking complaint the city logged within ${CITY.radiusM} m in that time, ${at}. 311 numbers are not in the city's data, so it cannot be certain. ${MAYBE_OTHER}`;
-    return `Possible match, not confirmed: city row ${c.key}, the only illegal-parking complaint within ${CITY.radiusM} m in that time, logged ${at}. ${MAYBE_OTHER}`;
+    if (m.strong) return `Possible match, not confirmed: city row ${c.key} is the only illegal-parking complaint the city logged within ${CITY.radiusM} m ${win}, ${at}. 311 numbers are not in the city's data, so it cannot be certain. ${MAYBE_OTHER}`;
+    return `Possible match, not confirmed: city row ${c.key}, the only illegal-parking complaint within ${CITY.radiusM} m ${win}, logged ${at}. ${MAYBE_OTHER}`;
   }
   function lookLine(r, x, closing) {
     const plate = x.plate === 'same' ? 'the same plate read' : x.plate === 'unread' ? 'the plate could not be read in it' : x.plate === 'nofirst' ? 'no plate on the report to compare' : '';
@@ -601,7 +624,7 @@
     // record is at most "fair" before the pick, and the line says what would settle it.
     const settle = `Matched by time and place only, so it may be someone else's complaint about the same place: it is settled when you compare it with ${hasRef(r) ? 'your 311 number on 311\'s status page' : 'what you sent'} and tap "This one is mine".`;
     if (m.kind === 'rider') add('match-rider', 'ok', 'You picked this city row as yours.');
-    else if (m.kind === 'time-place' && m.strong) add('match-only-close', 'minor', `The only illegal-parking complaint the city logged within ${CITY.radiusM} m in that time, ${fmtMin(Math.abs(m.mins))} ${m.mins < 0 ? 'before' : 'after'} the report and ${m.m} m away. ${settle}`);
+    else if (m.kind === 'time-place' && m.strong) add('match-only-close', 'minor', `The only illegal-parking complaint the city logged within ${CITY.radiusM} m ${windowWords(r)}, ${fmtMin(Math.abs(m.mins))} ${m.mins < 0 ? 'before' : 'after'} the report and ${m.m} m away. ${settle}`);
     else if (m.kind === 'time-place' && m.n == null) add('match-unknown', 'minor', `Matched by time and place by an older version of the app, which did not count the other candidates. ${settle}`);
     else if (m.kind === 'time-place') add('match-only-far', 'minor', `The only candidate, but logged ${m.mins != null ? fmtMin(Math.abs(m.mins)) + (m.mins < 0 ? ' before' : ' after') + ' the report' : 'at an unknown time'}${m.m != null ? ` and ${m.m} m away` : ''}. ${settle}`);
     else add('match-none', 'major', 'No city row is matched yet.');
@@ -794,7 +817,8 @@
       grade: g.grade, reasons: g.reasons,
       place: placeBlock(r),
       reported: `${v ? v.label : 'Illegal parking'}, sent to 311 ${fmtAt(r.sentAt || r.createdAt)}.`,
-      logged: c && c.created ? `311 logged it ${fmtAt(c.created)}.` : '311 has not published this complaint yet.',
+      // what is known, never what 311 did: no row is matched (none found, or the one found is another report's pick)
+      logged: c && c.created ? `311 logged it ${fmtAt(c.created)}.` : ev.demoted ? 'No city row is matched to this report: the one the app found is picked for another of the rider\'s reports.' : 'No city row is matched to this report yet.',
       source: key ? `NYC Open Data, 311 Service Requests, unique key ${key}${ev.match && ev.match.kind === 'time-place' ? ' (a possible match by time and place)' : ' (chosen by the rider as theirs)'}.` : '',
       ref: extra.withRef && String(r.ref || '').trim() ? `Rider's 311 number: ${String(r.ref).trim()}.` : '',
       closed: cl.src === 'city' ? `NYPD closed it ${fmtAt(cl.at)}${c && c.created ? `, ${fmtMin(minsBetween(c.created, cl.at))} after 311 logged it` : ''}.` : `Closed ${fmtAt(cl.at)}, by the rider's note of 311's message (not yet published by the city).`,
@@ -934,7 +958,7 @@
   // after the send: when a look is likely to count (CLOSED_BY)
   const AFTER_SEND = 'If you pass this spot again within a day, the app offers a quick photo. A look in the first hour usually comes before NYPD closes the complaint, which by itself makes no record; one 2 to 3 hours after sending is more likely to come after the closing. If NYPD closes it with no ticket, a photo taken after the closing can show whether the car was still there.';
   // under the look buttons while no closing is known: why a look now can count, and when one is likely to
-  const LOOK_NOW = `The city's data shows NYPD's closing about a day later. A photo, or "It's gone", from this spot now counts if it turns out to be after the closing and within ${AFTER.maxMin / 60} hours of it; one before the closing makes no record by itself. Of NYPD's closings with no ticket, ${pctOf(CLOSED_BY.h1, CLOSED_BY.of)}% were entered within an hour of 311 logging the complaint, ${pctOf(CLOSED_BY.h2, CLOSED_BY.of)}% within 2 hours and ${pctOf(CLOSED_BY.h3, CLOSED_BY.of)}% within 3 (complaints logged ${CLOSED_BY.window}).`;
+  const LOOK_NOW = `The city's data shows NYPD's closing later (about a day, seen once, not measured). A photo, or "It's gone", from this spot now counts if it turns out to be after the closing and within ${AFTER.maxMin / 60} hours of it; one before the closing makes no record by itself. Of NYPD's closings with no ticket, ${pctOf(CLOSED_BY.h1, CLOSED_BY.of)}% were entered within an hour of 311 logging the complaint, ${pctOf(CLOSED_BY.h2, CLOSED_BY.of)}% within 2 hours and ${pctOf(CLOSED_BY.h3, CLOSED_BY.of)}% within 3 (complaints logged ${CLOSED_BY.window}).`;
 
   // ---------- counting: records, and every later look after a closing (still there, gone, could not tell) ----------
   function tally(reports, ctx = {}) {
@@ -988,7 +1012,9 @@
   // one row per report with a closing and at least one look after it; ctx: { now, appVersion }
   function poolRow(r, ctx = {}) {
     if (!r || r.kind === 'idling') return null;
-    const ev = evaluate(r, ctx), cl = closingOf(r); if (!ev || !cl) return null;
+    // with the rider's other reports (ctx.reports or ctx.cityIndex), a row another report picked is not this one's
+    const ev = evaluate(r, ctx); r = viewOf(r, indexOf(ctx)).r;
+    const cl = closingOf(r); if (!ev || !cl) return null;
     const looks = looksAfter(r, cl).filter(x => x.afterMin > 0 && !(x.spot.known && !x.spot.same));
     const rec = follow(r).record || null; if (!looks.length && !rec) return null;
     const first = ev.look || looks[0] || null, c = r.city || {}, m = ev.match || matchOf(r);
@@ -1013,6 +1039,17 @@
       app: ctx.appVersion || '',
     };
   }
+  // "Save my records as a file": every report's row, one city row written once (the same rule as tally: a picked
+  // report holds the row; of several reports on one row, the first)
+  function poolRows(reports, ctx = {}) {
+    const index = indexOf(ctx) || cityIndex(reports), seen = new Set(), out = [];
+    for (const r of reports || []) {
+      const row = poolRow(r, { ...ctx, cityIndex: index }); if (!row) continue;
+      if (row.city_key) { if (seen.has(row.city_key)) continue; seen.add(row.city_key); }
+      out.push(row);
+    }
+    return out;
+  }
   const POOL_COLS = ['format', 'version', 'event', 'city_key', 'descriptor', 'descriptor_2', 'precinct', 'borough', 'city_logged', 'city_closed', 'closing_source', 'closing_label', 'closing_words', 'match', 'candidates', 'seen', 'seen_at', 'seen_after_close_min', 'distance_band', 'accuracy_band', 'same_plate', 'time_source', 'clock_checked', 'clock_offset_s', 'looks_after_close', 'grade', 'reasons', 'record_made', 'sha256_record', 'sha256_photo1', 'sha256_photo2', 'app'];
   function poolCSV(rows) {
     const cell = v => { const s = Array.isArray(v) ? v.map(x => (typeof x === 'object' ? `${x.seen}@${x.after_min}min/${x.distance_band}` : x)).join('; ') : String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -1024,7 +1061,7 @@
     checksOf, candidates, applyCheck, choose, unchoose, matchOf, cityIndex, sharedOf, takenBy, move, viewOf, notFound, noteSaidSent, windowOf, saidLater, whenWords, MAYBE_OTHER, closingOf, riderClosed, riderClosedWhy, RIDER_CLOSED_WHY, nextCheckAt, dueForCheck, queryUrl,
     decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
     precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence, SAME_MINUTE,
-    NOT_FOUND, offerFor, nearbyOffer, offerLine, offerNote, OFFER_NOTE, CLOSED_BY, AFTER_SEND, LOOK_NOW, NO_REF, hasRef, tally, summaryLine, poolRow, poolCSV, POOL_COLS, distBand, accBand };
+    NOT_FOUND, offerFor, nearbyOffer, offerLine, offerNote, OFFER_NOTE, CLOSED_BY, AFTER_SEND, LOOK_NOW, NO_REF, hasRef, tally, summaryLine, poolRow, poolRows, windowWords, SAID_MAX_H, poolCSV, POOL_COLS, distBand, accBand };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTFollow = api;
 })(typeof self !== 'undefined' ? self : this);
