@@ -16,7 +16,8 @@ and keep the text for the next session: it holds figures only.
 1. Camera, aim at the car, wait for the green line "One tap opens the text to 311", tap **Blocking bike lane**. If the
    check screen comes up instead, its first line says why; the place must show a house number or two cross streets.
    If it shows only a street name (the text then adds a GPS point), type the house number first, then **Text 311**.
-2. Press Send in Messages. Answer what the agent asks, in your own words. Back in the app, tap **I sent it**.
+2. Press Send in Messages. Answer what the agent asks, in your own words. Back in the app, tap **I sent it** straight
+   away (a tap over 12 hours after the text was opened does not move the city search).
 3. Wait up to 30 minutes in the thread. Paste the 311 number into the app (the bar's **More**, or My reports).
 
 The app is wrong if:
