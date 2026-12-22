@@ -630,11 +630,11 @@ function showSentBar(r) {
   $('#sent-more').onclick = e => { const x = $('#sent-extra'); x.hidden = !x.hidden; e.currentTarget.setAttribute('aria-expanded', String(!x.hidden)); };
   $('#sent-save').onclick = () => {
     const l = store.get(r.id), ref = $('#sent-ref').value.trim();
-    if (l) { l.ref = ref; if (TTReport.srDigits(ref)) TTReport.confirmSent(l); store.save(l); }
+    if (l) { l.ref = ref; if (TTReport.srDigits(ref)) saidSent(l); store.save(l); }
     bar.innerHTML = `<p><b>${TTReport.srDigits(ref) ? 'Saved: marked as sent.' : 'Saved to My reports.'}</b> ${esc(FU_AFTER_SEND)}</p>`;
     setTimeout(() => bar.remove(), 12000);
   };
-  $('#sent-yes').onclick = () => { const l = store.get(r.id); if (l) store.save(TTReport.confirmSent(l)); bar.remove(); toast('Marked as sent'); };
+  $('#sent-yes').onclick = () => { const l = store.get(r.id); if (l) store.save(saidSent(l)); bar.remove(); toast('Marked as sent'); };
   $('#sent-photo') && ($('#sent-photo').onclick = () => savePhoto(r.id, photoName(r)));
   // not sent is not the same as unwanted: the report and its photo stay, as saved only (Delete is in My reports)
   $('#sent-undo').onclick = () => { const l = store.get(r.id); if (l) { l.status = 'logged'; delete l.sentAt; store.save(l); } bar.remove(); toast('Kept in My reports as saved, not sent'); };
@@ -939,7 +939,7 @@ function showWebSteps(r, back = 'log', copied = true) {
     <p class="small muted" style="margin:0">311's number for it goes in My reports.</p>
   </div></div>`;
   $('#web-photo') && ($('#web-photo').onclick = () => savePhoto(r.id, photoName(r)));
-  const close = sent => { if (sent) { const l = store.get(r.id); if (l) store.save(TTReport.confirmSent(l)); } $('#modal-root').innerHTML = ''; draft = null; go(back); };
+  const close = sent => { if (sent) { const l = store.get(r.id); if (l) store.save(saidSent(l)); } $('#modal-root').innerHTML = ''; draft = null; go(back); };
   $('#web-done').onclick = () => close(true);
   $('#web-close').onclick = () => close(false);
 }
@@ -1386,10 +1386,10 @@ document.addEventListener('click', e => {
     const ref = $('#e-ref').value.trim();
     // a 311 number is not the city data's key: changing it leaves the city's row matched by time and place
     r.ref = ref; r.outcome = $('#e-out').value; r.notes = $('#e-notes').value;
-    if (r.kind !== 'idling' && TTReport.srDigits(ref)) TTReport.confirmSent(r);
+    if (r.kind !== 'idling' && TTReport.srDigits(ref)) saidSent(r);
     store.save(r); openId = null; toast('Saved'); renderLog();
   }
-  if (b.dataset.log === 'sent') { store.save(TTReport.confirmSent(r)); toast('Marked as sent'); renderLog(); }
+  if (b.dataset.log === 'sent') { store.save(saidSent(r)); toast('Marked as sent'); renderLog(); }
   // as the bar's "I didn't send it": kept with its photo, as saved only, and no longer followed in the city's data
   if (b.dataset.log === 'unsent') { r.status = 'logged'; delete r.sentAt; store.save(r); toast('Kept in My reports as saved, not sent'); renderLog(); }
   if (b.dataset.log === 'photo') savePhoto(r.id, photoName(r));
@@ -1401,6 +1401,9 @@ document.addEventListener('click', e => {
 // only, and every sentence says "possible match" until the rider picks the row as theirs (tt-311/FINDINGS.md, A to C).
 const fmtMins = m => { m = Math.max(0, Math.round(m)); if (m < 60) return `${m} min`; const h = Math.floor(m / 60), r = m % 60; return h < 10 && r ? `${h} h ${r} min` : `${Math.round(m / 60)} h`; };
 const fmtClock = s => { const d = typeof s === 'string' ? fromLocalInput(s) : s; return d ? d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
+// The rider confirms a send ("I sent it", or a 311 number pasted). The follow-up keeps the time they said so
+// (TTFollow.noteSaidSent): the search in the city's data then runs to 6 hours after it, not only after the opening.
+function saidSent(r) { const was = r.status; TTReport.confirmSent(r); if (window.TTFollow && window.TTFollow.noteSaidSent) window.TTFollow.noteSaidSent(r, was, Date.now()); return r; }
 const sodaGet = url => fetch(url).then(x => { if (!x.ok) throw new Error('city data'); return x.json(); });
 
 // ---------- stats ----------

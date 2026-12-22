@@ -123,7 +123,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (A.includes('photo')) look.push(btn('photo', id, 'Still there: take a photo', 'primary'));
     if (A.includes('gone')) look.push(btn('gone', id, "It's gone"), btn('unsure', id, "Can't tell"));
     if (look.length) h += `<div class="row">${look.join('')}</div>${ev.closing ? '' : `<p class="tip">${esc(F.LOOK_NOW)}</p>`}`;
-    if (ev.id === 'ambiguous' || (ev.match && ev.match.kind === 'time-place')) h += candsHTML(r, ev);
+    if (ev.id === 'ambiguous' || ev.id === 'taken' || (ev.match && ev.match.kind === 'time-place')) h += candsHTML(r, ev);
     if (ev.record) {
       const rec = f.record, stale = rec && rec.madeAt ? staleRecord(r, ev, rec) : '';
       h += `<div class="row">${btn('record', id, stale ? 'Make the record again' : 'Make the record', 'primary')}</div>`;
@@ -142,10 +142,14 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     return h + '</div>';
   }
   function candsHTML(r, ev) {
-    const f = r.follow || {}, list = ev.id === 'ambiguous' ? (f.cands || []) : [r.city];
+    // a row another of the rider's reports holds as picked (ev.taken) is shown as taken, with which report took it:
+    // never "This one is mine", only "Move it to this report" (which takes the other report's pick back)
+    const f = r.follow || {}, taken = ev.taken || {};
+    const list = ev.id === 'ambiguous' ? (f.cands || []) : ev.id === 'taken' ? [...(f.cands || []), r.city].filter((c, i, a) => c && taken[String(c.key)] && a.findIndex(x => x && String(x.key) === String(c.key)) === i) : [r.city];
     const one = c => {
-      const when = c.mins != null ? `${F.fmtMin(Math.abs(c.mins))} ${c.mins < 0 ? 'before' : 'after'} you sent it` : '';
+      const when = F.whenWords(r, c.mins), t = taken[String(c.key)];
       const fact = [`${c.descriptor || 'Illegal parking'}, logged ${F.fmtAt(c.created)}${when ? ` (${when})` : ''}`, c.address ? R.titleCase(c.address) : '', c.m != null ? `${c.m} m from your report` : c.noPoint ? "the city's row has no map point, so its distance cannot be said" : '', c.closed ? `closed ${F.fmtAt(c.closed)} ${F.closedAs(c.result, c.resolution)}` : 'not closed'].filter(Boolean).join('; ');
+      if (t) return `<div class="fu-cand" data-fu-taken="${esc(c.key)}"><div><b>City row ${esc(c.key)}</b>: ${esc(fact)}.</div><p class="small"><b>Taken:</b> you picked it for your report of ${esc(F.fmtAt(t.at))}${t.plate ? `, ${esc(t.plate)}` : ''}.</p>${t.movable ? `<div class="row">${btn('move', r.id, 'Move it to this report', '', ` data-key="${esc(c.key)}"`)}</div>` : ''}</div>`;
       return `<div class="fu-cand"><div><b>City row ${esc(c.key)}</b>: ${esc(fact)}.</div><div class="row">${btn('pick', r.id, 'This one is mine', '', ` data-key="${esc(c.key)}"`)}</div></div>`;
     };
     const how = F.hasRef(r)
@@ -172,7 +176,8 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     // a city row found by time and place is only a possible match until the rider picks it
     if (ev.id === 'ready') return ev.draft ? chip('bad', 'Closed, still there (draft)') : ev.match && ev.match.kind === 'time-place' ? chip('warn', 'Possible match: closed, still there') : chip('bad', 'Closed, and still there');
     if (ev.id === 'ambiguous') return chip('warn', 'Pick your city row');
-    if (ev.id === 'never-published') return chip('warn', F.NOT_FOUND);
+    if (ev.id === 'not-found') return chip('warn', F.NOT_FOUND);
+    if (ev.id === 'taken') return chip('warn', 'City row picked for another report');
     if (ev.id === 'open') return chip('warn', 'NYPD: open');
     if (['wait-city', 'not-yet'].includes(ev.id)) return chip('', 'City data: not yet');
     const c = r.city, cl = ev.closing;
@@ -307,7 +312,17 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     if (k === 'gone' || k === 'unsure') { b.disabled = true; await addLook(id, null, k); return; }
     if (k === 'dismiss') { const r = D.store.get(id); if (r) { r.follow = r.follow && typeof r.follow === 'object' ? r.follow : { v: F.VERSION }; r.follow.dismissed = new Date(now()).toISOString(); await D.store.save(r); } offer(true); return; }
     if (k === 'check') { b.disabled = true; b.textContent = 'Looking…'; const ok = await checkOne(id); if (!ok) D.toast("Couldn't reach NYC Open Data."); D.redraw(); return; }
-    if (k === 'pick') { const r = D.store.get(id); if (r && F.choose(r, b.dataset.key)) { settleOutcome(r); await D.store.save(r); D.toast('Saved as yours'); } D.redraw(); return; }
+    // a row picked for another report is refused here (F.choose with the list): it can only be moved
+    if (k === 'pick') { const r = D.store.get(id); if (r && F.choose(r, b.dataset.key, D.store.all())) { settleOutcome(r); await D.store.save(r); D.toast('Saved as yours'); } else if (r && F.takenBy(D.store.all(), b.dataset.key, id)) D.toast('That city row is picked for another report'); D.redraw(); return; }
+    if (k === 'move') {
+      const r = D.store.get(id), from = r && F.move(D.store.all(), r, b.dataset.key);
+      if (from) {
+        // the report it came from loses what the pick filled in, as when a pick is taken back
+        if (from.follow.outcomeSet && R.labelOf(from.outcome) === R.labelOf(from.follow.outcomeSet)) from.outcome = 'Waiting'; delete from.follow.outcomeSet;
+        await D.store.save(from); settleOutcome(r); await D.store.save(r); D.toast('Moved to this report');
+      }
+      D.redraw(); return;
+    }
     if (k === 'unpick') {
       const r = D.store.get(id);
       if (r && F.unchoose(r)) { if (r.follow.outcomeSet && R.labelOf(r.outcome) === R.labelOf(r.follow.outcomeSet)) r.outcome = 'Waiting'; delete r.follow.outcomeSet; await D.store.save(r); D.toast('Taken back: pick again, or none'); }

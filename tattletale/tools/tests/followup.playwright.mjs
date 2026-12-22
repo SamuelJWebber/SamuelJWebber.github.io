@@ -325,12 +325,12 @@ try {
       assert.equal(await page.locator('[data-fu="record"][data-id="fuW"]').count(), 0, 'no record from "Other"');
     });
     await step('"Not found in the city\'s data": two days, the last 79 hours on, nothing of any kind within 150 m', async () => {
-      await openReport(page, 'fuN'); assert.equal(await stateOf(page, 'fuN'), 'never-published');
+      await openReport(page, 'fuN'); assert.equal(await stateOf(page, 'fuN'), 'not-found');
       const t = await panelText(page, 'fuN');
       assert.match(t, /Not found in the city's data/); assert.doesNotMatch(t, /never published/); assert.match(t, /holds no illegal-parking complaint of any kind within 150 m of here in the 6 hours after you opened the text to 311\./); assert.match(t, /may be mistyped/);
-      assert.equal(await page.locator('[data-open="fuN"] [data-fu-chip="never-published"]').innerText(), "Not found in the city's data");
-      assert.ok(await page.locator('[data-open="fuN"] [data-fu-chip="never-published"]').count(), 'the chip in the list says so too');
-      await shot(page, 'never-published', card('fuN'));
+      assert.equal(await page.locator('[data-open="fuN"] [data-fu-chip="not-found"]').innerText(), "Not found in the city's data");
+      assert.ok(await page.locator('[data-open="fuN"] [data-fu-chip="not-found"]').count(), 'the chip in the list says so too');
+      await shot(page, 'not-found', card('fuN'));
     });
     await step('logged but open: when 311 logged it, and what a photo now would show', async () => {
       await openReport(page, 'fuO'); assert.equal(await stateOf(page, 'fuO'), 'open');
@@ -496,7 +496,7 @@ try {
       const grade = await page.locator('#fu-rec-grade').innerText(), reasons = await page.locator('#fu-rec-reasons li').allInnerTexts(), lines = await page.locator('#fu-rec-lines').innerText();
       // a match by time and place only, not picked: never "strong", and the line says what would settle it
       assert.match(grade, /^Strength: (fair|weak)$/); assert.ok(reasons.length >= 6, reasons.join(' | '));
-      assert.ok(reasons.some(x => /Matched by time and place only: it is settled when you compare it with your 311 number on 311's status page and tap "This one is mine"\./.test(x)), reasons.join(' | '));
+      assert.ok(reasons.some(x => /Matched by time and place only, so it may be someone else's complaint about the same place: it is settled when you compare it with your 311 number on 311's status page and tap "This one is mine"\./.test(x)), reasons.join(' | '));
       assert.ok(reasons.some(x => /only illegal-parking complaint/.test(x)) && reasons.some(x => /Second photo \d+ m from the report's point/.test(x)) && reasons.some(x => /clock was checked against a web server/.test(x)), reasons.join(' | '));
       assert.match(lines, /^Shows: city row 61230020 closed by NYPD/); assert.match(lines, /Rests on: the city's public row \(NYC Open Data, 311 Service Requests, unique key 61230020\)/);
       assert.match(lines, /Does not show: whether or when an officer came; whether the car left and came back/);
