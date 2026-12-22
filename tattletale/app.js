@@ -464,7 +464,8 @@ const photoName = (r, k = '') => `tattletale-${r.plate || 'car'}-${String(r.obse
 let lastShot = null, pendingSent = null;
 // the fix behind here.place, as the send gate sees it
 const liveFix = () => here.placeAt ? { ...here.placeAt, source: 'current' } : null;
-// A text already opened in the last 30 minutes for this plate, or for a plate one character off it from within 40 m
+// A text already opened in the last 30 minutes for this plate, or for a plate a misread away from it (one or two
+// characters added, dropped or changed) from within 40 m, or from the same street when either has no GPS
 // (TTReport.sentBefore): the same car tapped twice, or misread the second time. It never goes out in one tap again;
 // the check screen says when the first one was opened. -> { prev, near } or null
 const sentBefore = r => TTReport.sentBefore(store.all(), r, Date.now());
@@ -802,7 +803,7 @@ function checksFor(r) {
   if (r.street && r.locSource && r.locSource !== 'signs' && !r.locEdited) for (const w of gateOf(r).warn) out.push(['warn', w]);
   const dup = sentBefore(r), prev = dup?.prev, ago = prev && fmtMins((Date.now() - Date.parse(prev.sentAt || prev.createdAt)) / 60e3);
   if (dup && !dup.near) out.push(['warn', `A text about ${r.plate} was opened ${ago} ago${prev.street ? ` (${where(prev)})` : ''}. Send again only if this is a new complaint.`]);
-  if (dup?.near) out.push(['warn', `A text about ${prev.plate} was opened ${ago} ago within ${TTReport.DUP_NEAR_M} m of here${prev.street ? ` (${where(prev)})` : ''}. This plate, ${r.plate}, is one character different: the same car read wrong once, or another car? Send only if it is another car.`]);
+  if (dup?.near) out.push(['warn', `A text about ${prev.plate} was opened ${ago} ago ${dup.by === 'street' ? 'on this street' : `within ${TTReport.DUP_NEAR_M} m of here`}${prev.street ? ` (${where(prev)})` : ''}. This plate, ${r.plate}, is ${TTReport.offWords(dup.edits)} different: the same car read wrong once, or another car? Send only if it is another car.`]);
   out.push(r.photoKept ? ['ok', 'Full-size photo saved on this phone (Save photo in My reports).'] : ['warn', 'Photo not saved on this phone, so the text says "Photo not kept."']);
   if (r.timeSource) out.push(r.timeSource === 'photo' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (from the photo)`] : r.timeSource === 'camera' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (just now, with the phone's camera)`] : ['warn', `No capture time in this photo; using ${fmtWhen(r.observedAt)}. Fix it below if that's wrong.`]);
   out.push(...aiLines(r));
@@ -824,7 +825,7 @@ function stopLine(r) {
   else if (r.locSource && !r.locEdited) why.push(...gateOf(r).warn);
   const dup = sentBefore(r);
   if (dup && !dup.near) why.push(`A text about ${r.plate} was already opened: send again only for a new complaint.`);
-  else if (dup) why.push(`${r.plate} is one character off ${dup.prev.plate}, texted ${fmtMins((Date.now() - Date.parse(dup.prev.sentAt || dup.prev.createdAt)) / 60e3)} ago within ${TTReport.DUP_NEAR_M} m: the same car? Send only if it is another car.`);
+  else if (dup) why.push(`${r.plate} is ${TTReport.offWords(dup.edits)} off ${dup.prev.plate}, texted ${fmtMins((Date.now() - Date.parse(dup.prev.sentAt || dup.prev.createdAt)) / 60e3)} ago ${dup.by === 'street' ? 'on this street' : `within ${TTReport.DUP_NEAR_M} m`}: the same car? Send only if it is another car.`);
   if (r.timeSource === 'file') why.push('The photo has no time in it: check "Seen at".');
   if (r._late) why.push('Messages did not open from that tap: tap Text 311.');
   if (!why.length && settings.review) why.push('"Let me check before texting" is on.');

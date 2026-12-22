@@ -138,26 +138,51 @@
     return d.length >= 6 ? d : '';
   }
   // ---------- the same car tapped twice ----------
-  // A text opened in the last 30 minutes for this plate, or for a plate of the same length one character off it from
-  // within 40 m of this report (both with GPS): the same car, or the same car misread. It never goes out in one tap
-  // again; the check screen says so, and Text 311 stays there (two cars' plates can be one character apart).
-  // list: the saved reports; r: the report being made; now: ms. -> { prev, near } (near: one character off) or null.
+  // A text opened in the last 30 minutes for this plate, or for a plate near it (nearPlate: the same plate misread)
+  // from within 40 m of this report (both with GPS), or, when either has no GPS, on the same street in the same
+  // borough: the same car, or the same car misread. It never goes out in one tap again; the check screen says so, and
+  // Text 311 stays there (two cars' plates can be that close).
+  // list: the saved reports; r: the report being made; now: ms.
+  // -> { prev, near, edits, by } or null (near: not the same plate; edits: how many characters apart; by: 'gps' | 'street')
   const DUP_MS = 30 * 60e3, DUP_NEAR_M = 40;
-  function oneCharOff(a, b) {
+  // characters to add, drop or change to turn a into b (Levenshtein)
+  function plateEdits(a, b) {
     a = String(a || ''); b = String(b || '');
-    if (!a || a === b || a.length !== b.length) return false;
-    let d = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && ++d > 1) return false;
-    return true;
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[b.length];
   }
+  // A misread of the same plate: at most two characters added, dropped or changed when the shorter plate has 6 or
+  // more (a NY plate has 7: a look-alike pair such as 0/D or 8/B, or a character lost at the plate's edge, often comes
+  // with a second slip), at most one on a shorter plate (two would be a third of it). Two different cars this close
+  // within 40 m and 30 minutes are rare, and a false catch costs only a stop on the check screen.
+  const nearLimit = (a, b) => (Math.min(String(a || '').length, String(b || '').length) >= 6 ? 2 : 1);
+  function nearPlate(a, b) {
+    a = String(a || ''); b = String(b || '');
+    if (!a || !b || a === b) return 0;
+    const d = plateEdits(a, b);
+    return d <= nearLimit(a, b) ? d : 0;
+  }
+  const oneCharOff = (a, b) => nearPlate(a, b) === 1;
+  const offWords = n => (n === 1 ? 'one character' : `${n === 2 ? 'two' : n} characters`);
   const hasFix = x => x && x.lat != null && x.lon != null && x.lat !== '' && x.lon !== '' && Number.isFinite(+x.lat) && Number.isFinite(+x.lon);
+  const streetKey = x => String((x && x.street) || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  const sameStreet = (a, b) => !!streetKey(a) && streetKey(a) === streetKey(b) && (!a.borough || !b.borough || String(a.borough).toUpperCase() === String(b.borough).toUpperCase());
   function sentBefore(list, r, now) {
     if (!r || !r.plate) return null;
     const recent = (list || []).filter(x => x && x.id !== r.id && isTracked(x) && now - Date.parse(x.sentAt || x.createdAt) < DUP_MS);
     const same = recent.find(x => x.plate === r.plate);
-    if (same) return { prev: same, near: false };
-    if (!hasFix(r)) return null;
-    const near = recent.find(x => oneCharOff(x.plate, r.plate) && hasFix(x) && metersBetween({ lat: +r.lat, lon: +r.lon }, { lat: +x.lat, lon: +x.lon }) <= DUP_NEAR_M);
-    return near ? { prev: near, near: true } : null;
+    if (same) return { prev: same, near: false, edits: 0, by: '' };
+    for (const x of recent) {
+      const edits = nearPlate(x.plate, r.plate); if (!edits) continue;
+      if (hasFix(r) && hasFix(x)) { if (metersBetween({ lat: +r.lat, lon: +r.lon }, { lat: +x.lat, lon: +x.lon }) <= DUP_NEAR_M) return { prev: x, near: true, edits, by: 'gps' }; }
+      else if (sameStreet(r, x)) return { prev: x, near: true, edits, by: 'street' };
+    }
+    return null;
   }
   function confirmSent(r) { if (r.status === 'opened') r.status = r.channel === 'web' ? 'web' : 'texted'; r.confirmedAt = r.confirmedAt || new Date().toISOString(); return r; }
   // reports saved by the old app: "texted" meant Messages opened, so only a pasted SR number proves a send
@@ -342,7 +367,7 @@
   }
 
   const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, SECS_SQL, STATION_M, atStations, stationsNear, statsScope, statsUrl, timingUrl, parseStats, parseTiming, pctText, timingSentences, outcomeSentence, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
-    where, streetName, weakPlace, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, readAfterShot, isSent, isTracked, DUP_MS, DUP_NEAR_M, oneCharOff, sentBefore, srDigits, confirmSent, migrateReport,
+    where, streetName, weakPlace, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, readAfterShot, isSent, isTracked, DUP_MS, DUP_NEAR_M, oneCharOff, plateEdits, nearPlate, offWords, sentBefore, srDigits, confirmSent, migrateReport,
     bucket, NO_CRIME, CORRECTED, OLD_LABELS, labelOf, srQueryUrl, nearestQueryUrl, cityRecord, pickNearest, cityMismatch, toCSV, CSV_COLS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTReport = api;
