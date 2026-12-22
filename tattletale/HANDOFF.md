@@ -54,8 +54,8 @@ file's history. Nothing personal in here.
 
 ## Tests (2026-12-22, a Windows laptop, Node 24, Chromium via Playwright 1.64; `BURN-2026-12-22.md` has the last counts)
 - Setup: `cd tools/tests && npm install && npm install --no-save playwright@1.64 && npx playwright install chromium`.
-- `node --test` there: **238 of 238** at 040013a (2 s). From `tattletale/`, browser suites run tonight:
-  `followup.playwright.mjs` 81 of 82 at 040013a (the cover-gate step fails at 375 px wide);
+- `node --test` there: **238 of 238** at 1041c59 (2 s). From `tattletale/`, browser suites run tonight:
+  `followup.playwright.mjs` 82 of 82 at 1041c59 (at 040013a one step failed, a fault in the test);
   `phonecheck.playwright.mjs` 8 of 8; `update.playwright.mjs` 16 of 16 (the update from the live release keeps
   every saved report, photo and setting; fixture-proven, `tt-v14` and `tt-v15` to `tt-v16`; run while code was still
   changing); `flow.playwright.mjs` 45 of 45 at 2c9ee4e (a run before it had 8 failures from a two-character repeat

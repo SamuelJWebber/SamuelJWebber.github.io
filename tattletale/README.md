@@ -151,14 +151,14 @@ npm ci
 node --test
 ```
 
-That is the unit suite: **238 of 238 pass** (run 2026-12-22 at commit 040013a, Node 24 on Windows). It covers the rules for what a report says and when one tap is allowed, the reader's restart, the store, the photo queue, the copy out and in, the bad reads, the follow-up and the record, the covers, the files kept for offline use, the preview server, Check this phone's verdicts, and the benchmark's scoring. A job in `.github/workflows/tests.yml` runs it on every push and pull request (added 2026-12-22 on Node 22; not yet seen to run on GitHub).
+That is the unit suite: **238 of 238 pass** (run 2026-12-22 at commit 1041c59, Node 24 on Windows). It covers the rules for what a report says and when one tap is allowed, the reader's restart, the store, the photo queue, the copy out and in, the bad reads, the follow-up and the record, the covers, the files kept for offline use, the preview server, Check this phone's verdicts, and the benchmark's scoring. A job in `.github/workflows/tests.yml` runs it on every push and pull request (added 2026-12-22 on Node 22; not yet seen to run on GitHub).
 
 The browser suites run in headless Chromium, from this folder, with made-up data only (invented `TST` plates, drawn images, hand-written city rows) and every outside request aborted. They need Playwright (`npm install --no-save playwright@1.64` in `tools/tests`, then `npx playwright install chromium`) and are not run on GitHub.
 
 | Suite | What it walks | Last count |
 | --- | --- | --- |
 | `node tools/tests/flow.playwright.mjs` | One tap, the gate, the camera, the plate models, the dim-light burst, Anti-blur, Phone camera, first visit and offline, bad reads, migration, the queue, the copy and storage | 45 of 45 (2026-12-22, at 2c9ee4e, after tonight's one-tap commits; a run before that commit had 8 failures from a two-character repeat rule, since cut to one character) |
-| `node tools/tests/followup.playwright.mjs` | Every state of After 311 at 375 and 412 px wide, its records checked pixel by pixel | 81 of 82 (2026-12-22, at 040013a: the cover-gate step fails at 375 px wide) |
+| `node tools/tests/followup.playwright.mjs` | Every state of After 311 at 375 and 412 px wide, its records checked pixel by pixel | 82 of 82 (2026-12-22, at 1041c59; at 040013a one step failed at 375 px wide, a fault in the test's own step, fixed there) |
 | `node tools/tests/update.playwright.mjs` | The update a phone makes from the live release (`tt-v14`) to this copy: it keeps every saved report, photo and setting; a download that fails half-way; two tabs; going back; a full phone | 16 of 16 (2026-12-22, run while code was still changing; not rerun at the final commit) |
 | `node tools/tests/phonecheck.playwright.mjs` | Check this phone, every check, in Chromium posing as an Android phone | 8 of 8 with Chromium's fake camera and 8 of 8 with no camera (2026-12-22, at 86734f2) |
 | `node tools/tests/rider.playwright.mjs --size 375x812 --out <folder>` | The rider's walk, every screen photographed, taps and seconds counted. The pictures in this README come from it | 52 screens, no errors (2026-12-22, before tonight's fixes; not rerun) |
