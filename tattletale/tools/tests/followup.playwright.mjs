@@ -120,6 +120,14 @@ function seedSet() {
   // saved by the live release tt-v14: matched by number, an old re-check with no accuracy, no "seen", no clock
   const b14 = base('fuV14', 14, 30, { acc: null, outcome: 'Gone when police came' }), c14 = rowFor(b14, { key: '61230014', closed: T0 - 29.4 * H });
   S.V14 = { ...b14, city: { key: '61230014', match: 'sr', created: c14.created_date.slice(0, 19), closed: c14.closed_date.slice(0, 19), result: 'Gone when police came', precinct: 'Precinct 5', complaintType: 'Illegal Parking', descriptor: 'Blocked Bike Lane', address: '520 BROADWAY', cross1: 'SPRING STREET', cross2: 'BROOME STREET', lat: b14.lat, lon: b14.lon }, cityCheckedAt: iso(T0 - 5 * H), rechecks: [{ at: iso(T0 - 29.1 * H), lat: b14.lat + 0.00003, lon: b14.lon, plate: 'TST1234', thumb: '*', photo: '' }] };
+  // two reports from one spot within minutes, both of the city's rows published: each was offered both rows
+  const t1 = base('fuT1', 17, 26), t2 = base('fuT2', 17, 25.9, { plate: 'TST5678' });
+  const tRows = [rowFor(t1, { key: '61230031' }), rowFor(t1, { key: '61230032', created: Date.parse(t1.sentAt) + 12 * M })];
+  S.T1 = looked(t1, tRows); S.T2 = looked(t2, tRows);
+  // Messages opened 30 hours ago and never confirmed; the only row the city has here was logged 2 hours ago
+  S.LT = base('fuLT', 18, 30, { status: 'opened', ref: '' }); cityRows.set(S.LT.lat.toFixed(5), [cityRow({ key: '61230041', created: T0 - 2 * H, lat: S.LT.lat + 0.00002, lon: S.LT.lon })]);
+  // a busy spot: the city answered with 50 rows, the most the app asks for
+  const cp = base('fuCP', 19, 26); S.CP = looked(cp, Array.from({ length: 50 }, (_, i) => rowFor(cp, { key: String(61240000 + i), created: Date.parse(cp.sentAt) + (i + 1) * M })));
   // the main story, at the spot the phone is at: sent 70 minutes ago, its photo kept
   S.M = { ...base('fuM', 0, 70 / 60), _photo: { plate: 'TST1234' } };
   return S;
@@ -261,6 +269,10 @@ try {
       await openReport(page, 'fuL1'); const t = await panelText(page, 'fuL1');
       assert.equal(await stateOf(page, 'fuL1'), 'open');
       assert.match(t, /Possible match, not confirmed: city row 61230001 is the only illegal-parking complaint the city logged within 150 m in that time, 3 minutes after you sent it, \d m away\./);
+      // a match by time and place is a warning, never a tick, and says whose it may be
+      assert.match(t, /so it cannot be certain\. It may be someone else's complaint about the same place\./);
+      assert.equal(await page.locator('[data-fu-panel="fuL1"] ul.checks li.ok:has-text("Possible match")').count(), 0); assert.equal(await page.locator('[data-fu-panel="fuL1"] ul.checks li.warn:has-text("Possible match")').count(), 1);
+      assert.ok(cityAsked.some(u => /within_circle\(location,40\.72460,/.test(u) && /\$order=created_date&\$limit=50/.test(u)), '50 rows asked for, earliest first');
       assert.doesNotMatch(t, /officer (came|did not come)/i);
       assert.equal(await page.locator(`${card('fuL1')} a.btn:has-text("Check status on 311")`).getAttribute('href'), 'https://portal.311.nyc.gov/check-status/', 'a 311 number: its status can be checked');
       await shot(page, 'lookup-one', card('fuL1'));
@@ -290,7 +302,7 @@ try {
     });
     await step('look-up, no candidate: not in the city\'s data yet, and when the app looks again', async () => {
       await openReport(page, 'fuL3'); assert.equal(await stateOf(page, 'fuL3'), 'not-yet');
-      assert.match(await panelText(page, 'fuL3'), /Not in the city's data when looked at .+\. It is published once a day, about a day behind: the app looks again after /);
+      assert.match(await panelText(page, 'fuL3'), /Not in the city's data when looked at .+\. The data is refreshed once a day and runs about a day behind \(how far behind has not been measured\): the app looks again after /);
       await shot(page, 'lookup-none', card('fuL3'));
     });
     await step('a rider who never got a 311 number: never told to compare with one, and can still pick', async () => {
@@ -304,10 +316,12 @@ try {
       await page.click('[data-fu="pick"][data-id="fuNR"][data-key="61230016"]'); await page.waitForFunction(() => store.get('fuNR').city && store.get('fuNR').city.match === 'rider');
       await openReport(page, 'fuNR'); assert.match(await panelText(page, 'fuNR'), /City row 61230016: you said this is yours\./);
     });
-    await step('the wait before 20 hours: the city cannot have it yet', async () => {
+    await step('the wait before 20 hours: the app says when it first looks, and gives no delay as a fact', async () => {
       await openReport(page, 'fuW'); assert.equal(await stateOf(page, 'fuW'), 'wait-city');
       const t = await panelText(page, 'fuW');
-      assert.match(t, /Sent 3 hours ago\. The city publishes complaints once a day, about a day behind, so it cannot be there before \w{3} \w{3} \d+, \d+:\d\d [AP]M\. Open My reports after that and the app looks it up\./);
+      assert.match(t, /Waiting for the city's data/);
+      assert.match(t, /Sent 3 hours ago\. The city's data is refreshed once a day and runs about a day behind; how long a complaint takes to appear in it has not been measured\. The app first looks after \w{3} \w{3} \d+, \d+:\d\d [AP]M: open My reports after that and it looks it up\./);
+      assert.doesNotMatch(t, /cannot be there|publishes complaints/);
       assert.equal(await page.locator('[data-fu="check"][data-id="fuW"]').count(), 0, 'no look-up before the city can have it');
       assert.match(t, /The city's data shows NYPD's closing about a day later\. A photo, or "It's gone", from this spot now counts if it turns out to be after the closing and within 3 hours of it; one before the closing makes no record by itself\. Of NYPD's closings with no ticket, 35% were entered within an hour of 311 logging the complaint, 57% within 2 hours and 69% within 3 \(complaints logged December 2025 to November 2026\)\./);
       // the look buttons come straight after the sentences, before anything else
@@ -331,6 +345,44 @@ try {
       assert.equal(await page.locator('[data-open="fuN"] [data-fu-chip="not-found"]').innerText(), "Not found in the city's data");
       assert.ok(await page.locator('[data-open="fuN"] [data-fu-chip="not-found"]').count(), 'the chip in the list says so too');
       await shot(page, 'not-found', card('fuN'));
+    });
+    await step('a city row picked for one report is shown as taken on the other, not offered again, and can be moved there', async () => {
+      await openReport(page, 'fuT1'); assert.equal(await stateOf(page, 'fuT1'), 'ambiguous');
+      await page.click('[data-fu="pick"][data-id="fuT1"][data-key="61230031"]'); await page.waitForFunction(() => store.get('fuT1').city && store.get('fuT1').city.match === 'rider');
+      await openReport(page, 'fuT2'); assert.equal(await stateOf(page, 'fuT2'), 'ambiguous');
+      assert.match(await panelText(page, 'fuT2'), /City row 61230031 is already picked for your report of .+, TST1234: it is shown as taken, not as a choice\. Move it here only if it is this report's and not that one's\./);
+      assert.equal(await page.locator('[data-fu="pick"][data-id="fuT2"][data-key="61230031"]').count(), 0, 'no "This one is mine" on a taken row');
+      assert.match(await page.locator('[data-fu-panel="fuT2"] [data-fu-taken="61230031"]').innerText(), /Taken: you picked it for your report of .+, TST1234\./);
+      assert.equal(await page.locator('[data-fu="pick"][data-id="fuT2"][data-key="61230032"]').count(), 1, 'the free row is still a choice');
+      // the rule itself refuses it, whatever the screen offers
+      assert.equal(await page.evaluate(() => TTFollow.choose(JSON.parse(JSON.stringify(store.get('fuT2'))), '61230031', store.all())), false);
+      await shot(page, 'taken', card('fuT2'));
+      await page.click('[data-fu="move"][data-id="fuT2"][data-key="61230031"]');
+      await page.waitForFunction(() => store.get('fuT2').city && store.get('fuT2').city.match === 'rider' && !store.get('fuT1').city);
+      assert.equal(await page.evaluate(() => store.get('fuT2').city.key), '61230031'); assert.equal(await page.evaluate(() => store.get('fuT1').outcome), 'Waiting');
+      await openReport(page, 'fuT1'); assert.equal(await stateOf(page, 'fuT1'), 'ambiguous');
+      assert.equal(await page.locator('[data-fu-panel="fuT1"] [data-fu-taken="61230031"]').count(), 1, 'and now it is taken on the first report');
+    });
+    await step('filed late: "I sent it" 30 hours after Messages was opened moves the search, and the row is a plain possible match', async () => {
+      await openReport(page, 'fuLT'); assert.equal(await stateOf(page, 'fuLT'), 'unconfirmed');
+      const n = cityAsked.length;
+      await page.click(`${card('fuLT')} [data-log="sent"][data-id="fuLT"]`);
+      await page.waitForFunction(() => ((store.get('fuLT').follow || {}).checks || []).length === 1, null, { timeout: 20000 });
+      const got = await page.evaluate(() => ({ said: store.get('fuLT').follow.saidSentAt, sent: store.get('fuLT').sentAt }));
+      assert.ok(Math.abs(Date.parse(got.said) - Date.now()) < 2 * M, 'the time the rider said it was sent is kept'); assert.equal(got.sent, S.LT.sentAt, 'the opening time does not move');
+      const u = cityAsked.slice(n).find(x => x.includes(`within_circle(location,${S.LT.lat.toFixed(5)},`)); assert.ok(u, 'the app looked it up by itself');
+      const m = u.match(/created_date between '([^']+)' and '([^']+)'/);
+      assert.equal(m[1], ny(Date.parse(S.LT.sentAt) - 15 * M).slice(0, 19), 'from 15 minutes before the text was opened');
+      assert.equal(m[2], ny(Date.parse(got.said) + 6 * H).slice(0, 19), 'to 6 hours after the rider said it was sent');
+      await openReport(page, 'fuLT'); assert.equal(await stateOf(page, 'fuLT'), 'open');
+      assert.match(await panelText(page, 'fuLT'), /Possible match, not confirmed: city row 61230041, the only illegal-parking complaint within 150 m in that time, logged 28 hours after you opened the text to 311, \d m away\. It may be someone else's complaint about the same place\./);
+      await shot(page, 'filed-late', card('fuLT'));
+    });
+    await step('a busy spot: the search was cut off at 50 rows, 20 are listed, and the panel says so', async () => {
+      await openReport(page, 'fuCP'); assert.equal(await stateOf(page, 'fuCP'), 'ambiguous');
+      assert.match(await panelText(page, 'fuCP'), /The city returned 50 complaints for this spot, the most the app asks for in one look: there are more complaints at this spot than the app looked at, and yours may be one it did not see\./);
+      assert.equal(await page.locator('[data-fu-panel="fuCP"] .fu-cand').count(), 20);
+      await shot(page, 'cut-off', card('fuCP'));
     });
     await step('logged but open: when 311 logged it, and what a photo now would show', async () => {
       await openReport(page, 'fuO'); assert.equal(await stateOf(page, 'fuO'), 'open');
