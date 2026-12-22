@@ -10,9 +10,9 @@
 
 | | Proof level (2026-12-22) |
 | --- | --- |
-| Tap, plate, block, text opened, report saved | Fixture-proven: 210 unit tests and four browser suites, all on made-up data |
+| Tap, plate, block, text opened, report saved | Fixture-proven: 236 unit tests and five browser suites, all on made-up data |
 | Finding a complaint in the city's data by time and place | Seen live once (2026-12-15, 4 requests), with a made-up report placed at a real public row. No real rider report has been matched |
-| Covering plates and faces on a shared record | Seen on the data, on a laptop: 2 of 69 faces left visible on a fresh photo set; 3 of 69 on a fourth, held-out set of people behind glass and in cars; across all four sets 5 of the 21 faces behind glass left visible, against 2 of 307 others |
+| Covering plates and faces on a shared record | Seen on the data, on a laptop: 67 of 67 plates covered on daylight test photos (49 of them one series); 2 of 69 faces left visible on a fresh photo set, 3 of 69 on a fourth, held-out set of people behind glass and in cars; across all four sets 5 of the 21 faces behind glass left visible, against 2 of 307 others |
 | A real phone, a real text to 311, night, rain, real New York plates | Unverified |
 
 The app has no server, no account and no API key. It is a static site with no build step: this folder is its source.
@@ -26,7 +26,7 @@ The app has no server, no account and no API key. It is a static site with no bu
 | 3. Tap what the car is doing | The app takes a short burst and keeps the sharpest frame. If the plate is sure and the place is sure, Messages opens with the text to 311-692 filled in. If not, a check screen opens and its first line says why. The photo is saved on the phone with the plate, block and New York time printed in a strip underneath. | Nothing yet. |
 | 4. Press Send in Messages | The rider sends. The app sends nothing by itself, ever. | The text, through the phone's own messaging: five lines (below). The photo is not attached. |
 | 5. Come back to the app | A bar asks "I sent it" and takes the 311 number when it arrives. A report reads "opened" until then. Stats count only confirmed sends. | Nothing. |
-| 6. Later: After 311, in My reports | The app asks the city's public 311 data for illegal-parking complaints within 150 m of the spot, from 15 minutes before the text was opened to 6 hours after the later of that and the time the rider said it was sent. One row is a "possible match" until the rider picks it as theirs. The city's closing words are shown word for word. | A query to NYC Open Data that holds a point and a time window. No plate, no photo. |
+| 6. Later: After 311, in My reports | The app asks the city's public 311 data for illegal-parking complaints within 150 m of the spot, from 15 minutes before the text or website was opened to 6 hours after it, or after "I sent it" when that tap came within 12 hours of the opening. One row is a "possible match" until the rider picks it as theirs. The city's closing words are shown word for word. | A query to NYC Open Data that holds a point and a time window. No plate, no photo. |
 | 7. Closed, and the car is still there | When NYPD closes a complaint with no ticket, a second photo from the same spot within 3 hours of the closing is the test. The phone then makes one picture, the record: the city's row and words, and both photos with plates and faces covered. | Nothing, until the rider looks at both pictures, ticks that they did, and shares the record. |
 
 The text, for a made-up car:
@@ -45,9 +45,12 @@ Please file this with NYPD. I have a photo.
 
 One tap opens the text only when the plate is sure and the place is sure. Anything less stops on the check screen, where the text can still be opened.
 
-- **The plate is sure** when all of these hold: two readers read the same characters; the weakest character is at least 80% likely; the format is a known one; the plate is at least 90 px wide in the frame (smaller, and the app says to zoom in or step closer); a second frame read the same plate; no other plate of similar size is in view; and the same plate is read again from a frame captured after the photo was taken. The last rule is there because a read stays on screen for up to 3 seconds, so without it the plate of the car before could go out with the next car's photo. The tap waits up to 1.8 seconds for that read.
+- **The plate is sure** when all of these hold: two readers read the same characters; the weakest character is at least 80% likely; the format is a known one; the plate is at least 90 px wide in the frame (smaller, and the app says to zoom in or step closer); a second frame read the same plate; no other plate of similar size is in view; and the same plate is read again from a frame captured after the photo was taken. The last rule is there because a read stays on screen for up to 3 seconds, so without it the plate of the car before could go out with the next car's photo. The tap waits up to 1.8 seconds for that read. These times are taken on the phone's steady clock, so a change of the phone's clock cannot make an old read count.
+- **"Read again" does not check the characters.** It checks that the reader still sees the same plate. A misread that repeats in every frame (TST1284 for TST1234) passes every rule and goes out in one tap; the text shows the plate before you press Send.
+- **Chosen photos** (from "Choose photos" or the share menu) go out in one tap on a single still read that is sure on its own: two readers agree, 80%, a known format, at least 90 px, no other plate. There is no second frame and no read after the photo, because the photo is the frame that was read.
+- **The reader is running.** If the plate reader dies or does not answer (10 seconds for a camera read, 60 for others), it is restarted once; if it fails again it stops, the camera says "The plate reader stopped. Reload the app.", and no tap opens a text by itself.
 - **The place is sure** when the GPS fix is within 25 m, at most 15 seconds old, and within 40 m of a mapped street.
-- **No repeats.** The same plate never goes out twice in one tap within 30 minutes. Neither does a plate one character off it from the same spot (within 40 m).
+- **No repeats.** The same plate never goes out twice in one tap within 30 minutes. Neither does a plate a misread away from it (at most 2 characters added, dropped or changed on a plate of 6 or more, 1 on a shorter one) from within 40 m, or, when either report has no GPS, from the same street in the same borough. Those stop on the check screen, where Text 311 still works.
 
 ### The camera
 
@@ -68,16 +71,16 @@ One tap opens the text only when the plate is sure and the place is sure. Anythi
 
 ![An After 311 panel: a possible match, not confirmed](docs/img/after-311.png)
 
-- A 311 number is not the key of the city's open data. So the app finds the city's row by time and place only: any illegal-parking complaint within 150 m, logged from 15 minutes before the text or the website was opened to 6 hours after the later of that and the time the rider said it was sent. Nothing made from a row the rider has not picked is graded better than "fair". A pick can be taken back.
+- A 311 number is not the key of the city's open data. So the app finds the city's row by time and place only: any illegal-parking complaint within 150 m, logged from 15 minutes before the text or website was opened to 6 hours after it, or after "I sent it" when that tap came within 12 hours of the opening. A later tap does not move the search, and the panel says so. Nothing made from a row the rider has not picked is graded better than "fair". A pick can be taken back.
 - Rows outside the time and distance are dropped on the phone too, whatever the city's server returns.
-- The city's table is refreshed once a day and runs about a day behind. How long a complaint takes to appear in it was seen once (2026-12-09: the newest row was 20 to 44 hours old) and is not measured. The app looks when you open My reports from 20 hours after the send. Looked for on two different days, the last at least 72 hours after the later of the two times the app knows, with nothing there, it says "Not found in the city's data". It never says 311 did not publish it: the app does not know that.
+- The city's table is refreshed once a day (the dataset says "Daily"). How long a complaint takes to appear in it was seen once (2026-12-09: the newest row was 20 to 44 hours old), not measured. The app looks when you open My reports from 20 hours after the send. Looked for on two different days, the last at least 72 hours after the later of the two times the app knows, with nothing there, it says "Not found in the city's data". It never says 311 did not publish it: the app does not know that.
 - The city's closing words ("observed no criminal violation upon their arrival", "police action was not necessary", "the condition was corrected without the need to issue a summons") never say the car had gone, and the app does not say so for them.
 - "311 told me it's closed" takes the time and the kind of closing from 311's message as you enter them, as a draft until the city's row arrives. Nothing is filled in for you.
-- A city row is one complaint. A row picked for one report is shown as taken on another report, with "Move it to this report", and one closing is counted once.
+- A city row is one complaint. A row picked for one report is shown as taken on the others and can be moved ("Move it to this report"). One closing is counted once, and "Save my records as a file" writes one city row once.
 - Every match by time and place says "It may be someone else's complaint about the same place". A possible match is called strong only when it is the only row found, the search was not cut off, the row is within 60 m, it was logged after the text was opened and within 30 minutes of the later of the two times the app knows, and those two times are within an hour of each other.
-- The app knows two times: when the text or the website was opened, and when the rider said it was sent ("I sent it", or a pasted 311 number). It does not know when 311 received it.
-- The query asks for at most 50 rows, earliest first, and keeps the 20 nearest in time and place. When the search was cut off, the panel says so.
-- Known limits: a stranger's complaint logged at the same spot within 30 minutes after the text was opened still reads as a strong possible match. With a very late "I sent it" and more than 50 rows at the spot, the latest rows are the ones dropped.
+- The app knows two times: when the text or the website was opened, and when the rider said it was sent ("I sent it", or a 311 number pasted on a report still marked opened). The second counts only when it is within 12 hours after the first. It does not know when 311 received it.
+- The query asks for 50 rows, earliest first, and lists the 20 nearest in time and place. A cut-off search says there may be more.
+- Known limits: a stranger's row logged within 30 minutes after the opening still reads as a strong possible match. At a busy spot a late sender's own row can fall beyond the 50. A city row logged in the repeated hour when daylight time ends (1:00 to 1:59 AM) is read as the first of the two hours, so the rider's own row can be dropped from the candidates. One hour a year; not fixed.
 
 ## What stays on the phone
 
@@ -91,8 +94,8 @@ One tap opens the text only when the plate is sure and the place is sure. Anythi
 
 The record is one picture: the city's row key and closing words, both photos, a strength grade with its reasons, and what it shows, rests on and does not show.
 
-- Every plate and face the app finds is covered. The reported plate is also covered at the box where the app's own reader read it, and anywhere you cover by hand.
-- A photo in which the app cannot check that the reported car's plate is covered is left out, until you cover the plate yourself or tap "No plate shows in this photo". The record says which you did. If the detectors cannot load, no photo goes in.
+- Every plate and face the app finds is covered. The reported plate is also covered at the box where the app's own reader read it (a box under 8 by 4 px, or one that is no box, does not count as a cover), and anywhere you cover by hand.
+- A photo in which the app cannot check that the reported car's plate is covered is left out, until you draw a cover at least plate-sized (2% by 1% of the photo's width) or tap "No plate shows in this photo". The record says which you did. If the detectors cannot load, no photo goes in.
 - Boxes of a size no face or plate can have are dropped, so a false one does not black out a whole picture.
 - The record cannot be shared until you have ticked that you looked at both pictures, which open at full size.
 
@@ -100,17 +103,17 @@ The record is one picture: the city's row key and closing words, both photos, a 
 
 *Made-up pictures: a drawn car, and a crop of a 500-year-old painting standing in for a face.*
 
-**The app misses some faces, and often misses a face behind glass.** Measured on a laptop, on public street photos, with the covers as they are now (`tools/bench/HIDING-RESULTS.md`; seen on the data, one rater who built none of it):
+**The app misses some faces, and sometimes misses a face behind glass.** Measured on a laptop, on public street photos, with the covers as they are now (`tools/bench/HIDING-RESULTS.md`; seen on the data, raters who built none of it):
 
 | Measurement | Left visible |
 | --- | --- |
-| Plates, 67 held-out photos (daylight, the plate the main subject, photos the detector was chosen on) | 0 of 67 (95% range: up to about 1 in 20 missed) |
-| Faces, a fresh set of 30 photos | 2 of 69 (95% range 0.8 to 10%), both in shadow behind glass: a driver behind a windshield, a driver behind a side window |
-| Faces behind a windshield or a window, the first three sets | 4 of 8 |
-| All other faces, all three sets (the first two sets were used to tune the covers) | 0 of 251 |
-| Fourth measurement, 35 held-out photos of people behind glass (2026-12-22; seen on the data, scored once) | 3 of 69 faces left visible (95% 1.5% to 12.0%); behind glass 1 of 13; in the reported car 1 of 25. A lower face floor inside a car's glass, chosen on other photos before this run, left the same three visible, so it was not shipped. Across all sets, 5 of 21 faces behind glass have stayed visible, against 2 of 307 others. `tools/bench/HIDING-RESULTS.md` |
+| Plates, 67 held-out photos (daylight, the plate the main subject, photos the detector was chosen on; 49 of the 67 photos are one series) | 0 of 67 (95% range: up to about 1 in 20 missed). Not a figure for photos let in by "No plate shows" or a rider's own cover |
+| Faces, a fresh set of 30 photos (third measurement) | 2 of 69 (95% range 0.8 to 10%), both in shadow behind glass: a driver behind a windshield, a driver behind a side window |
+| Fourth measurement, 35 held-out photos of people behind glass and in cars (2026-12-22, scored once) | 3 of 69 (95% 1.5% to 12.0%); behind glass 1 of 13; in the reported car 1 of 25. A lower face floor inside a car's glass, chosen on other photos beforehand, left the same three visible, so it was not shipped |
+| Faces behind a windshield or a window, all four sets | 5 of 21 (4 of 8 in the first three sets, 1 of 13 in the fourth) |
+| All other faces, all four sets (the first two sets were used to tune the covers) | 2 of 307 (0 of 251, then 2 of 56) |
 
-A driver sitting in the reported car is exactly the case the covers miss. So the record screen leads with it: look at the car's windshield and windows, and cover any face you see. The 69 faces come from 14 photos, so the true range is wider than the one printed. Nothing was measured in the dark, in rain or on a phone. Covering two photos takes 11 to 14 seconds on a laptop, and longer on a phone.
+A driver behind the reported car's windshield is the app's own scene, so the record screen leads with it: look at the car's windshield and windows, and cover any face you see. The faces in each set come from few photos (the fourth set's 69 from 24), so the true range is wider than the one printed. Nothing was measured in the dark, in rain or on a phone. Covering two photos takes 11 to 14 seconds on a laptop, and longer on a phone.
 
 ### Copies and exports
 
@@ -132,9 +135,13 @@ A closing time is when a result was entered. Nothing in the study says an office
 
 ## How to try it
 
-- **Live:** <https://samueljwebber.github.io/tattletale/> on a phone, in Chrome on Android. iOS Safari was never run. The camera and GPS need HTTPS. As of 2026-12-22 the live site is release `tt-v14`: it has the one-tap report, but not After 311 or the record, which are on an unpublished branch.
+- **Live:** <https://samueljwebber.github.io/tattletale/> on a phone, in Chrome on Android. iOS Safari was never run. The camera and GPS need HTTPS. As of 2026-12-22 the live site is release `tt-v14`: it has the one-tap report, but not After 311, the record or Check this phone, which are on an unpublished branch (release `tt-v16`).
 - **A phone preview over a cable, nothing published:** `node tools/phone-preview.mjs` serves this copy at `http://localhost:8377/tattletale/` on this computer only. With an Android phone on a USB cable and `adb reverse tcp:8377 tcp:8377`, Chrome on the phone opens the same address, camera and all. Its storage is apart from the live site's. Fixture-proven (3 tests); not tried with a phone.
 - **The first real reports:** `FIRST-REPORTS.md` is the script for them, with what would show the app is wrong.
+
+## Check this phone
+
+About > Check this phone (or the address `#check`) turns a first opening on a phone into figures: how long the plate reader takes on a drawn test plate (`TST4567`, shipped with the app) against the 1.8 s a tap waits, what the camera gives, how long covering a record's photo takes, how much storage the browser allows, whether Messages opens with a filled-in test text, and what the browser says about itself. Each check runs only when its button is pressed. Nothing is sent: the results stay on the screen until you copy them, and the copy holds figures only (no place, no photo, nothing from a report). Fixture-proven in headless Chromium posing as an Android phone; it has never run on a phone.
 
 ## Tests
 
@@ -144,16 +151,17 @@ npm ci
 node --test
 ```
 
-That is the unit suite: **210 of 210 pass** (run 2026-12-22 at commit cc04a3b, Node 24 on Windows, in a clean copy with only `npm ci`). It covers the rules for what a report says and when one tap is allowed, the store, the photo queue, the copy out and in, the bad reads, the follow-up and the record, the covers, the files kept for offline use, the preview server, and the benchmark's scoring. A job in `.github/workflows/tests.yml` runs it on every push and pull request (added 2026-12-22 on Node 22; not yet seen to run on GitHub).
+That is the unit suite: **236 of 236 pass** (run 2026-12-22 at commit 5e32d6a, Node 24 on Windows). It covers the rules for what a report says and when one tap is allowed, the reader's restart, the store, the photo queue, the copy out and in, the bad reads, the follow-up and the record, the covers, the files kept for offline use, the preview server, and the benchmark's scoring. A job in `.github/workflows/tests.yml` runs it on every push and pull request (added 2026-12-22 on Node 22; not yet seen to run on GitHub).
 
 The browser suites run in headless Chromium, from this folder, with made-up data only (invented `TST` plates, drawn images, hand-written city rows) and every outside request aborted. They need Playwright (`npm install --no-save playwright@1.64` in `tools/tests`, then `npx playwright install chromium`) and are not run on GitHub.
 
 | Suite | What it walks | Last count |
 | --- | --- | --- |
-| `node tools/tests/flow.playwright.mjs` | One tap, the gate, the camera, the plate models, the dim-light burst, Anti-blur, Phone camera, first visit and offline, bad reads, migration, the queue, the copy and storage | 45 of 45 (2026-12-22) |
-| `node tools/tests/followup.playwright.mjs` | Every state of After 311 at 375 and 412 px wide, its records checked pixel by pixel | 80 of 80 (2026-12-22) |
-| `node tools/tests/update.playwright.mjs` | The update a phone makes from the live release to this copy, with saved data compared byte for byte; a download that fails half-way; two tabs; going back; a full phone | 16 of 16 (2026-12-15; not rerun on 2026-12-22) |
-| `node tools/tests/rider.playwright.mjs --size 375x812 --out <folder>` | The rider's walk, every screen photographed, taps and seconds counted. The pictures in this README come from it | 52 screens, no errors (2026-12-22) |
+| `node tools/tests/flow.playwright.mjs` | One tap, the gate, the camera, the plate models, the dim-light burst, Anti-blur, Phone camera, first visit and offline, bad reads, migration, the queue, the copy and storage | 45 of 45 (2026-12-22, before the steady-clock and reader-restart commits; not rerun at the final commit) |
+| `node tools/tests/followup.playwright.mjs` | Every state of After 311 at 375 and 412 px wide, its records checked pixel by pixel | 82 of 82 (2026-12-22, at 5e32d6a) |
+| `node tools/tests/update.playwright.mjs` | The update a phone makes from the live release (`tt-v14`) to this copy: it keeps every saved report, photo and setting; a download that fails half-way; two tabs; going back; a full phone | 16 of 16 (2026-12-22, run while code was still changing; not rerun at the final commit) |
+| `node tools/tests/phonecheck.playwright.mjs` | Check this phone, every check, in Chromium posing as an Android phone | 8 of 8 (2026-12-22) |
+| `node tools/tests/rider.playwright.mjs --size 375x812 --out <folder>` | The rider's walk, every screen photographed, taps and seconds counted. The pictures in this README come from it | 52 screens, no errors (2026-12-22, before tonight's fixes; not rerun) |
 
 Two more are run by hand. `firstrun.playwright.mjs --mbps 5` times a first visit over a slow link and then reloads with the network off. `live-followup.playwright.mjs` lets the real After 311 screen ask NYC Open Data about one real public complaint (at most 6 requests, a plain `User-Agent`, stopping at the first 403 or 429); it was run once, on 2026-12-15: 4 requests, all answered, the row found by time and place.
 
@@ -165,12 +173,12 @@ Two more are run by hand. `firstrun.playwright.mjs --mbps 5` times a first visit
 - **No real 311 text.** Nothing was ever sent to 311 from the app. The city documents the website, its own app and the phone for parking complaints, not texts: **whether a text to 311-692 files a parking complaint at all is not known**, and the one-tap idea rests on it.
 - **It does not send for you.** NYC 311 has no public API for complaints, so the last step is the rider's: Send in Messages, or Submit on the 311 website.
 - **No real rider report has been matched to a city row.**
-- **How long a live plate read takes on a phone is not known.** If reads take much over a second, most taps will stop on the check screen (safe, but not one tap).
+- **How long a live plate read takes on a phone is not known.** If reads take much over a second, most taps will stop on the check screen (safe, but not one tap). Check this phone measures it; it has never run on a phone.
 - **Night and rain were not measured on real photos.** The night figures below come from darkened copies of daylight photos.
 - **Real New York and New Jersey plates were not measured.** The benchmark photos are mostly Californian; the New York and New Jersey figures are for drawn plates and are a ceiling.
-- **The plate reader misses** dirty, angled, distant and smeared plates. The text shows the plate before you send it.
-- **The covers miss faces behind glass** (above).
-- Fleet vans with plates one character apart, parked together, stop on the check screen.
+- **The plate reader misses** dirty, angled, distant and smeared plates, and a misread it repeats in every frame goes out in one tap. The text shows the plate before you send it.
+- **The covers sometimes miss faces behind glass** (above).
+- Two cars whose plates are a misread apart (up to 2 characters on a plate of 6 or more), texted within 30 minutes from within 40 m (or the same street, when either has no GPS): the second stops on the check screen.
 
 ## Plate reader: how the models fit
 
