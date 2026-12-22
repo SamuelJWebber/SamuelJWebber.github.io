@@ -16,3 +16,18 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m unittest discover -s tests -v
+
+  tattletale-unit:
+    # TattleTale's unit suite only (Node's own test runner, made-up data, no network).
+    # The browser suites need Playwright and stay local.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tattletale/tools/tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: node --test
