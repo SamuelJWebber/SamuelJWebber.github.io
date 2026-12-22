@@ -25,7 +25,13 @@ of the app's own worker on the 35 held-out photos (`heldout4`, w01 to w25 and x0
   windshields and windows stands.
 - **The labels:** two raters who built nothing labelled the photos (23 on 12-15, 12 tonight, the same written rules);
   on five photos both labelled, they agreed on 17 of 19 faces, and the two in dispute are people seen from behind.
-  The look through the covered pictures by a third person who built nothing: see the line below when it is in.
+- **The look through the 35 covered pictures** (a third person who built nothing, one pass, after the scoring):
+  no recognisable face and no readable plate left uncovered. The three faces the scorer found are visible and none is
+  recognisable to a stranger (the nearest is half a face, 40 px high). One face the labels missed: a driver about
+  12 px high behind glass in a car beyond the reported one, not recognisable, with no detector box at any score (so
+  uncovered under the shipped covers too); another rater might count 0 to 3 such faces. Two pictures are ruined by
+  covers (about 80% and 60% covered; neither holds a labelled face), six more are 17% to 29% covered. The rater's
+  shares are estimates by eye and pixel count against the originals.
 
 ## Faces behind glass, fourth measurement, development, 2026-12-22: the choice, frozen before any held-out number
 By `HIDING-SPEC.md`, "Faces behind glass, fourth measurement". **Nothing in this section used the held-out photos:**
