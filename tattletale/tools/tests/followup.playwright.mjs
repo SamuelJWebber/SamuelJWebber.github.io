@@ -703,6 +703,10 @@ try {
       assert.ok(out.facts.reasons.some(x => x.code === 'photo-left-out'), JSON.stringify(out.facts.reasons));
       // way back 1: a cover the rider draws on that photo now
       const cv = page.locator('canvas[data-fu-slot="second"]'); await cv.scrollIntoViewIfNeeded(); const b = await cv.boundingBox(), k = b.width / job.sizes.second.w;
+      // a cover narrower than a plate (20 px of the picture, widened to the drag floor of W / 60) does not bring it back
+      await page.mouse.move(b.x + 100 * k, b.y + 100 * k); await page.mouse.down(); await page.mouse.move(b.x + 120 * k, b.y + 300 * k, { steps: 6 }); await page.mouse.up();
+      assert.deepEqual(await page.evaluate(() => window.__curbTest.recordJob.gates.second), { in: false, why: 'unchecked', on: 'unread', note: `${FU.GATE_WHY.unread} ${FU.SMALL_COVER}` });
+      await page.click('[data-fu="rec-undo"]');
       await page.mouse.move(b.x + PLATE[0] * k, b.y + PLATE[1] * k); await page.mouse.down(); await page.mouse.move(b.x + PLATE[2] * k, b.y + PLATE[3] * k, { steps: 6 }); await page.mouse.up();
       assert.deepEqual(await page.evaluate(() => window.__curbTest.recordJob.gates.second), { in: true, why: '', on: 'unread', byRider: true, note: `${FU.GATE_WHY.unread} It is in because you drew a cover on it now: check that the plate is under it.` });
       assert.equal(await page.locator('[data-fu-out="second"]').count(), 0, 'the notice is gone');
@@ -727,7 +731,7 @@ try {
       // way back 2: the rider says no plate shows
       await page.click('[data-fu="rec-noplate"][data-slot="second"]');
       let g = await page.evaluate(() => window.__curbTest.recordJob.gates.second);
-      assert.equal(g.in, true); assert.equal(g.noPlate, true); assert.match(await page.locator('[data-fu-note="second"]').innerText(), /It is in because you said no plate shows in it\.$/);
+      assert.equal(g.in, true); assert.equal(g.noPlate, true); assert.match(await page.locator('[data-fu-note="second"]').innerText(), /It is in because you said no plate shows in it\. The plate reader did not check this photo's plate: before you share, look again that no plate shows\.$/);
       await page.locator('[data-fu-pic="second"]').scrollIntoViewIfNeeded(); await shot(page, 'record-no-plate-said');
       const out = await finishRecord(page); assert.ok(out.plan.photos.second);
       assert.equal(out.facts.coverNote, 'The app could not check the plate cover in the second photo: the person who made it says no plate shows in the second photo.');

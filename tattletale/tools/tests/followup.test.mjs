@@ -324,17 +324,27 @@ test('a photo whose plate cover the app cannot check is out, with the reason; tw
   const otherCar = X.planCovers({ plates: [{ x1: 10, y1: 10, x2: 60, y2: 30, score: 0.9, kind: 'plate' }], faces: [] }, W, H, {});
   assert.equal(F.photoGate('TST1234', otherCar, { plate: '', box: null }).in, false);
   // way back 1: a cover drawn on that photo now; way back 2: "No plate shows in this photo". Each says how it went in.
-  assert.deepEqual(F.photoGate('TST1234', [face, mine], null, { drawn: true }), { in: true, why: '', on: 'unread', byRider: true, note: `${F.GATE_WHY.unread} It is in because you drew a cover on it now: check that the plate is under it.` });
-  assert.deepEqual(F.photoGate('', [], null, { noPlate: true }), { in: true, why: '', on: 'none', noPlate: true, note: `${F.GATE_WHY.none} It is in because you said no plate shows in it.` });
+  const drawnBig = { x1: 400, y1: 500, x2: 480, y2: 540 }; // 80 x 40 px on a 1000 px wide photo: plate-sized
+  assert.deepEqual(F.photoGate('TST1234', [face, mine], null, { drawn: [drawnBig], W }), { in: true, why: '', on: 'unread', byRider: true, note: `${F.GATE_WHY.unread} It is in because you drew a cover on it now: check that the plate is under it.` });
+  // the red team's case (2026-12-22): a 12 px cover in a corner put the photo back in; a cover must be plate-sized
+  const tap = X.dragRect(990, 790, 990, 790, W, H);
+  assert.deepEqual(F.photoGate('TST1234', [face, mine], null, { drawn: [tap], W }), { in: false, why: 'unchecked', on: 'unread', note: `${F.GATE_WHY.unread} ${F.SMALL_COVER}` });
+  assert.equal(F.photoGate('TST1234', [face], null, { drawn: [{ x1: 0, y1: 0, x2: 19, y2: 300 }, tap], W }).in, false, 'a sliver 19 px wide (under 2% of 1000) neither');
+  assert.equal(F.photoGate('TST1234', [face], null, { drawn: [tap, drawnBig], W }).in, true, 'one plate-sized cover among them is enough');
+  assert.equal(F.photoGate('TST1234', [face], null, { drawn: true }).in, false, 'a bare "drew something" no longer counts');
+  assert.equal(F.photoGate('TST1234', [face], null, { drawn: [drawnBig] }).in, false, 'no picture width: not counted (fail closed)');
+  // "No plate shows" stays, and its line says plainly that the reader did not check this photo's plate
+  assert.deepEqual(F.photoGate('', [], null, { noPlate: true }), { in: true, why: '', on: 'none', noPlate: true, note: `${F.GATE_WHY.none} It is in because you said no plate shows in it. ${F.NOT_CHECKED}` });
+  assert.equal(F.NOT_CHECKED, 'The plate reader did not check this photo\'s plate: before you share, look again that no plate shows.');
   assert.equal(F.photoGate('TST1234', [readOther], { plate: 'TST9999', box: { x1: 110, y1: 105, x2: 150, y2: 125 } }, { noPlate: true }).in, true);
   // neither way back applies where the reader placed the plate: only a cover over all of its box
   const box = { x1: 300, y1: 300, x2: 400, y2: 340 };
-  assert.deepEqual(F.photoGate('TST1234', [face], { plate: 'TST1234', box }, { drawn: true, noPlate: true }), { in: false, why: 'plate', on: 'box' });
+  assert.deepEqual(F.photoGate('TST1234', [face], { plate: 'TST1234', box }, { drawn: [drawnBig], W, noPlate: true }), { in: false, why: 'plate', on: 'box' });
   // how it went in, for the record's lines
   assert.equal(F.handOf({ in: true, on: 'unread', byRider: true }), 'cover'); assert.equal(F.handOf({ in: true, on: 'none', noPlate: true }), 'noplate');
   assert.equal(F.handOf({ in: true, on: 'box', byRider: true }), '', 'a cover checked over the reader\'s box is no hand line'); assert.equal(F.handOf({ in: false, why: 'unchecked', on: 'none' }), '');
   assert.equal(F.leftOutText('unchecked'), 'Left out: the app could not check that the plate in this photo is covered.');
-  assert.equal(F.UNCHECKED_BACK, 'To put it back in, drag across the plate to cover it yourself, or, if no plate shows in it, tap "No plate shows in this photo".');
+  assert.equal(F.UNCHECKED_BACK, 'To put it back in, drag across the whole plate to cover it yourself (a cover smaller than a plate does not count), or, if no plate shows in it, tap "No plate shows in this photo".');
   // the record's own lines say it, in the picture and in the text
   const reads = { first: { plate: 'TST1234', sure: true }, second: { plate: 'TST1234', sure: true } }, r = readyReport(), e = ev(r, 27);
   const byHand = F.recordFacts(r, e, { reads, covers: { first: true, second: true }, hand: { first: 'cover', second: 'noplate' } });

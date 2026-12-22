@@ -405,7 +405,10 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const p = job.pics[s];
     if (job.fail) return { in: false, why: 'detectors' };
     if (!p || !p.canvas) return { in: false, why: 'nophoto' };
-    return F.photoGate(s === 'first' ? job.plate1 : job.k.plate, coversOf(s), job.readAt[s], { drawn: job.stack.includes(s), noPlate: !!job.noPlate[s] });
+    // the covers drawn on this photo since the dialog opened, in its pixels (the last n of job.rider[s]); only a
+    // plate-sized one counts (F.photoGate, X.plateSizedCover)
+    const n = job.stack.filter(x => x === s).length, drawn = n ? job.rider[s].slice(-n).map(c => X.fromNorm(c, p.canvas.width, p.canvas.height)) : [];
+    return F.photoGate(s === 'first' ? job.plate1 : job.k.plate, coversOf(s), job.readAt[s], { drawn, W: p.canvas.width, noPlate: !!job.noPlate[s] });
   }
   const gates = () => Object.fromEntries(SLOTS.map(s => [s, gateOf(s)]));
   const leftOutWhy = (s, g) => (g.why === 'nophoto' ? `Left out. ${job.pics[s].why}` : F.leftOutText(g.why));

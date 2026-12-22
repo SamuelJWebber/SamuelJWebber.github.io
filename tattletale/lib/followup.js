@@ -699,14 +699,18 @@
   // and kept in follow.record. Plates of other cars that the detectors covered never count for the reported car.
   // plateRead: the plate stored for that photo. covers: planCovers() for it, the reader's box included.
   // read: the reader's answer at record time, { plate, box } (box from readBoxOf), or null.
-  // now: { drawn: the rider drew a cover on this photo in this dialog, noPlate: the rider tapped "No plate shows" }.
+  // now: { drawn: the covers the rider drew on this photo in this dialog, in picture pixels, W: the picture's width,
+  //   noPlate: the rider tapped "No plate shows" }. A drawn cover counts only when it is plate-sized (lib/redact.js
+  //   plateSizedCover: 2% by 1% of the width): a tap or a sliver anywhere does not put the photo back.
   // -> { in, why: '' | 'plate' | 'unchecked', on, byRider, noPlate, note }
   // on: 'box' (the reader's box was tested), or why it could not be: 'none' | 'unread' | 'nobox' | 'other'
   const SLOTS = ['first', 'second'];
   const PLATE_NOT_FOUND = 'the app read a plate in it but could not find it to cover';
   const PLATE_BACK = 'Drag across the plate to cover it yourself: a cover of your own puts the photo back in.';
   const NO_PLATE = 'No plate shows in this photo';
-  const UNCHECKED_BACK = `To put it back in, drag across the plate to cover it yourself, or, if no plate shows in it, tap "${NO_PLATE}".`;
+  const UNCHECKED_BACK = `To put it back in, drag across the whole plate to cover it yourself (a cover smaller than a plate does not count), or, if no plate shows in it, tap "${NO_PLATE}".`;
+  const SMALL_COVER = 'The cover you drew is smaller than a plate, so it does not count: drag across the whole plate.';
+  const NOT_CHECKED = 'The plate reader did not check this photo\'s plate: before you share, look again that no plate shows.';
   const RX = () => (typeof module === 'object' && module.exports ? require('./redact.js') : root.TTRedact);
   // the reader's box for one picture W x H, kept inside it; null when there is none or it is not a box
   function readBoxOf(res, W, H) {
@@ -730,9 +734,10 @@
       return { in: false, why: 'plate', on: 'box' };
     }
     const on = !got ? (stored ? 'unread' : 'none') : stored && got !== stored ? 'other' : 'nobox', why = GATE_WHY[on];
-    if (now && now.noPlate) return { in: true, why: '', on, noPlate: true, note: `${why} It is in because you said no plate shows in it.` };
-    if (now && now.drawn) return { in: true, why: '', on, byRider: true, note: `${why} It is in because you drew a cover on it now: check that the plate is under it.` };
-    return { in: false, why: 'unchecked', on, note: why };
+    if (now && now.noPlate) return { in: true, why: '', on, noPlate: true, note: `${why} It is in because you said no plate shows in it. ${NOT_CHECKED}` };
+    const drawn = now && Array.isArray(now.drawn) ? now.drawn : [];
+    if (drawn.some(b => RX().plateSizedCover(b, now.W))) return { in: true, why: '', on, byRider: true, note: `${why} It is in because you drew a cover on it now: check that the plate is under it.` };
+    return { in: false, why: 'unchecked', on, note: drawn.length ? `${why} ${SMALL_COVER}` : why };
   }
   // how a photo the app could not check went in, for the record's lines: 'cover' | 'noplate' | ''
   const handOf = g => (g && g.in && g.on && g.on !== 'box' ? (g.noPlate ? 'noplate' : g.byRider ? 'cover' : '') : '');
@@ -1059,7 +1064,7 @@
   }
 
   const api = { FORMAT, VERSION, CITY, MATCH, SPOT, AFTER, OFFER, CLOCK, EXIF_AGREE_S, RIDER_DIFF_MIN, NO_TICKET, DONE, UNCLEAR_WHY, SEEN,
-    labelKind, atOdds, PHRASES, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, NO_PLATE, UNCHECKED_BACK, photoGate, handOf, readBoxOf, GATE_WHY, leftOutText, HIDING, hidingWarning, TICK, SLOW, coverStatus, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
+    labelKind, atOdds, PHRASES, closingPhrase, closedAs, saidAs, wordless, shortQuote, SLOTS, PLATE_BACK, NO_PLATE, UNCHECKED_BACK, SMALL_COVER, NOT_CHECKED, photoGate, handOf, readBoxOf, GATE_WHY, leftOutText, HIDING, hidingWarning, TICK, SLOW, coverStatus, ms, fmtAt, fmtDay, fmtClock, fmtMin, minsBetween, spotLimit, spotOf, placeBlock, plateOf, normPlate, seenOf,
     checksOf, candidates, applyCheck, choose, unchoose, matchOf, cityIndex, sharedOf, takenBy, move, viewOf, notFound, noteSaidSent, windowOf, saidLater, whenWords, MAYBE_OTHER, closingOf, riderClosed, riderClosedWhy, RIDER_CLOSED_WHY, nextCheckAt, dueForCheck, queryUrl,
     decide, evaluate, headline, grade, clockWords, recordFacts, precinctName,
     precinctQueryUrl, parsePrecinct, precinctSentence, sameMinuteQueryUrl, parseSameMinute, sameMinuteSentence, SAME_MINUTE,
