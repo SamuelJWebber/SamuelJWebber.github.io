@@ -61,6 +61,9 @@
       return { x1: Math.max(0, cx - g.wide * w / 2), x2: Math.min(W, cx + g.wide * w / 2), y1: Math.max(0, p.y1 - g.up[1] * w), y2: Math.max(0, p.y1 - g.up[0] * w) };
     }).filter(r => r.x2 - r.x1 >= 2 && r.y2 - r.y1 >= 2);
   }
+  // the floor the worker decodes face boxes at: face.min, or the glass floor when rule 1 sets a lower one (planCovers
+  // then keeps a box under face.min only inside a glass region). Without it rule 1 would never see a box to keep.
+  const faceFloor = f => (f.glass && f.glass.floor > 0 ? Math.min(f.min, f.glass.floor) : f.min);
   const centreIn = (b, r) => { const x = (b.x1 + b.x2) / 2, y = (b.y1 + b.y2) / 2; return x >= r.x1 && x <= r.x2 && y >= r.y1 && y <= r.y2; };
   // the band over the heads behind the glass of the car whose plate the reader read: [near, far, wide] in plate widths
   function glassBand(readBox, W, H, band) {
@@ -270,7 +273,7 @@
   // lower-cased file name without extension is divisible by 3 (the caller supplies the byte)
   const heldOut = firstByte => firstByte % 3 === 0;
 
-  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, faceRegions, unmirror, letterbox, decodePlates, decodeFaces, decodeFaceRegion, STRIDES, credibleFace, crediblePlate, glassRegions, glassBand, glassPasses, glassReadRegions, glassTiles, toneRange, toneLUT, centreIn, area, iou, grow, merge, inside, fullyCovered, coveredShare, planCovers, toNorm, fromNorm, dragRect, heldOut };
+  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, faceRegions, unmirror, letterbox, decodePlates, decodeFaces, decodeFaceRegion, STRIDES, credibleFace, crediblePlate, glassRegions, glassBand, faceFloor, glassPasses, glassReadRegions, glassTiles, toneRange, toneLUT, centreIn, area, iou, grow, merge, inside, fullyCovered, coveredShare, planCovers, toNorm, fromNorm, dragRect, heldOut };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTRedact = api;
 })(typeof self !== 'undefined' ? self : this);

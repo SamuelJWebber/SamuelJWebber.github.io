@@ -401,3 +401,13 @@ test('glass rules 2 and 3: a box from the glass reads is a face box like any oth
   assert.equal(S.scorePhoto(label, row, withGlass(g)).faces[0].hidden, true);
   assert.equal(S.scorePhoto(label, row, clone(T.TUNE)).faces[0].hidden, false, 'the shipped covers do not read that pass');
 });
+
+test('glass rule 1: the worker decodes down to the glass floor only when the rule is on (else nothing under 0.3 exists to keep)', () => {
+  assert.equal(T.faceFloor(T.TUNE.face), 0.3, 'off: the floor the app has');
+  assert.equal(T.faceFloor(withGlass({ ...GLASS, floor: 0.2 }).face), 0.2);
+  assert.equal(T.faceFloor(withGlass({ ...GLASS, floor: undefined, zoom: 200 }).face), 0.3, 'rules 2 and 3 alone do not lower it');
+  assert.equal(T.faceFloor(withGlass({ ...GLASS, floor: 0.6 }).face), 0.3, 'and it is never raised');
+  // decoded at that floor, a 0.2 box outside any glass region is still dropped by planCovers
+  const far = { x1: 100, y1: 100, x2: 140, y2: 150, score: 0.22, pass: 'base' };
+  assert.equal(T.planCovers({ plates: [], faces: [far] }, 1280, 960, { tune: withGlass({ ...GLASS, floor: 0.2 }) }).length, 0);
+});

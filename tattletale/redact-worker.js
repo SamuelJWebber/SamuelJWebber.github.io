@@ -62,7 +62,7 @@ async function faces(bitmap, tune) {
     const { lb, tensor } = input(bitmap, r, t.S, '#000', true);
     const o = await faceSess.run({ [faceSess.inputNames[0]]: tensor }), arr = {};
     for (const k of faceSess.outputNames) arr[k] = o[k].data;
-    out.push(...T.decodeFaceRegion(arr, t.S, lb, r, t.min, W, H));
+    out.push(...T.decodeFaceRegion(arr, t.S, lb, r, T.faceFloor(t), W, H)); // t.min unless glass rule 1 is on (off in the app)
   }
   return out;
 }
@@ -80,7 +80,7 @@ async function glassFaces(bitmap, tune, found, readBoxes) {
   const W = bitmap.width, H = bitmap.height, t = tune.face, gl = t.glass, passes = T.glassPasses(gl, t), out = [];
   if (!passes.length) return { faces: out, runs: 0 };
   const makers = [...found.filter(b => b.score >= gl.plateMin && T.crediblePlate(b, W, H, tune.plate)), ...(readBoxes || [])];
-  const regions = T.glassReadRegions(T.glassRegions(makers, W, H, gl)), floor = Math.min(t.min, gl.floor ?? t.min), hists = new Map();
+  const regions = T.glassReadRegions(T.glassRegions(makers, W, H, gl)), floor = T.faceFloor(t), hists = new Map();
   let runs = 0;
   for (const pass of passes) for (const r of T.glassTiles(regions, pass, t.overlap)) {
     let lut = null;
