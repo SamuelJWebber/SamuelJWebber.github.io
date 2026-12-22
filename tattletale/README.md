@@ -157,7 +157,7 @@ The browser suites run in headless Chromium, from this folder, with made-up data
 
 | Suite | What it walks | Last count |
 | --- | --- | --- |
-| `node tools/tests/flow.playwright.mjs` | One tap, the gate, the camera, the plate models, the dim-light burst, Anti-blur, Phone camera, first visit and offline, bad reads, migration, the queue, the copy and storage | 45 of 45 (2026-12-22, before the steady-clock and reader-restart commits; not rerun at the final commit) |
+| `node tools/tests/flow.playwright.mjs` | One tap, the gate, the camera, the plate models, the dim-light burst, Anti-blur, Phone camera, first visit and offline, bad reads, migration, the queue, the copy and storage | 45 of 45 (2026-12-22, before tonight's one-tap commits). A run during them: 37 of 45, the 8 failures from a two-character repeat rule, since cut to one character (2c9ee4e); not rerun since |
 | `node tools/tests/followup.playwright.mjs` | Every state of After 311 at 375 and 412 px wide, its records checked pixel by pixel | 82 of 82 (2026-12-22, at 5e32d6a) |
 | `node tools/tests/update.playwright.mjs` | The update a phone makes from the live release (`tt-v14`) to this copy: it keeps every saved report, photo and setting; a download that fails half-way; two tabs; going back; a full phone | 16 of 16 (2026-12-22, run while code was still changing; not rerun at the final commit) |
 | `node tools/tests/phonecheck.playwright.mjs` | Check this phone, every check, in Chromium posing as an Android phone | 8 of 8 (2026-12-22) |

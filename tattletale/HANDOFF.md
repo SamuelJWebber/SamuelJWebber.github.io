@@ -56,9 +56,10 @@ file's history. Nothing personal in here.
 - `node --test` there: **238 of 238** at 86734f2 (2 s). From `tattletale/`, browser suites run tonight:
   `followup.playwright.mjs` 82 of 82 at 5e32d6a; `phonecheck.playwright.mjs` 8 of 8; `update.playwright.mjs` 16 of
   16 (the update from the live release keeps every saved report, photo and setting; fixture-proven, `tt-v14` and
-  `tt-v15` to `tt-v16`; run while code was still changing); `flow.playwright.mjs` 45 of 45 before the steady-clock
-  and reader-restart commits; `rider.playwright.mjs --size 375x812 --out <folder>` (the walk) 52 screens, no
-  errors, before tonight's fixes. Flow, update and the walk were not rerun at the final commit.
+  `tt-v15` to `tt-v16`; run while code was still changing); `flow.playwright.mjs` 45 of 45 before tonight's one-tap
+  commits, then 37 of 45 during them (8 failures from a two-character repeat rule, since cut to one: 2c9ee4e);
+  `rider.playwright.mjs --size 375x812 --out <folder>` (the walk) 52 screens, no errors, before tonight's fixes.
+  Flow, update and the walk were not rerun at the final commit.
 - `live-followup.playwright.mjs` is run by hand only: at most 6 requests to NYC Open Data, through Node with a
   plain `User-Agent`, stopping at the first 403 or 429. Run once, 2026-12-15: 4 requests, all answered.
 - `node tools/phone-preview.mjs`: serves this copy at `http://localhost:8377/tattletale/` on this computer only;
