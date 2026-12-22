@@ -35,6 +35,10 @@ sheets, Python 3 with Pillow.
   prints k of n left visible with a 95% Wilson interval, by mark, every miss with the share of its middle covered,
   the median share of a picture covered and the median seconds for a 1920 px photo (estimated from the run's own
   time per detector read; a run made with `--resize 1920` gives the real figure).
+- `hiding-glass.mjs --set <labels>,<wide run>,<glass run> [--set ...]`: development scoring for the four rules of
+  the fourth measurement (faces behind glass): every combination, the table and the choice by the spec's rule,
+  from recorded boxes. Never given the held-out set. `glass-choice-tune.json` is the choice frozen on 2026-12-22
+  (rule 1, floor 0.2), a tune file for `hiding-measure.mjs` and `hiding-score.mjs`; the app's `TUNE` has it off.
 
 Tests: `tools/tests/redact.test.mjs` covers the passes, the mirrored boxes and the scoring with made-up boxes.
 
