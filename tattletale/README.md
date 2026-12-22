@@ -95,7 +95,7 @@ One tap opens the text only when the plate is sure and the place is sure. Anythi
 The record is one picture: the city's row key and closing words, both photos, a strength grade with its reasons, and what it shows, rests on and does not show.
 
 - Every plate and face the app finds is covered. The reported plate is also covered at the box where the app's own reader read it (a box under 8 by 4 px, or one that is no box, does not count as a cover), and anywhere you cover by hand.
-- A photo in which the app cannot check that the reported car's plate is covered is left out, until you draw a cover at least plate-sized (2% by 1% of the photo's width) or tap "No plate shows in this photo". "No plate shows" lets the photo in on your word alone: that is a choice (you say there is no plate), and the record then says the plate reader did not check this photo's plate. The record says which you did. If the detectors cannot load, no photo goes in.
+- A photo in which the app cannot check that the reported car's plate is covered is left out, until you draw a cover at least plate-sized (2% by 1% of the photo's width: 38 by 19 px on a 1920 px photo; a tap in the full-size view makes a 58 px cover, which counts) or tap "No plate shows in this photo". "No plate shows" lets the photo in on your word alone: that is a choice (you say there is no plate), and the record then says the plate reader did not check this photo's plate. The record says which you did. If the detectors cannot load, no photo goes in.
 - Boxes of a size no face or plate can have are dropped, so a false one does not black out a whole picture.
 - The record cannot be shared until you have ticked that you looked at both pictures, which open at full size.
 
@@ -157,7 +157,7 @@ The browser suites run in headless Chromium, from this folder, with made-up data
 
 | Suite | What it walks | Last count |
 | --- | --- | --- |
-| `node tools/tests/flow.playwright.mjs` | One tap, the gate, the camera, the plate models, the dim-light burst, Anti-blur, Phone camera, first visit and offline, bad reads, migration, the queue, the copy and storage | 45 of 45 (2026-12-22, at 2c9ee4e, after tonight's one-tap commits; a run before that commit had 8 failures from a two-character repeat rule, since cut to one character) |
+| `node tools/tests/flow.playwright.mjs` | One tap, the gate, the camera, the plate models, the dim-light burst, Anti-blur, Phone camera, first visit and offline, bad reads, migration, the queue, the copy and storage | 45 of 45 (2026-12-22, at 1041c59; a run during tonight's one-tap commits had 8 failures from a two-character repeat rule, since cut to one character) |
 | `node tools/tests/followup.playwright.mjs` | Every state of After 311 at 375 and 412 px wide, its records checked pixel by pixel | 82 of 82 (2026-12-22, at 1041c59; at 040013a one step failed at 375 px wide, a fault in the test's own step, fixed there) |
 | `node tools/tests/update.playwright.mjs` | The update a phone makes from the live release (`tt-v14`) to this copy: it keeps every saved report, photo and setting; a download that fails half-way; two tabs; going back; a full phone | 16 of 16 (2026-12-22, run while code was still changing; not rerun at the final commit) |
 | `node tools/tests/phonecheck.playwright.mjs` | Check this phone, every check, in Chromium posing as an Android phone | 8 of 8 with Chromium's fake camera and 8 of 8 with no camera (2026-12-22, at 86734f2) |

@@ -56,9 +56,9 @@ file's history. Nothing personal in here.
 - Setup: `cd tools/tests && npm install && npm install --no-save playwright@1.64 && npx playwright install chromium`.
 - `node --test` there: **238 of 238** at 1041c59 (2 s). From `tattletale/`, browser suites run tonight:
   `followup.playwright.mjs` 82 of 82 at 1041c59 (at 040013a one step failed, a fault in the test);
-  `phonecheck.playwright.mjs` 8 of 8; `update.playwright.mjs` 16 of 16 (the update from the live release keeps
-  every saved report, photo and setting; fixture-proven, `tt-v14` and `tt-v15` to `tt-v16`; run while code was still
-  changing); `flow.playwright.mjs` 45 of 45 at 2c9ee4e (a run before it had 8 failures from a two-character repeat
+  `phonecheck.playwright.mjs` 8 of 8 with Chromium's fake camera and 8 of 8 with none at 86734f2;
+  `update.playwright.mjs` 16 of 16 (the update from the live release keeps every saved report, photo and setting;
+  fixture-proven, `tt-v14` and `tt-v15` to `tt-v16`; run while code was still changing); `flow.playwright.mjs` 45 of 45 at 1041c59 (an earlier run had 8 failures from a two-character repeat
   rule, since cut to one); `rider.playwright.mjs --size 375x812 --out <folder>` (the walk) 52 screens, no errors.
   Update and the walk were not rerun after tonight's fixes.
 - `live-followup.playwright.mjs` is run by hand only: at most 6 requests to NYC Open Data, through Node with a
@@ -114,8 +114,10 @@ check screen; a read longer than the wait = usually stops.
   logged within 30 minutes after the opening still reads as strong; at a busy spot a late sender's own row can fall
   beyond the 50; a city row logged in the repeated hour when daylight time ends (1:00 to 1:59 AM) is read as the
   first of the two hours, so the rider's own row can be dropped from the candidates (one hour a year; not fixed).
-- A misread that repeats in every frame (TST1284 for TST1234) goes out in one tap: the rule does not check
-  characters against anything but the reader.
+- A misread the reader repeats in every frame (TST1284 for TST1234 from one parked car at one angle) passes every
+  one-tap check and goes out in one tap: agreement between frames and the read after the photo check which car it
+  is, not the characters (red team 2026-12-22, fixture-proven); the only figure for it is the reader benchmark's
+  wrong-among-would-send, and the text shows the plate before Send.
 - Going back to tt-v14 with a connection lets its own look-up overwrite the city row of reports tt-v16 matched; the
   pick survives in `follow.pick` and returns at the next look, but only within 14 days of sending.
 - After a half-failed update the new app code runs under the old service worker: the app keeps working, but files it
