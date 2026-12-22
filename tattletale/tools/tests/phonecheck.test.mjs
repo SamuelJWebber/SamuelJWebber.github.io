@@ -49,9 +49,12 @@ test('reader verdict: two reads inside the 1.8 s a tap waits -> works; one read 
 test('reader verdict: unsure or wrong reads, the second reader missing, not loaded, failed', () => {
   const fast = Array(10).fill(500);
   const some = P.readerVerdict({ loaded: true, full: true, reads: reads(fast, 7) });
-  assert.equal(some.level, 'warn'); assert.match(some.text, /sure and right in 7 of 10/);
+  assert.equal(some.level, 'warn'); assert.match(some.text, /read right every time but sure in only 7 of 10 \(the laptop: 10 of 10\)/);
+  assert.match(some.text, /does not show what real plates do/, 'a drawn plate\'s sureness is not claimed for real plates');
   const wrong = P.readerVerdict({ loaded: true, full: true, reads: fast.map(ms => ({ ms, sure: true, correct: false })) });
-  assert.equal(wrong.level, 'bad'); assert.match(wrong.text, /every tap would stop/);
+  assert.equal(wrong.level, 'bad'); assert.match(wrong.text, /misread in 10 of 10/);
+  const twoWrong = P.readerVerdict({ loaded: true, full: true, reads: fast.map((ms, i) => ({ ms, sure: true, correct: i > 1 })) });
+  assert.equal(twoWrong.level, 'warn'); assert.match(twoWrong.text, /misread in 2 of 10/);
   const half = P.readerVerdict({ loaded: true, full: false, reads: reads(fast) });
   assert.equal(half.level, 'warn'); assert.match(half.text, /second reader is not in yet/);
   assert.equal(P.readerVerdict({ loaded: false, full: false, reads: [] }).level, 'bad');
@@ -128,7 +131,7 @@ test('the copied summary: every check\'s figures and verdict, in plain lines', (
   const lines = s.split('\n');
   assert.equal(lines.length, 7);
   assert.match(lines[0], /^TattleTale phone check, tt-v16, 2026-12-22\. Figures only; nothing was sent\.$/);
-  assert.match(lines[1], /^Reader: loaded; second reader in: yes; files kept on the phone 5 of 5 \(40 MB\); first read 2310 ms; 10 reads of the test plate TST4567 \(frame 540x720\): median 643 ms, slowest 910 ms, sure and right 9 of 10; a tap waits 1800 ms\. One tap will usually work/);
+  assert.match(lines[1], /^Reader: loaded; second reader in: yes; files kept on the phone 5 of 5 \(40 MB\); first read 2310 ms; 10 reads of the test plate TST4567 \(frame 540x720\): median 643 ms, slowest 910 ms, sure and right 9 of 10; a tap waits 1800 ms\. One tap will usually work.*misread in 1 of 10/);
   assert.match(lines[2], /^Camera: allowed; 3840x2160, 30 fps reported, 29 frames counted in a second; the reader would be given 1620x2160 of each; rear camera: yes; 3 rear lenses listed; opened in 410 ms, first frame 120 ms after that\. 4K/);
   assert.match(lines[3], /^Covering one drawn test picture of 1920x1080 \(speed only, not accuracy\): detectors loaded in 2\.1 s; .* two photos about 13 s\./);
   assert.match(lines[4], /^Storage: 3\.2 MB used of 2100 MB allowed; kept for good: no; 4 reports, 5 photos, 1 bad reads saved\./);

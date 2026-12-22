@@ -60,9 +60,9 @@ try {
     assert.equal(r.loaded, true); assert.equal(r.full, true);
     assert.equal(r.reads.length, 10);
     const good = r.reads.filter(x => x.sure && x.correct).length;
-    notes.push(`reader on this laptop: first ${r.firstMs} ms, reads ${r.reads.map(x => x.ms).join(' ')} ms, sure and right ${good} of 10, frame ${r.frameW}x${r.frameH}, files kept ${r.keptFiles} (${(r.keptBytes / 1e6).toFixed(1)} MB)`);
+    notes.push(`reader on this laptop: first ${r.firstMs} ms, reads ${r.reads.map(x => x.ms).join(' ')} ms, sure and right ${good} of 10 (${r.reads.map(x => `${x.correct ? 'right' : 'wrong'} ${x.sure ? 'sure' : 'unsure'} ${x.score}`).join(', ')}), frame ${r.frameW}x${r.frameH}, files kept ${r.keptFiles} (${(r.keptBytes / 1e6).toFixed(1)} MB)`);
     assert.ok(r.reads.every(x => x.correct), `the test plate TST4567 was misread: ${JSON.stringify(r.reads)}`);
-    assert.ok(good >= 8, `sure and right in ${good} of 10`);
+    assert.equal(good, 10, `sure and right in ${good} of 10`); // the same picture gives the same answer: on this laptop, sure every time
     assert.ok(r.reads.every(x => x.ms > 0 && x.ms < 60000));
     assert.equal(r.keptFiles, 5, 'the reader\'s five files are counted in its cache');
     assert.match(await item('reader').getAttribute('class'), /^(ok|warn|bad)$/);

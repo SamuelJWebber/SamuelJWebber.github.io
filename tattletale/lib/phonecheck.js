@@ -62,9 +62,13 @@
     if (s.median > wait) { level = 'bad'; out.push(`One tap will usually stop on the check screen: a read takes ${s.median} ms, longer than the ${wait} ms a tap waits for the plate to be read again after the photo.`); }
     else if (2 * s.median > wait || s.slowest > wait) { level = 'warn'; out.push(`One tap will often stop on the check screen: a read takes ${s.median} ms (the slowest ${s.slowest} ms), and a tap waits ${wait} ms for a read of a frame taken after the photo, which at worst means the rest of one read and a whole read more.`); }
     else { level = 'ok'; out.push(`One tap will usually work: a read takes ${s.median} ms (the slowest ${s.slowest} ms), so the read after the photo lands inside the ${wait} ms a tap waits.`); }
-    if (good < s.n) {
-      out.push(`The test plate was read sure and right in ${good} of ${s.n} reads${good ? '' : ': every tap would stop on the check screen'}.`);
-      level = good === 0 ? 'bad' : level === 'ok' ? 'warn' : level;
+    const right = reads.filter(x => x.correct).length;
+    if (right < s.n) { // a misread of a clean drawn plate: the reader itself answers differently here
+      out.push(`The invented test plate was misread in ${s.n - right} of ${s.n} reads (the laptop reads it right every time): this phone's reader does not answer as the laptop's does.`);
+      level = right === 0 ? 'bad' : level === 'ok' ? 'warn' : level;
+    } else if (good < s.n) { // right but not sure: the two readers disagreed on this one drawn picture
+      out.push(`The test plate was read right every time but sure in only ${good} of ${s.n} (the laptop: 10 of 10). Being sure is fragile on this drawn plate, so this alone does not show what real plates do; it does show this phone's reader answering differently from the laptop's.`);
+      if (level === 'ok') level = 'warn';
     }
     if (!r.full) { out.push('The second reader is not in yet: until it is, every plate stops on the check screen.'); if (level === 'ok') level = 'warn'; }
     return { level, text: out.join(' ') };
@@ -202,10 +206,12 @@
     // (a) the reader: as the live camera reads (app.js scanLoop: refine, live), on the test plate in a frame the size the
     // viewfinder gives; the wall time from grabbing the frame to the answer, as a tap experiences it
     let plateImg = null;
-    // The reader is timed on one fixed frame, the same on every phone: 540x720 (a 3:4 view), the test picture drawn at
-    // its own size in the middle, so the plate is 320 px wide, as in the drawn camera of tools/tests/firstrun. Enlarged
-    // to a camera-sized frame the drawn plate goes soft and the reader is right but not sure of it (seen 2026-12-22).
-    const FRAME = { w: 540, h: 720 };
+    // The reader is timed on one fixed frame, the same on every phone: 540x720 (a 3:4 view) with the test picture drawn
+    // 700 px wide in the middle (the plate 280 px). Seen in headless Chromium 2026-12-22: read right at every size tried,
+    // but "sure" only at some (drawn 700 and 760 px wide: sure, score 5.2; 790 and 800: right, not sure, 4.9; enlarged
+    // into a camera-sized frame: right, not sure). So a phone that is right but not sure here may only be resampling
+    // the picture differently: the verdict says so and does not call it a real plate's result.
+    const FRAME = { w: 540, h: 720, panel: 700 };
     async function testImage() { if (!plateImg) plateImg = await createImageBitmap(await (await fetch(TEST_IMAGE)).blob()); return plateImg; }
     function scene(w, h, panel) { // the test plate's panel on a plain grey background, drawn at the given size
       const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
@@ -235,8 +241,8 @@
       const kept = await keptModels(); r.keptFiles = kept.files; r.keptBytes = kept.bytes;
       if (!o.ready) { say('reader', o.failed ? 'The plate reader could not start.' : 'The plate reader had not loaded after 4 minutes.'); return; }
       await testImage();
-      const frame = scene(FRAME.w, FRAME.h, plateImg.width / FRAME.w); r.frameW = FRAME.w; r.frameH = FRAME.h;
-      const one = async () => { const a = now(), bmp = await createImageBitmap(frame), x = await o.read(bmp, { refine: true, live: true }); return { ms: Math.round(now() - a), sure: !!(D.sureOf ? D.sureOf(x) : x.sure), correct: x.plate === TEST_PLATE }; };
+      const frame = scene(FRAME.w, FRAME.h, FRAME.panel / FRAME.w); r.frameW = FRAME.w; r.frameH = FRAME.h;
+      const one = async () => { const a = now(), bmp = await createImageBitmap(frame), x = await o.read(bmp, { refine: true, live: true }); return { ms: Math.round(now() - a), sure: !!(D.sureOf ? D.sureOf(x) : x.sure), correct: x.plate === TEST_PLATE, score: finite(x.score) ? +x.score.toFixed(2) : null }; };
       say('reader', 'First read…'); bar('reader', 5);
       const first = await one(); r.firstMs = first.ms;
       for (let i = 0; i < READS; i++) { say('reader', `Read ${i + 1} of ${READS}…`); bar('reader', 10 + 90 * i / READS); r.reads.push(await one()); }
