@@ -5,7 +5,11 @@ phone. Least flattering figure first.
 
 ## Faces behind glass, fourth measurement, held out, 2026-12-22: the choice does not beat the covers as shipped
 Run once, by the manager, after the choice below was committed (8811b29, 04:10 New York time) and after the label
-file was frozen (SHA-256 27467a3c150dbc3b367fcfb70c1b22031d23eacaccc6dc8829d4669f7e616ac4, 03:48). One detector run
+file was frozen (SHA-256 27467a3c150dbc3b367fcfb70c1b22031d23eacaccc6dc8829d4669f7e616ac4, 03:48 by the rater's
+own record). **What git can show and what it cannot:** the choice's commit (8811b29) is before this section's commit,
+and the scorer and its commands are in it. The label file and the photos stay outside the repository, and the
+label file's hash first appears in git in this section's own commit, so the freeze before scoring rests on the
+raters' notes and the file's time stamp outside git, not on the git history. One detector run
 of the app's own worker on the 35 held-out photos (`heldout4`, w01 to w25 and x01 to x10; headless Chromium, 67 s,
 04:16), scored both ways with the commands at the end of the section below. Seen on the data, on a laptop.
 
