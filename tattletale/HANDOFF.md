@@ -9,8 +9,9 @@ file's history. Nothing personal in here.
 - **Live on `main`: service worker `tt-v14`** (since 2026-12-08). Nothing of the work below is published.
 - **Branch `claude/burn-2026-12-22`** (cut from `claude/burn-2026-12-15` at ee4f283; that line goes back to
   `claude/burn-2026-12-09`, cut from `main` at 889ba61) holds everything since: "After 311" and the record (12-09),
-  the rounds of 12-15 and 12-22. It is **`tt-v16`**. Merging it into `main` publishes it; that is the owner's
-  decision. `BURN-2026-12-22.md` lists what is merged and rerun.
+  the rounds of 12-15 and 12-22. It is **`tt-v16`** (bumped 2026-12-22 for Check this phone and that night's cover
+  and After 311 changes). Merging it into `main` publishes it; that is the owner's decision. `BURN-2026-12-22.md`
+  lists what is merged and rerun.
 - **Nothing has been seen on a phone, by anyone. Nothing was ever sent to 311.** Every figure is from a laptop,
   fixtures in headless Chromium, public data, or (once) the live city data.
 
@@ -42,10 +43,8 @@ file's history. Nothing personal in here.
   saying the reader did not check its plate); a warning that the app "sometimes" does not cover a face behind a
   windshield or window, with the figure (5 of 21), and a tick before Share; a match the rider has not picked is
   never graded better than "fair".
-- **Check this phone** (About, or `#check`; new 2026-12-22): times the plate reader on a drawn test plate
-  (`TST4567`) against the 1.8 s a tap waits, and reports the camera, the time to cover a record's photo, storage,
-  whether Messages opens with a filled-in test text, and the browser. Nothing is sent; the copy holds figures only.
-  Fixture-proven in Chromium posing as an Android phone; it has never run on a phone.
+- **Check this phone** (About, or `#check`; new 2026-12-22): a page that turns a first opening on a phone into
+  figures; nothing is sent. What it measures is under "Only a real phone can tell" below.
 - **Saved data:** a photo with no report is cleared only when still unclaimed a day later; a saved copy is checked
   against its checksums before anything is brought in; a report a full phone refused is written again when there
   is room. The app opens even when the After 311 scripts fail to load. Data saved by older releases: a city row
@@ -85,7 +84,15 @@ file's history. Nothing personal in here.
   "sometimes" and leads with the reported car's windshield.
 - The photos and labels stay outside the repository (public Commons photos; source lists beside them).
 
-## Only a real phone can tell (Android, Chrome). About > Check this phone measures 1, 4 and 6 in part
+## Only a real phone can tell (Android, Chrome)
+First thing on the phone: About > Check this phone (or `#check`). Press each of the six buttons, then Copy results
+and pass the text on. It times items 1 and 4 (a live read of the invented test plate TST4567 against the 1.8 s a tap
+waits; covering one drawn picture the size of a kept photo through the real detectors, speed only) and reads 6 (the
+browser's quota and whether it agreed to keep the data), the camera's resolution, frame rate and lens, and whether
+Messages opens with a text filled in (a test text with no number; the rider says what opened). Nothing is sent; the
+copy holds figures only. Seen in headless Chromium on the laptop only, never on a phone. Its reader verdict: two
+median reads inside the 1.8 s (and no read over it) = one tap usually works; one read inside = often stops on the
+check screen; a read longer than the wait = usually stops.
 1. **How long a live read takes.** One tap needs a read of a frame captured after the photo within 1.8 s
    (`TAP_WAIT_MS` in `app.js`). If reads take much over a second, most taps will stop on the check screen saying
    "The plate was not read again after the photo"; then raise it (the burst plus the wait must stay under about

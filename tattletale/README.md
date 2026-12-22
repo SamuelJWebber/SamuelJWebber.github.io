@@ -141,7 +141,7 @@ A closing time is when a result was entered. Nothing in the study says an office
 
 ## Check this phone
 
-About > Check this phone (or the address `#check`) turns a first opening on a phone into figures: how long the plate reader takes on a drawn test plate (`TST4567`, shipped with the app) against the 1.8 s a tap waits, what the camera gives, how long covering a record's photo takes, how much storage the browser allows, whether Messages opens with a filled-in test text, and what the browser says about itself. Each check runs only when its button is pressed. Nothing is sent: the results stay on the screen until you copy them, and the copy holds figures only (no place, no photo, nothing from a report). Fixture-proven in headless Chromium posing as an Android phone; it has never run on a phone.
+About > Check this phone (or the address `#check`) turns a first opening on a phone into figures: how long a live plate read of a drawn test plate (`TST4567`, shipped with the app) takes against the 1.8 s a tap waits, what the camera gives, how long covering a record's photo takes, how much the browser keeps, whether Messages opens with the text filled in (a test text to nobody, "TattleTale test, do not send"), and what the browser says about itself. Each check runs only when its button is pressed. The reader's verdict: two median reads inside the 1.8 s and no read over it, "One tap will usually work"; only one read fits, "will often stop on the check screen"; a read over 1.8 s, "will usually stop". Nothing is sent: Copy results gives a figures-only summary (no place, no photo, nothing from a report). It has run only in headless Chromium on a laptop (`tools/tests/phonecheck.playwright.mjs`), never on a phone.
 
 ## Tests
 
@@ -151,7 +151,7 @@ npm ci
 node --test
 ```
 
-That is the unit suite: **238 of 238 pass** (run 2026-12-22 at commit 040013a, Node 24 on Windows). It covers the rules for what a report says and when one tap is allowed, the reader's restart, the store, the photo queue, the copy out and in, the bad reads, the follow-up and the record, the covers, the files kept for offline use, the preview server, and the benchmark's scoring. A job in `.github/workflows/tests.yml` runs it on every push and pull request (added 2026-12-22 on Node 22; not yet seen to run on GitHub).
+That is the unit suite: **238 of 238 pass** (run 2026-12-22 at commit 040013a, Node 24 on Windows). It covers the rules for what a report says and when one tap is allowed, the reader's restart, the store, the photo queue, the copy out and in, the bad reads, the follow-up and the record, the covers, the files kept for offline use, the preview server, Check this phone's verdicts, and the benchmark's scoring. A job in `.github/workflows/tests.yml` runs it on every push and pull request (added 2026-12-22 on Node 22; not yet seen to run on GitHub).
 
 The browser suites run in headless Chromium, from this folder, with made-up data only (invented `TST` plates, drawn images, hand-written city rows) and every outside request aborted. They need Playwright (`npm install --no-save playwright@1.64` in `tools/tests`, then `npx playwright install chromium`) and are not run on GitHub.
 
@@ -160,7 +160,7 @@ The browser suites run in headless Chromium, from this folder, with made-up data
 | `node tools/tests/flow.playwright.mjs` | One tap, the gate, the camera, the plate models, the dim-light burst, Anti-blur, Phone camera, first visit and offline, bad reads, migration, the queue, the copy and storage | 45 of 45 (2026-12-22, at 2c9ee4e, after tonight's one-tap commits; a run before that commit had 8 failures from a two-character repeat rule, since cut to one character) |
 | `node tools/tests/followup.playwright.mjs` | Every state of After 311 at 375 and 412 px wide, its records checked pixel by pixel | 81 of 82 (2026-12-22, at 040013a: the cover-gate step fails at 375 px wide) |
 | `node tools/tests/update.playwright.mjs` | The update a phone makes from the live release (`tt-v14`) to this copy: it keeps every saved report, photo and setting; a download that fails half-way; two tabs; going back; a full phone | 16 of 16 (2026-12-22, run while code was still changing; not rerun at the final commit) |
-| `node tools/tests/phonecheck.playwright.mjs` | Check this phone, every check, in Chromium posing as an Android phone | 8 of 8 (2026-12-22) |
+| `node tools/tests/phonecheck.playwright.mjs` | Check this phone, every check, in Chromium posing as an Android phone | 8 of 8 with Chromium's fake camera and 8 of 8 with no camera (2026-12-22, at 86734f2) |
 | `node tools/tests/rider.playwright.mjs --size 375x812 --out <folder>` | The rider's walk, every screen photographed, taps and seconds counted. The pictures in this README come from it | 52 screens, no errors (2026-12-22, before tonight's fixes; not rerun) |
 
 Two more are run by hand. `firstrun.playwright.mjs --mbps 5` times a first visit over a slow link and then reloads with the network off. `live-followup.playwright.mjs` lets the real After 311 screen ask NYC Open Data about one real public complaint (at most 6 requests, a plain `User-Agent`, stopping at the first 403 or 429); it was run once, on 2026-12-15: 4 requests, all answered, the row found by time and place.

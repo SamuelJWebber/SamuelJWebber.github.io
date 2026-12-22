@@ -8,8 +8,9 @@ finds the city's record of it. Only the owner sends. Pick cars you can photograp
 page), the 311 number exactly as given (it looks like `311-12345678`), and the "Where:" line the app sent.
 Send those to the next session. Do not post them anywhere: the thread has your phone number in it.
 
-**Before the first report:** About > Check this phone; run each check, then copy the results (figures only) for the
-next session. Do not press Send on its test text.
+**Before the first report:** About > Check this phone. Run the six checks. The Messages check opens your messages app
+with "TattleTale test, do not send" and no number: do not send it; come back and say what opened. Press Copy results
+and keep the text for the next session: it holds figures only.
 
 ## Report 1: a car in a bike lane, by text
 1. Camera, aim at the car, wait for the green line "One tap opens the text to 311", tap **Blocking bike lane**. If the
