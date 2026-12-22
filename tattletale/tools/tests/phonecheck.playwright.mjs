@@ -123,11 +123,12 @@ try {
     await page.click('#pc-copy');
     let s = await page.evaluate(() => navigator.clipboard.readText().catch(() => ''));
     if (!s) s = await page.locator('#copy-area').inputValue().catch(() => '');
+    s = s.replace(/\r\n/g, '\n'); // the Windows clipboard gives lines back with CR LF
     assert.equal(s, await page.evaluate(() => window.__curbTest.phoneCheck.summary));
     assert.equal(s.split('\n').length, 7);
     assert.match(s, /^TattleTale phone check, tt-v\d+, \d{4}-\d\d-\d\d\. Figures only; nothing was sent\./);
     assert.deepEqual([...new Set(s.match(/\b[A-Z]{2,4}\d{3,5}\b/g) || [])], ['TST4567']);
-    assert.ok(!/-?\d{1,3}\.\d{4,}/.test(s), 'no coordinate');
+    assert.ok(!/-?\d{1,3}\.\d{4,}/.test(s.split('User agent:')[0]) && !/\b40\.\d{3}|-7[34]\.\d{3}/.test(s), 'no coordinate'); // the user agent's own version numbers look like one
     notes.push('summary:\n' + s);
     assert.deepEqual(outsideBefore(), [], 'a request left the machine');
   });

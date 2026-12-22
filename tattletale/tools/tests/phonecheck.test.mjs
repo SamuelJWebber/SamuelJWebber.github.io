@@ -115,9 +115,9 @@ test('the test text goes to nobody: no number in the link, the body says not to 
 
 // a full set of results, with things that must never reach the copy hidden where a careless builder would pick them up
 const LEAKY = {
-  reader: { loaded: true, full: true, keptFiles: 5, keptBytes: 39.8e6, waitedMs: 0, firstMs: 2310, frameW: 1080, frameH: 1440, tapWaitMs: 1800,
+  reader: { loaded: true, full: true, keptFiles: 5, keptBytes: 39.8e6, waitedMs: 0, firstMs: 2310, frameW: 540, frameH: 720, tapWaitMs: 1800,
     reads: [640, 610, 655, 700, 630, 620, 680, 645, 600, 910].map((ms, i) => ({ ms, sure: true, correct: i !== 3, plate: i === 3 ? 'KZB4821' : 'TST4567' })), lastPlate: 'HJK7781' },
-  camera: { width: 3840, height: 2160, fps: 30, measuredFps: 29, rear: true, lenses: 3, openMs: 410, firstFrameMs: 120, asked: false, label: 'camera2 0, facing back', lat: 40.71234, lon: -73.99876 },
+  camera: { width: 3840, height: 2160, regionW: 1620, regionH: 2160, fps: 30, measuredFps: 29, rear: true, lenses: 3, openMs: 410, firstFrameMs: 120, asked: false, label: 'camera2 0, facing back', lat: 40.71234, lon: -73.99876 },
   cover: { w: 1920, h: 1080, loadMs: 2100, readMs: 1900, detectMs: 3200, coverMs: 140, plates: 1, faces: 0, error: false, message: 'plate ABC1234 at 40.7,-73.9' },
   storage: { usage: 3.2e6, quota: 2.1e9, persisted: false, reports: 4, photos: 5, misses: 1, lastReport: { plate: 'XYZ9876', lat: 40.7301, lon: -73.9902, street: 'BROADWAY' } },
   messages: { tried: true, hid: true, filled: 'yes', body: 'Blocked bike lane at 520 BROADWAY, plate LMN2345' },
@@ -128,8 +128,8 @@ test('the copied summary: every check\'s figures and verdict, in plain lines', (
   const lines = s.split('\n');
   assert.equal(lines.length, 7);
   assert.match(lines[0], /^TattleTale phone check, tt-v16, 2026-12-22\. Figures only; nothing was sent\.$/);
-  assert.match(lines[1], /^Reader: loaded; second reader in: yes; files kept on the phone 5 of 5 \(40 MB\); first read 2310 ms; 10 reads of the test plate TST4567 \(frame 1080x1440\): median 643 ms, slowest 910 ms, sure and right 9 of 10; a tap waits 1800 ms\. One tap will usually work/);
-  assert.match(lines[2], /^Camera: allowed; 3840x2160, 30 fps reported, 29 frames counted in a second; rear camera: yes; 3 rear lenses listed; opened in 410 ms, first frame 120 ms after that\. 4K/);
+  assert.match(lines[1], /^Reader: loaded; second reader in: yes; files kept on the phone 5 of 5 \(40 MB\); first read 2310 ms; 10 reads of the test plate TST4567 \(frame 540x720\): median 643 ms, slowest 910 ms, sure and right 9 of 10; a tap waits 1800 ms\. One tap will usually work/);
+  assert.match(lines[2], /^Camera: allowed; 3840x2160, 30 fps reported, 29 frames counted in a second; the reader would be given 1620x2160 of each; rear camera: yes; 3 rear lenses listed; opened in 410 ms, first frame 120 ms after that\. 4K/);
   assert.match(lines[3], /^Covering one drawn test picture of 1920x1080 \(speed only, not accuracy\): detectors loaded in 2\.1 s; .* two photos about 13 s\./);
   assert.match(lines[4], /^Storage: 3\.2 MB used of 2100 MB allowed; kept for good: no; 4 reports, 5 photos, 1 bad reads saved\./);
   assert.match(lines[5], /^Messages: test link \(no number\) opened something: yes; text filled in: yes\./);

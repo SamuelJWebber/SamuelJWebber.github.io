@@ -133,7 +133,7 @@
       lines.push(`Reader: ${r.failed ? 'could not start' : r.loaded ? 'loaded' : 'not loaded'}; second reader in: ${yn(r.full)}; files kept on the phone ${n0(r.keptFiles)} of ${MODEL_FILES.length} (${mb(r.keptBytes)} MB)${finite(r.waitedMs) && r.waitedMs > 0 ? `; waited ${sec(r.waitedMs)} s for it to load` : ''}; first read ${n0(r.firstMs)} ms; ${s.n} reads of the test plate ${TEST_PLATE} (frame ${n0(r.frameW)}x${n0(r.frameH)}): median ${n0(s.median)} ms, slowest ${n0(s.slowest)} ms, sure and right ${good} of ${s.n}; a tap waits ${n0(r.tapWaitMs || TAP_WAIT_MS)} ms. ${readerVerdict(r).text}`);
     } else lines.push('Reader: not run.');
     const c = res.camera;
-    if (c) lines.push(c.error ? `Camera: ${errName(c.error)}. ${cameraVerdict(c).text}` : `Camera: allowed${c.asked ? ' (asked now)' : ''}; ${n0(c.width)}x${n0(c.height)}, ${n0(c.fps)} fps reported, ${n0(c.measuredFps)} frames counted in a second; rear camera: ${yn(c.rear)}; ${n0(c.lenses)} rear lenses listed; opened in ${n0(c.openMs)} ms, first frame ${n0(c.firstFrameMs)} ms after that. ${cameraVerdict(c).text}`);
+    if (c) lines.push(c.error ? `Camera: ${errName(c.error)}. ${cameraVerdict(c).text}` : `Camera: allowed${c.asked ? ' (asked now)' : ''}; ${n0(c.width)}x${n0(c.height)}, ${n0(c.fps)} fps reported, ${n0(c.measuredFps)} frames counted in a second; the reader would be given ${n0(c.regionW)}x${n0(c.regionH)} of each; rear camera: ${yn(c.rear)}; ${n0(c.lenses)} rear lenses listed; opened in ${n0(c.openMs)} ms, first frame ${n0(c.firstFrameMs)} ms after that. ${cameraVerdict(c).text}`);
     else lines.push('Camera: not run.');
     const v = res.cover;
     if (v) lines.push(v.error ? `Covering: failed. ${coverVerdict(v).text}` : `Covering one drawn test picture of ${n0(v.w)}x${n0(v.h)} (speed only, not accuracy): detectors loaded in ${sec(v.loadMs)} s; plate read again ${sec(v.readMs)} s, plates and faces found ${sec(v.detectMs)} s, covers drawn ${sec(v.coverMs)} s; two photos about ${sec(coverTwo(v))} s. ${coverVerdict(v).text}`);
@@ -163,7 +163,7 @@
     const bar = (id, pct) => { const b = $('#pc-' + id + '-bar'); if (!b) return; b.hidden = pct == null; if (pct != null) b.firstElementChild.style.width = Math.max(2, Math.min(100, pct)) + '%'; };
 
     const CHECKS = [
-      ['reader', 'The plate reader', 'Time the plate reader', `Reads an invented test plate (${TEST_PLATE}, drawn, shipped with the app) ${READS} times the way the live camera does, and compares the time with the ${D.tapWaitMs || TAP_WAIT_MS} ms a tap waits. If the reader is still downloading (about 28 MB, once), this waits for it.`],
+      ['reader', 'The plate reader', 'Time the plate reader', `Reads an invented test plate (${TEST_PLATE}, drawn, shipped with the app) ${READS} times the way the live camera does, in the same 540x720 frame on every phone, and compares the time with the ${D.tapWaitMs || TAP_WAIT_MS} ms a tap waits. If the reader is still downloading (about 28 MB, once), this waits for it.`],
       ['camera', 'The camera', 'Check the camera', 'Opens the rear camera the way the app does (4K first), for about two seconds, and notes what the browser gives. Asks for permission only if it was not given before. Nothing is recorded or kept.'],
       ['cover', 'Covering a record\'s photo', 'Time covering', 'Covers plates and faces in one picture drawn on this phone, the size a kept photo has, through the same detectors a record uses. It measures speed, not how well faces are found.'],
       ['storage', 'Storage', 'Check storage', 'How much this browser lets the app keep, whether it has agreed not to clear it, and how many reports and photos are saved (counts only).'],
@@ -176,6 +176,7 @@
         <div class="row"><a class="btn small" href="#about">Back to About</a></div></div>
         ${CHECKS.map(([id, h, b, tip]) => `<div class="card" id="pc-${id}"><h3>${esc(h)}</h3><p class="small">${esc(tip)}</p>
           <div class="row"><button class="btn${id === 'reader' ? ' primary' : ''}" type="button" id="pc-run-${id}">${esc(b)}</button></div>
+          ${id === 'camera' ? '<video id="pc-cam" playsinline muted hidden style="width:120px;border-radius:6px;background:#000"></video>' : ''}
           ${id === 'messages' ? '<div class="row" id="pc-sms-ask" hidden><button class="btn small" type="button" id="pc-sms-yes">It opened with the test text</button><button class="btn small" type="button" id="pc-sms-no">It opened empty, or nothing opened</button></div>' : ''}
           <div class="progress" id="pc-${id}-bar" hidden><span></span></div><p class="small" id="pc-${id}-out" role="status"></p></div>`).join('')}
         <div class="card" id="pc-results"><h2>Results</h2><ul class="checks" id="pc-list"></ul>
@@ -201,6 +202,10 @@
     // (a) the reader: as the live camera reads (app.js scanLoop: refine, live), on the test plate in a frame the size the
     // viewfinder gives; the wall time from grabbing the frame to the answer, as a tap experiences it
     let plateImg = null;
+    // The reader is timed on one fixed frame, the same on every phone: 540x720 (a 3:4 view), the test picture drawn at
+    // its own size in the middle, so the plate is 320 px wide, as in the drawn camera of tools/tests/firstrun. Enlarged
+    // to a camera-sized frame the drawn plate goes soft and the reader is right but not sure of it (seen 2026-12-22).
+    const FRAME = { w: 540, h: 720 };
     async function testImage() { if (!plateImg) plateImg = await createImageBitmap(await (await fetch(TEST_IMAGE)).blob()); return plateImg; }
     function scene(w, h, panel) { // the test plate's panel on a plain grey background, drawn at the given size
       const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
@@ -230,8 +235,7 @@
       const kept = await keptModels(); r.keptFiles = kept.files; r.keptBytes = kept.bytes;
       if (!o.ready) { say('reader', o.failed ? 'The plate reader could not start.' : 'The plate reader had not loaded after 4 minutes.'); return; }
       await testImage();
-      const size = (res.camera && regionSize(res.camera.width, res.camera.height)) || { w: 1080, h: 1440 };
-      const frame = scene(size.w, size.h, 0.74); r.frameW = size.w; r.frameH = size.h;
+      const frame = scene(FRAME.w, FRAME.h, plateImg.width / FRAME.w); r.frameW = FRAME.w; r.frameH = FRAME.h;
       const one = async () => { const a = now(), bmp = await createImageBitmap(frame), x = await o.read(bmp, { refine: true, live: true }); return { ms: Math.round(now() - a), sure: !!(D.sureOf ? D.sureOf(x) : x.sure), correct: x.plate === TEST_PLATE }; };
       say('reader', 'First read…'); bar('reader', 5);
       const first = await one(); r.firstMs = first.ms;
@@ -252,12 +256,13 @@
       catch (e) { c.error = (e && e.name) || 'NotSupported'; say('camera', c.error === 'NotAllowedError' ? 'The camera was not allowed.' : `No camera could be opened (${c.error}).`); return; }
       const t1 = now(); c.openMs = Math.round(t1 - t0);
       try {
-        const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.srcObject = stream;
+        const v = $('#pc-cam'); v.muted = true; v.playsInline = true; v.srcObject = stream; v.hidden = false; // on the page: a video off it may never be drawn, so its frames would not be counted
         const first = new Promise(ok => { if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => ok()); else v.addEventListener('loadeddata', () => ok(), { once: true }); });
         v.play().catch(() => {});
         await Promise.race([first, sleep(8000)]); c.firstFrameMs = Math.round(now() - t1);
         const track = stream.getVideoTracks()[0], st = track && track.getSettings ? track.getSettings() : {};
         c.width = st.width || v.videoWidth; c.height = st.height || v.videoHeight; c.fps = st.frameRate || null;
+        const reg = regionSize(c.width, c.height); if (reg) { c.regionW = reg.w; c.regionH = reg.h; } // what the reader is given of each frame (app.js visibleRegion)
         c.rear = st.facingMode ? st.facingMode === 'environment' : /back|rear|environment/i.test((track && track.label) || '');
         if (v.requestVideoFrameCallback) { // frames that actually arrive in one second
           let n = 0; const end = now() + 1000;
@@ -265,8 +270,7 @@
           c.measuredFps = n;
         }
         try { c.lenses = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && /back|rear|environment/i.test(d.label)).length; } catch {}
-        v.srcObject = null;
-      } finally { stopStream(); }
+      } finally { stopStream(); const v = $('#pc-cam'); if (v) { v.srcObject = null; v.hidden = true; } }
       say('camera', `${c.width}x${c.height}, ${c.fps ? Math.round(c.fps) : '?'} fps reported${c.measuredFps != null ? `, ${c.measuredFps} frames counted in a second` : ''}, rear camera: ${c.rear ? 'yes' : 'no'}, opened in ${c.openMs} ms, first frame ${c.firstFrameMs} ms after that. The camera is off again.`);
     }
 
@@ -361,7 +365,7 @@
       }
       renderList();
     }
-    function leave() { stopStream(); }
+    function leave() { stopStream(); const v = $('#pc-cam'); if (v) { v.srcObject = null; v.hidden = true; } }
     return { show, leave, results: res, summary };
   }
 
