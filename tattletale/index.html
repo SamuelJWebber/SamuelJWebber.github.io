@@ -266,6 +266,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
       <p class="small" id="bk-status" role="status"></p>
       <h3>The plate reader</h3>
       <p class="small" id="cam-facts"></p>
+      <div class="row"><a class="btn small" href="#check" id="about-check">Check this phone</a><span class="small muted">Times the reader, the camera and covering on this phone. Nothing is sent.</span></div>
       <label class="cb small" for="set-still"><input type="checkbox" id="set-still"><span>When a plate needs checking, take a full-size photo for a better read (turn off if the camera freezes or stutters when you tap)</span></label>
       <label class="cb small" for="set-autolight"><input type="checkbox" id="set-autolight"><span>Light comes on by itself when it is dark and no plate is being read</span></label>
       <p class="small" id="miss-note" role="status"></p>
@@ -276,6 +277,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
       <p class="small">Street map: NYC Department of City Planning street centerline (CSCL). Plate finding and reading: open-image-models and fast-plate-ocr by ankandrew. Text reading: PaddleOCR PP-OCRv4 models (Apache 2.0). All on ONNX Runtime Web (MIT). Photo data: exifr (MIT). Complaint data: NYC Open Data, 311 Service Requests. Not affiliated with the City of New York.</p>
     </div>
   </section>
+  <section id="view-check" hidden></section>
 </main>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div id="modal-root"></div>
@@ -294,6 +296,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
 <script src="lib/redact.js"></script>
 <script src="lib/record.js"></script>
 <script src="lib/followup-ui.js"></script>
+<script src="lib/phonecheck.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

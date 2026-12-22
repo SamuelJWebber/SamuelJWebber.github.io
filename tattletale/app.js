@@ -883,7 +883,7 @@ document.addEventListener('click', async e => {
     a.disabled = true;
     try {
       const c = canvasFrom(src, 4096), blob = await toBlob(c, 0.9);
-      const id = await misses.add({ blob, w: c.width, h: c.height, read: d._read || { plate: d.plate || '', via: 'live' }, shown: d.plate || '', truth: d.plateTouched ? d.plate : '', truthState: d.plateState || '', camera: d.camera || null, source: d.fromPhoto ? 'photo' : 'camera', app: 'tt-v15' });
+      const id = await misses.add({ blob, w: c.width, h: c.height, read: d._read || { plate: d.plate || '', via: 'live' }, shown: d.plate || '', truth: d.plateTouched ? d.plate : '', truthState: d.plateState || '', camera: d.camera || null, source: d.fromPhoto ? 'photo' : 'camera', app: 'tt-v16' });
       if (!id) toast(`Bad reads are full (${misses.MAX}). Save them as a .zip in About, then delete them.`);
       else { d._missId = id; toast('Kept on this phone. Type the right plate, then send as usual.'); }
     } catch { toast('Could not keep it: the phone refused to store the picture.'); }
@@ -1531,16 +1531,21 @@ function bindReader() {
   $('#miss-clear').onclick = async e => { const b = e.currentTarget; if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete'; return; } b.dataset.confirm = ''; b.textContent = 'Delete them'; await misses.clear().catch(() => {}); renderReader(); };
 }
 
+// ---------- About > Check this phone (lib/phonecheck.js): figures only a real phone can give; nothing is sent ----------
+const phoneCheck = window.TTPhoneCheck ? TTPhoneCheck.create({ ocr, store, misses, esc, toast, copyText, isIOS, appVersion: 'tt-v16', tapWaitMs: TAP_WAIT_MS,
+  sureOf: x => !!x.plate && x.score >= TTReport.PLATE_MIN_SCORE && TTReport.plateSureAlone(x), // a live vote (noteLive), sure on its own
+  openStream: () => (settings.lens ? openStream(settings.lens).catch(() => openStream()) : openStream()) }) : null;
+
 // ---------- routing ----------
 let currentView = 'report';
-const VIEWS = ['report', 'result', 'queue', 'idling', 'log', 'stats', 'about'];
+const VIEWS = ['report', 'result', 'queue', 'idling', 'log', 'stats', 'about', 'check'];
 function go(v) { if (location.hash !== '#' + v) location.hash = v; else route(); }
 function route() {
   const h = (location.hash || '#report').slice(1); let v = VIEWS.includes(h) ? h : 'report';
   if (v === 'result' && !draft) v = 'report';
   currentView = v;
   for (const x of VIEWS) $('#view-' + x).hidden = x !== v;
-  for (const x of ['report', 'queue', 'idling', 'log', 'stats', 'about']) { const a = $('#nav-' + x); if (x === v || (v === 'result' && x === 'report')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+  for (const x of ['report', 'queue', 'idling', 'log', 'stats', 'about']) { const a = $('#nav-' + x); if (x === v || (v === 'result' && x === 'report') || (v === 'check' && x === 'about')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
   if (v === 'report') { if (settings.camOK && !cam.on) startCamera(); else if (cam.on) scanLoop(); FU.offer(true); }
   else if (v !== 'result') stopCamera();
   if (v === 'result') renderResult(); else $('#view-result').innerHTML = '';
@@ -1550,6 +1555,8 @@ function route() {
   if (v === 'log') renderLog();
   if (v === 'stats') renderStats();
   if (v === 'about') { renderStorage(); renderReader(); }
+  if (v === 'check') { if (phoneCheck) phoneCheck.show($('#view-check')); else $('#view-check').innerHTML = '<div class="card"><p>The phone check did not load. Reload the page to try again.</p></div>'; }
+  else if (phoneCheck) phoneCheck.leave();
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
@@ -1579,7 +1586,7 @@ $('#set-review').checked = !!settings.review;
 FU.init({
   store, read: (bmp, o) => ocr.read(bmp, o), photoMeta, hereNow, keepPhoto, savePhoto, photoName, toast, esc, canvasFrom, download, outcomes: OUTCOMES,
   position: () => (here.lat != null && Date.now() - here.ts < 60000 ? { lat: here.lat, lon: here.lon, acc: here.acc } : null),
-  redraw: () => { if (currentView === 'log') renderLog(); }, fetchJSON: sodaGet, appVersion: 'tt-v15',
+  redraw: () => { if (currentView === 'log') renderLog(); }, fetchJSON: sodaGet, appVersion: 'tt-v16',
 });
 bindAI();
 bindBackup();
