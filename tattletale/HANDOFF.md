@@ -46,10 +46,10 @@ file's history. Nothing personal in here.
   Fixture-proven in Chromium posing as an Android phone; it has never run on a phone.
 - **Saved data:** a photo with no report is cleared only when still unclaimed a day later; a saved copy is checked
   against its checksums before anything is brought in; a report a full phone refused is written again when there
-  is room. The app opens even when the After 311 scripts fail to load. Data saved by older releases: a city row `tt-v14`
-  found by 311 number is read as a possible match ("Not mine", looked at again, its outcome not counted until
-  picked); a look `tt-v15` cut off at 20 rows reads "at least 20"; a record whose row went to another report is said
-  out of date and kept in the saved file (c609468; fixture-proven).
+  is room. The app opens even when the After 311 scripts fail to load. Data saved by older releases: a city row
+  `tt-v14` found by 311 number is read as a possible match ("Not mine", looked at again, its outcome not counted
+  until picked); a look `tt-v15` cut off at 20 rows reads "at least 20"; a record whose row went to another report
+  is said out of date and kept in the saved file (c609468; fixture-proven).
 
 ## Tests (2026-12-22, a Windows laptop, Node 24, Chromium via Playwright 1.64; `BURN-2026-12-22.md` has the last counts)
 - Setup: `cd tools/tests && npm install && npm install --no-save playwright@1.64 && npx playwright install chromium`.
