@@ -127,6 +127,18 @@ test('planCovers: a reader box that is no box (zero size, tiny, NaN, inverted) i
   assert.equal(T.readBoxOK(at(0, 0, T.READ_BOX_MIN.w, T.READ_BOX_MIN.h)), true, 'the smallest box that counts');
 });
 
+test('a rider\'s cover counts for a photo the reader could not check only when it is plate-sized (2% by 1% of the width)', () => {
+  const W = 1920, H = 1080;
+  assert.equal(T.plateSizedCover(T.dragRect(1900, 1060, 1900, 1060, W, H), W), false, 'a tap in a corner: the 12 px floor of a drag');
+  assert.equal(T.plateSizedCover({ x1: 0, y1: 0, x2: 37, y2: 40 }, W), false, '37 px wide on 1920');
+  assert.equal(T.plateSizedCover({ x1: 0, y1: 0, x2: 80, y2: 18 }, W), false, '18 px tall on 1920');
+  assert.equal(T.plateSizedCover({ x1: 100, y1: 100, x2: 138.4, y2: 119.2 }, W), true, '38.4 x 19.2 px: the smallest that counts');
+  assert.equal(T.plateSizedCover(T.fromNorm([0.4, 0.5, 0.5, 0.56], W, H), W), true, 'a plate-sized drag, kept as fractions');
+  assert.equal(T.plateSizedCover({ x1: NaN, y1: 0, x2: 500, y2: 500 }, W), false); assert.equal(T.plateSizedCover(null, W), false);
+  // the smallest plate in the 222 labelled benchmark photos, 4.06% by 2.03% of its photo's width, fits a cover twice that floor
+  assert.ok(0.0406 >= 2 * T.RIDER_MIN.w && 0.0203 >= 2 * T.RIDER_MIN.h - 1e-9);
+});
+
 test('a drag on the preview: any direction, inside the picture, never thinner than 12 px', () => {
   assert.deepEqual(T.dragRect(50, 60, 10, 20, 100, 100), { x1: 10, y1: 20, x2: 50, y2: 60 });
   const tap = T.dragRect(5, 5, 6, 6, 100, 100); assert.ok(tap.x2 - tap.x1 >= 12 && tap.y2 - tap.y1 >= 12 && tap.x1 >= 0);

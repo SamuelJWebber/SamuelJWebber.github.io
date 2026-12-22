@@ -268,6 +268,14 @@
     const rider = (o.rider || []).map(n => fromNorm(n, W, H)).filter(b => area(b) > 0).map(b => ({ ...b, by: 'rider', kind: 'rider' }));
     return [...auto, ...rider];
   }
+  // A cover the rider draws puts a photo the reader could not check back into a record only when it is at least
+  // plate-sized: RIDER_MIN of the picture's width wide, and that share of its width tall (2% by 1% is 38 x 19 px on the
+  // app's 1920 px photo). Half the smallest plate in the 222 labelled benchmark photos (4.1% by 2.0% of the width), and
+  // under the 2.3% a plate takes at the reader's own limit (90 px of a 4K frame, about 9 m away), so any plate the
+  // rider can see fits under a cover that counts, and a tap (dragRect's 12 px floor, 0.6%) does not count.
+  // b: a cover in picture pixels; W: the picture's width.
+  const RIDER_MIN = { w: 0.02, h: 0.01 };
+  const plateSizedCover = (b, W) => !!b && W > 0 && [b.x1, b.y1, b.x2, b.y2].every(Number.isFinite) && b.x2 - b.x1 >= RIDER_MIN.w * W - 1e-9 && b.y2 - b.y1 >= RIDER_MIN.h * W - 1e-9;
   // a rider's cover is kept as fractions of the picture, so it can be redrawn at any size
   const toNorm = (b, W, H) => [b.x1 / W, b.y1 / H, b.x2 / W, b.y2 / H].map(v => Math.round(Math.min(1, Math.max(0, v)) * 1e4) / 1e4);
   const fromNorm = (n, W, H) => { const [a, b, c, d] = (n || []).map(Number); return { x1: Math.min(a, c) * W, y1: Math.min(b, d) * H, x2: Math.max(a, c) * W, y2: Math.max(b, d) * H }; };
@@ -282,7 +290,7 @@
   // lower-cased file name without extension is divisible by 3 (the caller supplies the byte)
   const heldOut = firstByte => firstByte % 3 === 0;
 
-  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, faceRegions, unmirror, letterbox, decodePlates, decodeFaces, decodeFaceRegion, STRIDES, credibleFace, crediblePlate, glassRegions, glassBand, faceFloor, glassPasses, glassReadRegions, glassTiles, toneRange, toneLUT, centreIn, area, iou, grow, merge, inside, fullyCovered, coveredShare, READ_BOX_MIN, readBoxOK, planCovers, toNorm, fromNorm, dragRect, heldOut };
+  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, faceRegions, unmirror, letterbox, decodePlates, decodeFaces, decodeFaceRegion, STRIDES, credibleFace, crediblePlate, glassRegions, glassBand, faceFloor, glassPasses, glassReadRegions, glassTiles, toneRange, toneLUT, centreIn, area, iou, grow, merge, inside, fullyCovered, coveredShare, READ_BOX_MIN, readBoxOK, RIDER_MIN, plateSizedCover, planCovers, toNorm, fromNorm, dragRect, heldOut };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTRedact = api;
 })(typeof self !== 'undefined' ? self : this);
