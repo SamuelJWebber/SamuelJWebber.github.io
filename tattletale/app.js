@@ -103,10 +103,15 @@ function hereNow(ms = 8000) {
 // ---------- plate reader (web worker) ----------
 // The reader arrives in two parts (ocr-worker.js). ready: plates can be read. full: the second reader is in too, so
 // a plate can be sure. done: everything that is going to load has loaded.
+// A reader that dies (worker onerror) or a read that never comes back (READ_TIMEOUT_MS, counted only once the reader
+// is in, so never during the download) fails every read on its way and starts a new worker, once. A second failure
+// stops the reader: READER_STOPPED shows where the reader's status shows, and no tap opens a text (ocr.running()).
+const READ_TIMEOUT_MS = { live: 10000, other: 60000 };
+const READER_STOPPED = 'The plate reader stopped. Reload the app.';
 const ocr = {
-  w: null, ready: false, full: false, done: false, textFailed: false, failed: false, part: 1, loaded: 0, total: 0, seq: 0, pend: new Map(),
+  w: null, ready: false, full: false, done: false, textFailed: false, failed: false, part: 1, loaded: 0, total: 0, seq: 0, pend: new Map(), restarts: 0, stopped: false,
   init() {
-    if (this.w) return; try { this.w = new Worker('ocr-worker.js'); } catch { this.failed = true; return; }
+    if (this.w || this.stopped) return; try { this.w = new Worker('ocr-worker.js'); } catch { this.failed = true; return; }
     this.w.onmessage = e => {
       const m = e.data;
       if (m.type === 'progress') { this.part = m.part || 1; this.loaded = m.loaded; this.total = m.total; updateOcrProgress(); }
@@ -115,15 +120,32 @@ const ocr = {
         if ((m.part || 2) === 2) { this.done = true; this.full = m.textReader !== false; this.textFailed = m.textReader === false; }
         updateOcrProgress(); updateChips();
       }
-      else if (m.type === 'result' || (m.type === 'error' && m.id != null)) { const p = this.pend.get(m.id); this.pend.delete(m.id); p && (m.type === 'result' ? p.ok(m) : p.no(new Error(m.message))); }
+      else if (m.type === 'result' || (m.type === 'error' && m.id != null)) { const p = this.pend.get(m.id); this.pend.delete(m.id); if (p) { clearTimeout(p.timer); m.type === 'result' ? p.ok(m) : p.no(new Error(m.message)); } }
       else if (m.type === 'error') { this.failed = true; updateOcrProgress(); }
     };
+    this.w.onerror = () => this.crash();
     this.w.postMessage({ type: 'init' });
   },
+  crash() {
+    const w = this.w; this.w = null; try { w && w.terminate(); } catch {}
+    const pend = [...this.pend.values()]; this.pend.clear();
+    pend.forEach(p => { clearTimeout(p.timer); p.no(new Error(READER_STOPPED)); });
+    this.ready = this.full = this.done = false; this.part = 1; this.loaded = this.total = 0;
+    if (this.restarts++ < 1) this.init(); else this.stopped = true;
+    updateOcrProgress(); updateChips();
+  },
+  // the reader is in and answering: the only state in which a tap may open a text
+  running() { return !!this.w && this.ready && !this.stopped; },
   // opts.frames: more frames of the same scene, for the reader to line up and average (a dim camera)
   read(bitmap, opts = {}) {
-    this.init(); const id = ++this.seq;
-    return new Promise((ok, no) => { this.pend.set(id, { ok, no }); this.w.postMessage({ type: 'read', id, bitmap, ...opts }, [bitmap, ...(opts.frames || [])]); });
+    this.init();
+    if (!this.w) { bitmap?.close?.(); (opts.frames || []).forEach(f => f.close?.()); return Promise.reject(new Error(this.stopped ? READER_STOPPED : 'The plate reader could not start.')); }
+    const id = ++this.seq;
+    return new Promise((ok, no) => {
+      const p = { ok, no };
+      if (this.ready) p.timer = setTimeout(() => { if (this.pend.get(id) === p) this.crash(); }, opts.live ? READ_TIMEOUT_MS.live : READ_TIMEOUT_MS.other);
+      this.pend.set(id, p); this.w.postMessage({ type: 'read', id, bitmap, ...opts }, [bitmap, ...(opts.frames || [])]);
+    });
   },
 };
 // Each part of the reader is about 14 MB as GitHub Pages sends it; the worker reports progress in those bytes.
@@ -131,6 +153,7 @@ const READER_MB = 14;
 const ocrPct = () => (ocr.total ? Math.min(100, Math.round(100 * ocr.loaded / ocr.total)) : 0);
 function updateOcrProgress() {
   const bar = $('#ocr-progress'), note = $('#ocr-note');
+  if (ocr.stopped) { bar.hidden = true; note.textContent = READER_STOPPED; return; }
   if (ocr.failed) { bar.hidden = true; note.textContent = 'The plate reader could not start on this phone. You can still type the plate.'; return; }
   if (ocr.done) { bar.hidden = true; note.textContent = ocr.textFailed ? 'The second plate reader did not download, so every plate will stop for a check. Reload the page to try again.' : ''; return; }
   if (!ocr.total) return;
@@ -347,7 +370,7 @@ function updateChips() {
   else { loc.textContent = 'Finding your block…'; loc.className = 'vchip'; }
   const lp = livePlate();
   if (lp) { pl.textContent = `${lp.plate} ${lp.state || ''}`.trim() + (lp.rivals ? ' · two plates in view' : !ocr.full ? ' · will need a check' : lp.small ? ' · small: zoom in or step closer' : lp.unsure ? ' · hold steady' : ' ✓'); pl.className = lp.unsure ? 'vchip mono' : 'vchip mono ok'; }
-  else { pl.textContent = !ocr.ready ? (ocr.total ? `Plate reader loading: ${ocrPct()}%` : 'Plate reader loading') : cam.dark ? (cam.canTorch && !cam.torch ? 'Dark: tap Light, or use Phone camera' : 'Dark: move closer, or use Phone camera') : TTCapture.shaky(cam.skips) ? 'Shaky: hold still, or use Phone camera' : 'Plate: point at it, zoom if it is small'; pl.className = 'vchip'; }
+  else { pl.textContent = !ocr.ready ? (ocr.stopped ? READER_STOPPED : ocr.total ? `Plate reader loading: ${ocrPct()}%` : 'Plate reader loading') : cam.dark ? (cam.canTorch && !cam.torch ? 'Dark: tap Light, or use Phone camera' : 'Dark: move closer, or use Phone camera') : TTCapture.shaky(cam.skips) ? 'Shaky: hold still, or use Phone camera' : 'Plate: point at it, zoom if it is small'; pl.className = 'vchip'; }
   tapHint(lp, g);
   drawGuide();
 }
@@ -358,7 +381,7 @@ function tapHint(lp = livePlate(), g = liveGate()) {
   el.hidden = false;
   if (tapBusy) { el.textContent = 'Checking the plate and the block…'; el.className = 'taphint'; return; }
   if (settings.review) { el.textContent = '"Let me check before texting" is on: a tap opens the check screen.'; el.className = 'taphint'; return; }
-  const plate = !ocr.ready ? 'the plate reader is loading' : !lp ? 'no plate read yet' : lp.rivals ? 'two plates in view' : !ocr.full ? 'the second reader is loading' : lp.small ? 'the plate is too small' : lp.unsure ? 'unsure' : '';
+  const plate = ocr.stopped ? 'the plate reader stopped' : !ocr.ready ? 'the plate reader is loading' : !lp ? 'no plate read yet' : lp.rivals ? 'two plates in view' : !ocr.full ? 'the second reader is loading' : lp.small ? 'the plate is too small' : lp.unsure ? 'unsure' : '';
   const place = here.denied ? 'location is off' : !here.place ? (here.lat ? 'not on a city street' : 'finding your block') : g.ok ? '' : placeTrouble() || 'GPS unsure';
   if (!plate && !place && isPhone()) { el.textContent = '✓ One tap opens the text to 311'; el.className = 'taphint ok'; return; }
   if (plate === 'unsure' && (!place || fixComing())) { el.textContent = 'Hold steady: reading the plate again'; el.className = 'taphint'; return; }
@@ -522,7 +545,7 @@ async function tapReport(vkey) {
   if (stale) r.plateUnsure = true;
   // why this tap did not open the text in one go, for the check screen's first line (stopLine)
   r._stop = !lp ? 'none' : stale ? 'stale' : lp.unsure ? 'unsure' : '';
-  const ready = !!r.plate && !r.plateUnsure && others;
+  const ready = ocr.running() && !!r.plate && !r.plateUnsure && others;
   if (ready) {
     await within(keepPhoto(r, c), Math.max(800, 4200 - (mono() - t0)));
     if (tapStillCounts()) {

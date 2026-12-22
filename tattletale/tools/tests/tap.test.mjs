@@ -76,3 +76,68 @@ test('one tap, clock: the tap, the photo and every frame time use the monotonic 
   }
   assert.match(tap, /r\.sentAt = new Date\(\)\.toISOString\(\)/, 'the time stored is the wall clock');
 });
+
+// ---------- the reader worker: dies or hangs, restarts once, then stops and says so ----------
+function readerSandbox() {
+  const workers = [], timers = [], note = { textContent: '' }, bar = { hidden: false, firstElementChild: { style: {} } };
+  class Worker { constructor(url) { this.url = url; this.sent = []; this.ended = false; workers.push(this); } postMessage(m) { this.sent.push(m); } terminate() { this.ended = true; } }
+  const ctx = {
+    Worker, workers, timers, note, bar, updateChips() {},
+    setTimeout: (fn, ms) => { const t = { fn, ms, on: true }; timers.push(t); return t; }, clearTimeout: t => { if (t) t.on = false; },
+    $: q => (q === '#ocr-note' ? note : bar),
+  };
+  vm.createContext(ctx);
+  vm.runInContext([line('const READ_TIMEOUT_MS = '), line('const READER_STOPPED = '), cut('const ocr = {') + ';', line('const READER_MB = '), line('const ocrPct = '), cut('function updateOcrProgress('),
+    'this.ocr = ocr; this.READER_STOPPED = READER_STOPPED; this.READ_TIMEOUT_MS = READ_TIMEOUT_MS;'].join('\n'), ctx);
+  ctx.ready = w => w.onmessage({ data: { type: 'ready', part: 2, textReader: true } });
+  return ctx;
+}
+const bitmap = () => ({ closed: false, close() { this.closed = true; } });
+const settle = p => p.then(v => ['ok', v], e => ['no', e.message]);
+
+test('reader worker: a worker that dies fails the reads on their way and starts a new one, once; a second death stops the reader and says so', async () => {
+  const s = readerSandbox(), { ocr } = s;
+  ocr.init(); s.ready(s.workers[0]);
+  assert.equal(ocr.running(), true);
+  const a = settle(ocr.read(bitmap(), { live: true }));
+  s.workers[0].onerror(new Event('error'));
+  assert.deepEqual(await a, ['no', s.READER_STOPPED], 'the read on its way fails, never hangs');
+  assert.equal(s.workers.length, 2, 'a new worker'); assert.equal(s.workers[0].ended, true);
+  assert.equal(ocr.running(), false, 'no tap opens a text until the new worker is in');
+  s.ready(s.workers[1]); assert.equal(ocr.running(), true);
+  const b = settle(ocr.read(bitmap(), { live: true }));
+  s.workers[1].onerror(new Event('error'));
+  assert.deepEqual(await b, ['no', s.READER_STOPPED]);
+  assert.equal(s.workers.length, 2, 'no third worker'); assert.equal(ocr.stopped, true); assert.equal(ocr.running(), false);
+  s.ocr.init(); assert.equal(s.workers.length, 2, 'init does not start one either');
+  assert.equal(s.note.textContent, 'The plate reader stopped. Reload the app.');
+  const bm = bitmap();
+  assert.deepEqual(await settle(ocr.read(bm, { live: true })), ['no', s.READER_STOPPED], 'a read after that fails at once');
+  assert.equal(bm.closed, true, 'and frees its frame');
+});
+
+test('reader worker: a read that never comes back times out (live 10 s), which counts as a death; a read that answers clears its timer', async () => {
+  const s = readerSandbox(), { ocr } = s;
+  // before the reader is in, a read waits for the download with no timer
+  ocr.init(); const early = ocr.read(bitmap(), {}); assert.equal(s.timers.length, 0);
+  s.ready(s.workers[0]);
+  const first = s.workers[0].sent.find(m => m.type === 'read'); s.workers[0].onmessage({ data: { type: 'result', id: first.id, plate: 'TST1234' } });
+  assert.equal((await early).plate, 'TST1234');
+  const ok = ocr.read(bitmap(), { live: true }), t = s.timers.at(-1);
+  assert.equal(t.ms, 10000, 'live reads wait 10 s');
+  const m = s.workers[0].sent.filter(x => x.type === 'read').at(-1); s.workers[0].onmessage({ data: { type: 'result', id: m.id, plate: 'TST1234' } });
+  assert.equal((await ok).plate, 'TST1234'); assert.equal(t.on, false, 'timer cleared');
+  const hung = settle(ocr.read(bitmap(), { live: true })), photo = settle(ocr.read(bitmap(), { maxSide: 1600 }));
+  assert.equal(s.timers.at(-1).ms, 60000, 'other reads wait 60 s');
+  s.timers.at(-2).fn(); // 10 s pass with no answer
+  assert.deepEqual(await hung, ['no', s.READER_STOPPED]); assert.deepEqual(await photo, ['no', s.READER_STOPPED], 'every read on its way fails');
+  assert.equal(s.workers.length, 2, 'restarted once');
+  s.timers.at(-1).fn(); assert.equal(s.workers.length, 2, 'the old read\'s timer does nothing more');
+  s.ready(s.workers[1]); const again = settle(ocr.read(bitmap(), { live: true })); s.timers.at(-1).fn();
+  assert.deepEqual(await again, ['no', s.READER_STOPPED]); assert.equal(ocr.stopped, true, 'a second time out stops it');
+});
+
+test('reader worker: one tap opens a text only while the reader is running; the plate chip says it stopped', () => {
+  assert.match(cut('async function tapReport('), /const ready = ocr\.running\(\) && /);
+  assert.match(cut('function updateChips('), /ocr\.stopped \? READER_STOPPED/);
+});
