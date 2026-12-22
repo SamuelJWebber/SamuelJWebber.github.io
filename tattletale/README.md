@@ -10,7 +10,7 @@
 
 | | Proof level (2026-12-22) |
 | --- | --- |
-| Tap, plate, block, text opened, report saved | Fixture-proven: 236 unit tests and five browser suites, all on made-up data |
+| Tap, plate, block, text opened, report saved | Fixture-proven: 238 unit tests and five browser suites, all on made-up data |
 | Finding a complaint in the city's data by time and place | Seen live once (2026-12-15, 4 requests), with a made-up report placed at a real public row. No real rider report has been matched |
 | Covering plates and faces on a shared record | Seen on the data, on a laptop: 67 of 67 plates covered on daylight test photos (49 of them one series); 2 of 69 faces left visible on a fresh photo set, 3 of 69 on a fourth, held-out set of people behind glass and in cars; across all four sets 5 of the 21 faces behind glass left visible, against 2 of 307 others |
 | A real phone, a real text to 311, night, rain, real New York plates | Unverified |
@@ -50,7 +50,7 @@ One tap opens the text only when the plate is sure and the place is sure. Anythi
 - **Chosen photos** (from "Choose photos" or the share menu) go out in one tap on a single still read that is sure on its own: two readers agree, 80%, a known format, at least 90 px, no other plate. There is no second frame and no read after the photo, because the photo is the frame that was read.
 - **The reader is running.** If the plate reader dies or does not answer (10 seconds for a camera read, 60 for others), it is restarted once; if it fails again it stops, the camera says "The plate reader stopped. Reload the app.", and no tap opens a text by itself.
 - **The place is sure** when the GPS fix is within 25 m, at most 15 seconds old, and within 40 m of a mapped street.
-- **No repeats.** The same plate never goes out twice in one tap within 30 minutes. Neither does a plate a misread away from it (at most 2 characters added, dropped or changed on a plate of 6 or more, 1 on a shorter one) from within 40 m, or, when either report has no GPS, from the same street in the same borough. Those stop on the check screen, where Text 311 still works.
+- **No repeats.** The same plate never goes out twice in one tap within 30 minutes. Neither does a plate one character added, dropped or changed from it (a two-character misread is not caught), from within 40 m, or, when either report has no GPS, from the same street in the same borough. Those stop on the check screen, where Text 311 still works.
 
 ### The camera
 
@@ -151,7 +151,7 @@ npm ci
 node --test
 ```
 
-That is the unit suite: **236 of 236 pass** (run 2026-12-22 at commit 5e32d6a, Node 24 on Windows). It covers the rules for what a report says and when one tap is allowed, the reader's restart, the store, the photo queue, the copy out and in, the bad reads, the follow-up and the record, the covers, the files kept for offline use, the preview server, and the benchmark's scoring. A job in `.github/workflows/tests.yml` runs it on every push and pull request (added 2026-12-22 on Node 22; not yet seen to run on GitHub).
+That is the unit suite: **238 of 238 pass** (run 2026-12-22 at commit 86734f2, Node 24 on Windows). It covers the rules for what a report says and when one tap is allowed, the reader's restart, the store, the photo queue, the copy out and in, the bad reads, the follow-up and the record, the covers, the files kept for offline use, the preview server, and the benchmark's scoring. A job in `.github/workflows/tests.yml` runs it on every push and pull request (added 2026-12-22 on Node 22; not yet seen to run on GitHub).
 
 The browser suites run in headless Chromium, from this folder, with made-up data only (invented `TST` plates, drawn images, hand-written city rows) and every outside request aborted. They need Playwright (`npm install --no-save playwright@1.64` in `tools/tests`, then `npx playwright install chromium`) and are not run on GitHub.
 
@@ -178,7 +178,7 @@ Two more are run by hand. `firstrun.playwright.mjs --mbps 5` times a first visit
 - **Real New York and New Jersey plates were not measured.** The benchmark photos are mostly Californian; the New York and New Jersey figures are for drawn plates and are a ceiling.
 - **The plate reader misses** dirty, angled, distant and smeared plates, and a misread it repeats in every frame goes out in one tap. The text shows the plate before you send it.
 - **The covers sometimes miss faces behind glass** (above).
-- Two cars whose plates are a misread apart (up to 2 characters on a plate of 6 or more), texted within 30 minutes from within 40 m (or the same street, when either has no GPS): the second stops on the check screen.
+- Two cars whose plates differ by one character (added, dropped or changed), texted within 30 minutes from within 40 m (or the same street, when either has no GPS): the second stops on the check screen.
 
 ## Plate reader: how the models fit
 

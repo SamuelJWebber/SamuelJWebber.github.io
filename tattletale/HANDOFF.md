@@ -18,8 +18,8 @@ file's history. Nothing personal in here.
 - **One tap is stricter.** Besides a sure plate and a sure place, the same plate must be read again from a frame
   captured after the photo, so the car before's plate cannot go out with the next car's photo. Since 2026-12-22 the
   frame, photo, read and tap times are on the phone's steady clock (`performance.now`), so a clock change cannot make
-  an old read count. A plate a misread away from one texted in the last 30 minutes (edit distance at most 2 on a
-  plate of 6 or more, 1 on a shorter one), from within 40 m or, with no GPS on either, the same street in the same
+  an old read count. A plate one character added, dropped or changed from one texted in the last 30 minutes (edit
+  distance 1; not 2, which stopped every fleet van numbered in sequence in the browser test), from within 40 m or, with no GPS on either, the same street in the same
   borough, stops on the check screen. A reader that dies or does not answer (10 s for a camera read, 60 s for others)
   is restarted once; a second failure stops it with "The plate reader stopped. Reload the app." and no tap opens a
   text by itself. **Chosen photos** (gallery or share menu) go out in one tap on a single still read that is sure on
@@ -46,11 +46,14 @@ file's history. Nothing personal in here.
   Fixture-proven in Chromium posing as an Android phone; it has never run on a phone.
 - **Saved data:** a photo with no report is cleared only when still unclaimed a day later; a saved copy is checked
   against its checksums before anything is brought in; a report a full phone refused is written again when there
-  is room. The app opens even when the After 311 scripts fail to load.
+  is room. The app opens even when the After 311 scripts fail to load. Data saved by older releases: a city row `tt-v14`
+  found by 311 number is read as a possible match ("Not mine", looked at again, its outcome not counted until
+  picked); a look `tt-v15` cut off at 20 rows reads "at least 20"; a record whose row went to another report is said
+  out of date and kept in the saved file (c609468; fixture-proven).
 
 ## Tests (2026-12-22, a Windows laptop, Node 24, Chromium via Playwright 1.64; `BURN-2026-12-22.md` has the last counts)
 - Setup: `cd tools/tests && npm install && npm install --no-save playwright@1.64 && npx playwright install chromium`.
-- `node --test` there: **236 of 236** at 5e32d6a (2 s). From `tattletale/`, browser suites run tonight:
+- `node --test` there: **238 of 238** at 86734f2 (2 s). From `tattletale/`, browser suites run tonight:
   `followup.playwright.mjs` 82 of 82 at 5e32d6a; `phonecheck.playwright.mjs` 8 of 8; `update.playwright.mjs` 16 of
   16 (the update from the live release keeps every saved report, photo and setting; fixture-proven, `tt-v14` and
   `tt-v15` to `tt-v16`; run while code was still changing); `flow.playwright.mjs` 45 of 45 before the steady-clock
@@ -110,8 +113,9 @@ file's history. Nothing personal in here.
 - The photo gate fails closed: when the reader cannot find the plate again at record time, the photo is out until
   the rider draws a plate-sized cover or says no plate shows. On a phone where the reader often misses, that will
   happen often. Undo: revert commit 9207688.
-- Two cars whose plates are a misread apart (up to 2 characters on a plate of 6 or more), texted within 30 minutes
-  from within 40 m (or the same street, with no GPS): the second stops on the check screen.
+- Two cars whose plates are one character apart (added, dropped or changed), texted within 30 minutes from within
+  40 m (or the same street, with no GPS): the second stops on the check screen. A misread of two characters is not
+  caught by this rule.
 - Rule (b) of the size limits would drop a real face larger than a quarter of the picture's shorter side when it
   scores under 0.8: no measured photo holds one.
 - With storage full, queued drafts are saved without their photo, and the message repeats once per refused write.
