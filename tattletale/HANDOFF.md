@@ -60,7 +60,7 @@ file's history. Nothing personal in here.
   `phonecheck.playwright.mjs` 8 of 8; `update.playwright.mjs` 16 of 16 (the update from the live release keeps
   every saved report, photo and setting; fixture-proven, `tt-v14` and `tt-v15` to `tt-v16`; run while code was still
   changing); `flow.playwright.mjs` 45 of 45 at 2c9ee4e (a run before it had 8 failures from a two-character repeat
-  rule, since cut to one); `rider.playwright.mjs --size 375x812 --out <folder>` (the walk) 52 screens, no errors, before tonight's fixes.
+  rule, since cut to one); `rider.playwright.mjs --size 375x812 --out <folder>` (the walk) 52 screens, no errors.
   Update and the walk were not rerun after tonight's fixes.
 - `live-followup.playwright.mjs` is run by hand only: at most 6 requests to NYC Open Data, through Node with a
   plain `User-Agent`, stopping at the first 403 or 429. Run once, 2026-12-15: 4 requests, all answered.
