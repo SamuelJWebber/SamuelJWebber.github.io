@@ -12,7 +12,7 @@
 | --- | --- |
 | Tap, plate, block, text opened, report saved | Fixture-proven: 210 unit tests and four browser suites, all on made-up data |
 | Finding a complaint in the city's data by time and place | Seen live once (2026-12-15, 4 requests), with a made-up report placed at a real public row. No real rider report has been matched |
-| Covering plates and faces on a shared record | Seen on the data, on a laptop: 2 of 69 faces left visible on a fresh photo set; 4 of the 8 faces behind glass left visible across all sets |
+| Covering plates and faces on a shared record | Seen on the data, on a laptop: 2 of 69 faces left visible on a fresh photo set; 3 of 69 on a fourth, held-out set of people behind glass and in cars; across all four sets 5 of the 21 faces behind glass left visible, against 2 of 307 others |
 | A real phone, a real text to 311, night, rain, real New York plates | Unverified |
 
 The app has no server, no account and no API key. It is a static site with no build step: this folder is its source.
@@ -106,9 +106,9 @@ The record is one picture: the city's row key and closing words, both photos, a 
 | --- | --- |
 | Plates, 67 held-out photos (daylight, the plate the main subject, photos the detector was chosen on) | 0 of 67 (95% range: up to about 1 in 20 missed) |
 | Faces, a fresh set of 30 photos | 2 of 69 (95% range 0.8 to 10%), both in shadow behind glass: a driver behind a windshield, a driver behind a side window |
-| Faces behind a windshield or a window, all three sets | 4 of 8 |
+| Faces behind a windshield or a window, the first three sets | 4 of 8 |
 | All other faces, all three sets (the first two sets were used to tune the covers) | 0 of 251 |
-| Fourth measurement, 35 held-out photos of people behind glass | Fourth measurement: see tools/bench/HIDING-RESULTS.md |
+| Fourth measurement, 35 held-out photos of people behind glass (2026-12-22; seen on the data, scored once) | 3 of 69 faces left visible (95% 1.5% to 12.0%); behind glass 1 of 13; in the reported car 1 of 25. A lower face floor inside a car's glass, chosen on other photos before this run, left the same three visible, so it was not shipped. Across all sets, 5 of 21 faces behind glass have stayed visible, against 2 of 307 others. `tools/bench/HIDING-RESULTS.md` |
 
 A driver sitting in the reported car is exactly the case the covers miss. So the record screen leads with it: look at the car's windshield and windows, and cover any face you see. The 69 faces come from 14 photos, so the true range is wider than the one printed. Nothing was measured in the dark, in rain or on a phone. Covering two photos takes 11 to 14 seconds on a laptop, and longer on a phone.
 

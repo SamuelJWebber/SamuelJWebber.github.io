@@ -3,6 +3,30 @@
 Seen on the data, on a laptop (headless Chromium, the app's own `redact-worker.js`). Nothing here was measured on a
 phone. Least flattering figure first.
 
+## Faces behind glass, fourth measurement, held out, 2026-12-22: the choice does not beat the covers as shipped
+Run once, by the manager, after the choice below was committed (8811b29, 04:10 New York time) and after the label
+file was frozen (SHA-256 27467a3c150dbc3b367fcfb70c1b22031d23eacaccc6dc8829d4669f7e616ac4, 03:48). One detector run
+of the app's own worker on the 35 held-out photos (`heldout4`, w01 to w25 and x01 to x10; headless Chromium, 67 s,
+04:16), scored both ways with the commands at the end of the section below. Seen on the data, on a laptop.
+
+| | faces left visible (of 69) | behind glass | in the reported car | median picture covered | pictures over 25% / 50% covered | seconds per photo (median) |
+| --- | --: | --: | --: | --: | --: | --: |
+| the covers as shipped | 3 (95% 1.5% to 12.0%) | 1 of 13 | 1 of 25 | 10.1% | 5 / 2 | 3.0 |
+| the choice (glass rule 1, floor 0.2) | 3 (95% 1.5% to 12.0%) | 1 of 13 | 1 of 25 | 10.1% | 5 / 2 | 3.0 |
+
+- **The same three faces are left visible both ways**: a dark face behind glass (21 px high), a dark profile in the
+  reported car (30 px), and a partly hidden profile (40 px). So by the spec's rule **nothing ships**: `TUNE` in
+  `lib/redact.js` still carries no `glass`, the covers stay as they are, and so does the warning before sharing.
+- **The set is short of the plan.** 35 photos (the plan said at least 40; the photo source refused further requests
+  on 12-15) holding 69 faces, 13 behind glass (the plan hoped for 30), 25 in the car the rider would report. The
+  interval treats faces as independent; they come from 24 photos, so the true range is wider.
+- **Behind glass, all four sets together:** 5 of 21 faces behind glass left visible (4 of 8 on the development
+  sets, 1 of 13 here), against 2 of 307 other faces (0 of 251 and 2 of 56). The warning's advice to look hardest at
+  windshields and windows stands.
+- **The labels:** two raters who built nothing labelled the photos (23 on 12-15, 12 tonight, the same written rules);
+  on five photos both labelled, they agreed on 17 of 19 faces, and the two in dispute are people seen from behind.
+  The look through the covered pictures by a third person who built nothing: see the line below when it is in.
+
 ## Faces behind glass, fourth measurement, development, 2026-12-22: the choice, frozen before any held-out number
 By `HIDING-SPEC.md`, "Faces behind glass, fourth measurement". **Nothing in this section used the held-out photos:**
 no detector ran on them for it, and their labels were not read. The section was committed before the one held-out
