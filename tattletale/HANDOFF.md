@@ -19,7 +19,8 @@ of 2026-12-08 are in `README.md` ("Plate benchmark") and in this file's history.
   camera says what a tap will do; the check screen's first line says why it stopped; the buttons no longer move
   under the thumb; the 311 website steps are in the order the rider does them.
 - **After 311** (My reports): a 311 number is not the key of the city's open data, so the app finds the city's row
-  by time and place (150 m, from 15 minutes before to 6 hours after the send, also enforced on the phone) and calls
+  by time and place (150 m, from 15 minutes before the text or the website was opened to 6 hours after the later
+  of that and the time the rider said it was sent, also enforced on the phone; since 2026-12-22) and calls
   it a possible match until the rider picks it; a pick can be taken back. The city's closing words are quoted word
   for word; the labels are "Police saw no criminal violation" and "Corrected, no ticket" (older saved reports hold
   "Gone when police came" and "Moved along, no ticket": read through `TTReport.labelOf`, never rewritten unasked).
@@ -75,9 +76,16 @@ of 2026-12-08 are in `README.md` ("Plate benchmark") and in this file's history.
 
 ## Unverified, or known and left
 - **No real rider report has been matched to a city row yet.** The live look placed a made-up report at a real
-  row's point. The search runs from 15 minutes before to 6 hours after the text or the website was OPENED ("I sent
-  it" does not move that time), returns at most 20 rows, and a busy spot can push the rider's own row out. Two of
-  the rider's reports on one city row now say so on both panels.
+  row's point. Since 2026-12-22 the search runs from 15 minutes before the text or the website was opened to 6
+  hours after the later of that and the time the rider said it was sent ("I sent it", or a pasted 311 number);
+  the app does not know when 311 received it. The query asks for at most 50 rows, earliest first, keeps the 20
+  nearest in time and place, and the panel says when the search was cut off. A city row picked for one report
+  is shown as taken on another, with "Move it to this report"; every time-and-place match says "It may be
+  someone else's complaint about the same place". A "strong" possible match needs the only row, not cut off,
+  within 60 m, logged after the text was opened and within 30 minutes of the later time, and the two times
+  within an hour. Limits left: a stranger's row logged within 30 minutes after the opening still reads as
+  strong; with a very late "I sent it" and over 50 rows the latest rows are the ones dropped. How long a
+  complaint takes to appear in the city's data is not measured (seen once, 2026-12-09: 20 to 44 hours).
 - iOS Safari was never run. The idling video flow was not exercised. Fonts still load from Google.
 - The photo gate fails closed: when the reader cannot find the plate again at record time, the photo is out until
   the rider covers it or says no plate shows. On a phone where the reader often misses, that will happen often.

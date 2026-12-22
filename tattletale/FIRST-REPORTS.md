@@ -46,12 +46,16 @@ The app is wrong if 311 files it under anything else, or replies that bus stops 
 
 ## Afterwards: "After 311" in My reports
 - 311's status page is live. NYC Open Data, which the app reads, is published **once a day** (the dataset says
-  "Daily"). On 2026-12-09 its newest complaint was from 02:06 the morning before, so a report shows up **about 20 to
-  44 hours** after you send it (seen once, not measured over many days).
+  "Daily"). On 2026-12-09 its newest complaint was from 02:06 the morning before, 20 to 44 hours old. That was
+  seen once: how long a report takes to show up is **not measured**.
 - A 311 number is not the key the open data uses, so the app never looks your number up there. From 20 hours after
   you sent, open **My reports** and the report: under **After 311** the app shows the illegal-parking complaints the
-  city logged within 150 m of where you stood, from 15 minutes before to 6 hours after you sent. One candidate is
-  called a possible match; several are listed to choose from. Compare with 311's status page for your number, then
+  city logged within 150 m of where you stood, from 15 minutes before the text or the website was opened to 6
+  hours after the later of that and the time you told the app it was sent ("I sent it", or the pasted number);
+  the app does not know when 311 received it. At most 50 rows are asked for and the 20 nearest are kept; the
+  panel says when the search was cut off. One candidate is called a possible match ("It may be someone else's
+  complaint about the same place"); several are listed to choose from. A row you already picked for another
+  report is shown as taken, with "Move it to this report". Compare with 311's status page for your number, then
   tap **This one is mine** ("Not mine: show the choices again" takes it back).
 - The app is wrong if: 311's status page shows your complaint but the app offers no candidate two evenings later;
   the row you recognise as yours has another descriptor, a point more than 150 m from where you stood, or a closing
