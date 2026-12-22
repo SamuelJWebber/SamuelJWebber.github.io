@@ -122,7 +122,7 @@ try {
   await step('Copy results: a plain summary, figures only, the test plate the only plate, nothing sent', async () => {
     await page.click('#pc-copy');
     let s = await page.evaluate(() => navigator.clipboard.readText().catch(() => ''));
-    if (!s) s = await page.locator('#copy-area').inputValue().catch(() => '');
+    if (!s) { s = await page.locator('#copy-area').inputValue().catch(() => ''); await page.click('#copy-close').catch(() => {}); } // no clipboard: the app's copy box, closed again
     s = s.replace(/\r\n/g, '\n'); // the Windows clipboard gives lines back with CR LF
     assert.equal(s, await page.evaluate(() => window.__curbTest.phoneCheck.summary));
     assert.equal(s.split('\n').length, 7);

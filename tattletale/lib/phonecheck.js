@@ -125,7 +125,7 @@
   // no photo, no plate but the test plate, no report, no error text. The user agent is the browser's own.
   const yn = x => (x == null ? '?' : x ? 'yes' : 'no');
   const n0 = x => (finite(x) ? String(Math.round(x)) : '?');
-  const ERRORS = ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'OverconstrainedError', 'SecurityError', 'AbortError', 'NotSupported'];
+  const ERRORS = ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'OverconstrainedError', 'SecurityError', 'AbortError', 'NotSupportedError', 'NotSupported'];
   const errName = e => (ERRORS.includes(e) ? e : 'an error');
   const cleanUA = ua => String(ua || '').replace(/[^\x20-\x7e]/g, '').slice(0, 300);
   function summaryText(res, o = {}) {

@@ -151,6 +151,7 @@ test('the copied summary holds no place, no plate but the test plate, no report 
   const e = P.summaryText({ camera: { error: 'Error: plate QRS5555 at 40.7' }, cover: { error: true, message: 'QRS5555' } });
   assert.ok(!e.includes('QRS5555') && !e.includes('40.7'), e);
   assert.match(e, /Camera: an error\./);
+  assert.match(P.summaryText({ camera: { error: 'NotSupportedError' } }), /Camera: NotSupportedError\./, 'a known error is named (Chromium with no camera says this)');
   // nothing run: every line says so
   assert.equal(P.summaryText({}).split('\n').filter(l => / not (run|tried)\.$/.test(l)).length, 6);
 });
