@@ -10,7 +10,7 @@
 
 | | Proof level (2026-12-22) |
 | --- | --- |
-| Tap, plate, block, text opened, report saved | Fixture-proven: 238 unit tests and five browser suites, all on made-up data |
+| Tap, plate, block, text opened, report saved | Fixture-proven: 239 unit tests and five browser suites, all on made-up data |
 | Finding a complaint in the city's data by time and place | Seen live once (2026-12-15, 4 requests), with a made-up report placed at a real public row. No real rider report has been matched |
 | Covering plates and faces on a shared record | Seen on the data, on a laptop: 67 of 67 plates covered on daylight test photos (49 of them one series); 2 of 69 faces left visible on a fresh photo set, 3 of 69 on a fourth, held-out set of people behind glass and in cars; across all four sets 5 of the 21 faces behind glass left visible, against 2 of 307 others |
 | A real phone, a real text to 311, night, rain, real New York plates | Unverified |
@@ -141,7 +141,7 @@ A closing time is when a result was entered. Nothing in the study says an office
 
 ## Check this phone
 
-About > Check this phone (or the address `#check`) turns a first opening on a phone into figures: how long a live plate read of a drawn test plate (`TST4567`, shipped with the app) takes against the 1.8 s a tap waits, what the camera gives, how long covering a record's photo takes, how much the browser keeps, whether Messages opens with the text filled in (a test text to nobody, "TattleTale test, do not send"), and what the browser says about itself. Each check runs only when its button is pressed. The reader's verdict: two median reads inside the 1.8 s and no read over it, "One tap will usually work"; only one read fits, "will often stop on the check screen"; a read over 1.8 s, "will usually stop". Nothing is sent: Copy results gives a figures-only summary (no place, no photo, nothing from a report). It has run only in headless Chromium on a laptop (`tools/tests/phonecheck.playwright.mjs`), never on a phone.
+About > Check this phone (or the address `#check`) turns a first opening on a phone into figures: how long a live plate read of a drawn test plate (`TST4567`, shipped with the app) takes against the 1.8 s a tap waits, what the camera gives, how long covering a record's photo takes, how much the browser keeps, whether Messages opens with the text filled in (a test text to nobody, "TattleTale test, do not send"), and what the browser says about itself. Each check runs only when its button is pressed. The reader's verdict is judged on a slow read (1 in 10), not the median: twice that slow read inside the 1.8 s, and no read over it, "One tap will usually work on the test plate"; the median inside but slow reads too slow, "will often stop on the check screen"; the median over 1.8 s, "will usually stop". It says the test plate is the best case: on a street reads are slower by an amount not measured. Nothing is sent: Copy results gives a figures-only summary (browser and system by family and major version only; no place, no photo, nothing from a report, not even the report counts). It has run only in headless Chromium on a laptop (`tools/tests/phonecheck.playwright.mjs`), never on a phone.
 
 ## Tests
 
@@ -151,7 +151,7 @@ npm ci
 node --test
 ```
 
-That is the unit suite: **238 of 238 pass** (run 2026-12-22 at commit 1041c59, Node 24 on Windows). It covers the rules for what a report says and when one tap is allowed, the reader's restart, the store, the photo queue, the copy out and in, the bad reads, the follow-up and the record, the covers, the files kept for offline use, the preview server, Check this phone's verdicts, and the benchmark's scoring. A job in `.github/workflows/tests.yml` runs it on every push and pull request (added 2026-12-22 on Node 22; not yet seen to run on GitHub).
+That is the unit suite: **239 of 239 pass** (run 2026-12-22 at commit e48198e, Node 24 on Windows). It covers the rules for what a report says and when one tap is allowed, the reader's restart, the store, the photo queue, the copy out and in, the bad reads, the follow-up and the record, the covers, the files kept for offline use, the preview server, Check this phone's verdicts, and the benchmark's scoring. A job in `.github/workflows/tests.yml` runs it on every push and pull request (added 2026-12-22 on Node 22; not yet seen to run on GitHub).
 
 The browser suites run in headless Chromium, from this folder, with made-up data only (invented `TST` plates, drawn images, hand-written city rows) and every outside request aborted. They need Playwright (`npm install --no-save playwright@1.64` in `tools/tests`, then `npx playwright install chromium`) and are not run on GitHub.
 

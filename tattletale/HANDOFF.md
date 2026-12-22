@@ -54,7 +54,7 @@ file's history. Nothing personal in here.
 
 ## Tests (2026-12-22, a Windows laptop, Node 24, Chromium via Playwright 1.64; `BURN-2026-12-22.md` has the last counts)
 - Setup: `cd tools/tests && npm install && npm install --no-save playwright@1.64 && npx playwright install chromium`.
-- `node --test` there: **238 of 238** at 1041c59 (2 s). From `tattletale/`, browser suites run tonight:
+- `node --test` there: **239 of 239** at e48198e (2 s). From `tattletale/`, browser suites run tonight:
   `followup.playwright.mjs` 82 of 82 at 1041c59 (at 040013a one step failed, a fault in the test);
   `phonecheck.playwright.mjs` 8 of 8 with Chromium's fake camera and 8 of 8 with none at 86734f2;
   `update.playwright.mjs` 16 of 16 (the update from the live release keeps every saved report, photo and setting;
@@ -91,9 +91,11 @@ and pass the text on. It times items 1 and 4 (a live read of the invented test p
 waits; covering one drawn picture the size of a kept photo through the real detectors, speed only) and reads 6 (the
 browser's quota and whether it agreed to keep the data), the camera's resolution, frame rate and lens, and whether
 Messages opens with a text filled in (a test text with no number; the rider says what opened). Nothing is sent; the
-copy holds figures only. Seen in headless Chromium on the laptop only, never on a phone. Its reader verdict: two
-median reads inside the 1.8 s (and no read over it) = one tap usually works; one read inside = often stops on the
-check screen; a read longer than the wait = usually stops.
+copy holds figures only (browser and system by family and major version, no report counts). Seen in headless
+Chromium on the laptop only, never on a phone. Its reader verdict is judged on the 1-in-10 slow read: twice it inside
+the 1.8 s (no read over, none lost) = one tap usually works on the test plate; the median inside = often stops on
+the check screen; the median over = usually stops. It says the test plate is the best case (one large drawn plate,
+the camera off): street reads are slower by an amount not measured.
 1. **How long a live read takes.** One tap needs a read of a frame captured after the photo within 1.8 s
    (`TAP_WAIT_MS` in `app.js`). If reads take much over a second, most taps will stop on the check screen saying
    "The plate was not read again after the photo"; then raise it (the burst plus the wait must stay under about
