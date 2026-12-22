@@ -1,66 +1,85 @@
 # HANDOFF: TattleTale NYC (`/tattletale/`)
 
-Rewritten 2026-12-15 at the end of that day's run (two assistants share this file; rewrite it, never append). The
-site-wide HANDOFF is `../HANDOFF.md`. The day's own state file is `BURN-2026-12-15.md`; the plate reader's numbers
-of 2026-12-08 are in `README.md` ("Plate benchmark") and in this file's history. Nothing personal in here.
+Rewritten 2026-12-22 near the end of that night's run (two assistants share this file; rewrite it, never append).
+The site-wide HANDOFF is `../HANDOFF.md`. The night's own state file is `BURN-2026-12-22.md` (the run before:
+`BURN-2026-12-15.md`); the plate reader's numbers of 2026-12-08 are in `README.md` ("Plate benchmark") and in this
+file's history. Nothing personal in here.
 
-## State on 2026-12-15
+## State on 2026-12-22
 - **Live on `main`: service worker `tt-v14`** (since 2026-12-08). Nothing of the work below is published.
-- **Branch `claude/burn-2026-12-15`** (cut from `claude/burn-2026-12-09`, which was cut from `main` at 889ba61) holds
-  everything since: "After 311" and the record (12-09), and today's rounds. It is **`tt-v15`**. Merging it into
-  `main` publishes it; that is the owner's decision. `BURN-2026-12-15.md` lists what is merged and rerun.
+- **Branch `claude/burn-2026-12-22`** (cut from `claude/burn-2026-12-15` at ee4f283; that line goes back to
+  `claude/burn-2026-12-09`, cut from `main` at 889ba61) holds everything since: "After 311" and the record (12-09),
+  the rounds of 12-15 and 12-22. It is **`tt-v16`**. Merging it into `main` publishes it; that is the owner's
+  decision. `BURN-2026-12-22.md` lists what is merged and rerun.
 - **Nothing has been seen on a phone, by anyone. Nothing was ever sent to 311.** Every figure is from a laptop,
   fixtures in headless Chromium, public data, or (once) the live city data.
 
 ## What the branch changes for a rider (against the live release)
 - **One tap is stricter.** Besides a sure plate and a sure place, the same plate must be read again from a frame
-  captured after the photo, so the car before's plate cannot go out with the next car's photo; a plate one
-  character off one texted in the last 30 minutes from the same spot stops on the check screen. One line under the
-  camera says what a tap will do; the check screen's first line says why it stopped; the buttons no longer move
-  under the thumb; the 311 website steps are in the order the rider does them.
+  captured after the photo, so the car before's plate cannot go out with the next car's photo. Since 2026-12-22 the
+  frame, photo, read and tap times are on the phone's steady clock (`performance.now`), so a clock change cannot make
+  an old read count. A plate a misread away from one texted in the last 30 minutes (edit distance at most 2 on a
+  plate of 6 or more, 1 on a shorter one), from within 40 m or, with no GPS on either, the same street in the same
+  borough, stops on the check screen. A reader that dies or does not answer (10 s for a camera read, 60 s for others)
+  is restarted once; a second failure stops it with "The plate reader stopped. Reload the app." and no tap opens a
+  text by itself. **Chosen photos** (gallery or share menu) go out in one tap on a single still read that is sure on
+  its own: no second frame, no read after the photo. One line under the camera says what a tap will do; the check
+  screen's first line says why it stopped; the buttons no longer move under the thumb; the 311 website steps are in the order the rider does them.
 - **After 311** (My reports): a 311 number is not the key of the city's open data, so the app finds the city's row
-  by time and place (150 m, from 15 minutes before the text or the website was opened to 6 hours after the later
-  of that and the time the rider said it was sent, also enforced on the phone; since 2026-12-22) and calls
-  it a possible match until the rider picks it; a pick can be taken back. The city's closing words are quoted word
-  for word; the labels are "Police saw no criminal violation" and "Corrected, no ticket" (older saved reports hold
-  "Gone when police came" and "Moved along, no ticket": read through `TTReport.labelOf`, never rewritten unasked).
+  by time and place: 150 m, from 15 minutes before the text or website was opened to 6 hours after it, or after "I
+  sent it" when that tap came within 12 hours of the opening; a later tap does not move the search and the panel
+  says so. Also enforced on the phone. It asks for 50 rows, lists the 20 nearest; a cut-off search says there may be
+  more. One row is a possible match until the rider picks it; a pick can be taken back. A row picked for one report
+  is shown as taken on the others and can be moved; "Save my records as a file" writes one city row once. The
+  city's closing words are quoted word for word; the labels are "Police saw no criminal violation" and "Corrected,
+  no ticket" (older saved reports hold "Gone when police came" and "Moved along, no ticket": read through
+  `TTReport.labelOf`, never rewritten unasked). The publishing delay is seen once, not measured, wherever it appears.
 - **The record** ("closed, and still there"): two photos with plates and faces covered, the reported plate also at
-  the box where the app's reader read it; a photo whose plate cover cannot be checked is left out until the rider
-  covers it or says no plate shows; a warning with the measured figures and a tick before Share; a match the rider
-  has not picked is never graded better than "fair".
+  the box where the app's reader read it (a box under 8 by 4 px, or one that is no box, is not a cover); a photo whose
+  plate cover cannot be checked is left out until the rider draws a cover at least plate-sized (2% by 1% of the
+  photo's width) or says no plate shows; a warning that the app "sometimes" does not cover a face behind a windshield
+  or window, with the figure (5 of 21), and a tick before Share; a match the rider has not picked is never graded
+  better than "fair".
+- **Check this phone** (About, or `#check`; new 2026-12-22): times the plate reader on a drawn test plate
+  (`TST4567`) against the 1.8 s a tap waits, and reports the camera, the time to cover a record's photo, storage,
+  whether Messages opens with a filled-in test text, and the browser. Nothing is sent; the copy holds figures only.
+  Fixture-proven in Chromium posing as an Android phone; it has never run on a phone.
 - **Saved data:** a photo with no report is cleared only when still unclaimed a day later; a saved copy is checked
   against its checksums before anything is brought in; a report a full phone refused is written again when there
   is room. The app opens even when the After 311 scripts fail to load.
 
-## Tests (2026-12-15, a Windows laptop, Chromium via Playwright 1.64; see `BURN-2026-12-15.md` for the last counts)
+## Tests (2026-12-22, a Windows laptop, Node 24, Chromium via Playwright 1.64; `BURN-2026-12-22.md` has the last counts)
 - Setup: `cd tools/tests && npm install && npm install --no-save playwright@1.64 && npx playwright install chromium`.
-- `node --test` there (unit, about 190 tests, 2 s). From `tattletale/`: `node tools/tests/flow.playwright.mjs`,
-  `followup.playwright.mjs`, `update.playwright.mjs` (the update from `origin/main` to this copy: reports, photos,
-  queue, second looks, bad reads, settings compared byte for byte; a half-failed update; two tabs; going back),
-  `rider.playwright.mjs --size 375x812 --out <folder>` (the walk, every screen photographed).
+- `node --test` there: **236 of 236** at 5e32d6a (2 s). From `tattletale/`, browser suites run tonight:
+  `followup.playwright.mjs` 82 of 82 at 5e32d6a; `phonecheck.playwright.mjs` 8 of 8; `update.playwright.mjs` 16 of
+  16 (the update from the live release keeps every saved report, photo and setting; fixture-proven, `tt-v14` and
+  `tt-v15` to `tt-v16`; run while code was still changing); `flow.playwright.mjs` 45 of 45 before the steady-clock
+  and reader-restart commits; `rider.playwright.mjs --size 375x812 --out <folder>` (the walk) 52 screens, no
+  errors, before tonight's fixes. Flow, update and the walk were not rerun at the final commit.
 - `live-followup.playwright.mjs` is run by hand only: at most 6 requests to NYC Open Data, through Node with a
   plain `User-Agent`, stopping at the first 403 or 429. Run once, 2026-12-15: 4 requests, all answered.
 - `node tools/phone-preview.mjs`: serves this copy at `http://localhost:8377/tattletale/` on this computer only;
   with the phone on a USB cable and `adb reverse tcp:8377 tcp:8377` the phone can try it without publishing.
-  Not tried with a phone (no `adb` on the laptop that day).
+  Not tried with a phone.
 
 ## Hiding plates and faces in a record (`tools/bench/HIDING-SPEC.md`, `HIDING-RESULTS.md`)
 - Plates: 67 of 67 held-out labelled plates fully covered (daylight, plate the main subject, photos the detector
-  was chosen on). All 222 still covered after today's changes (recorded boxes).
-- Faces, second measurement: rules before numbers; tuned on 26 photos; **held out, 30 photos, a rater who built
-  nothing: 1 of 93 faces left visible** (95% 0.2 to 5.8%), 4 of 93 before the tuning. It cost covered area: 9 of
-  those 30 pictures more than half black.
-- Third measurement: boxes of impossible size are dropped and covers joined only above an overlap of 0.3. On the
-  56 development pictures (tuned on): pictures more than half covered 9 -> 0, the same faces and all plates hidden.
-  **Held out, 30 further photos, a rater who built nothing: 2 of 69 faces left visible** (95% 0.8 to 10.0%), both
-  in shadow behind glass (drivers); no picture more than 25% covered. The record screen's warning quotes this.
-  Every face missed in all three measurements is dark and behind glass: **4 of the 8 faces behind glass stayed
-  visible, against 0 of 251 others.** A driver behind the windshield of the reported car is the app's own scene,
-  so the warning leads with it. Nothing was tried to make the detector see through glass.
+  was chosen on; 49 of the 67 photos are one series). Not a figure for photos let in by "No plate shows" or a
+  rider's own cover, which are the photos where the reader failed. All 222 covered (recorded boxes, 2026-12-10).
+- Faces, second and third measurements (2026-12-15): rules before numbers, held-out sets labelled by raters who built
+  nothing. Third (the covers as they are): **2 of 69 faces left visible** (95% 0.8 to 10.0%), both in shadow behind
+  glass (drivers); no picture more than 25% covered.
+- **Fourth measurement, 2026-12-22, held out:** 35 photos of people behind glass and in cars, labels frozen before
+  scoring, scored once: **3 of 69 left visible** (95% 1.5 to 12.0%); behind glass 1 of 13; in the reported car 1
+  of 25. The choice frozen on development photos (glass rule 1, a lower face floor inside a car's glass) left the
+  same three, so nothing shipped; rules 2 to 4 are in the code, off. A third person looked through the 35 covered
+  pictures: no recognisable face, no readable plate; two pictures ruined by covers (about 80% and 60%).
+- **Across all four sets: 5 of 21 faces behind glass stayed visible, against 2 of 307 others.** The warning says
+  "sometimes" and leads with the reported car's windshield.
 - The photos and labels stay outside the repository (public Commons photos; source lists beside them).
 
-## Only a real phone can tell (Android, Chrome). About > "The plate reader" prints what the camera gave the app
-1. **How long a live read takes.** One tap now needs a read of a frame captured after the photo within 1.8 s
+## Only a real phone can tell (Android, Chrome). About > Check this phone measures 1, 4 and 6 in part
+1. **How long a live read takes.** One tap needs a read of a frame captured after the photo within 1.8 s
    (`TAP_WAIT_MS` in `app.js`). If reads take much over a second, most taps will stop on the check screen saying
    "The plate was not read again after the photo"; then raise it (the burst plus the wait must stay under about
    4 s: Chrome counts a tap as the rider's for about 5).
@@ -76,21 +95,23 @@ of 2026-12-08 are in `README.md` ("Plate benchmark") and in this file's history.
 
 ## Unverified, or known and left
 - **No real rider report has been matched to a city row yet.** The live look placed a made-up report at a real
-  row's point. Since 2026-12-22 the search runs from 15 minutes before the text or the website was opened to 6
-  hours after the later of that and the time the rider said it was sent ("I sent it", or a pasted 311 number);
-  the app does not know when 311 received it. The query asks for at most 50 rows, earliest first, keeps the 20
-  nearest in time and place, and the panel says when the search was cut off. A city row picked for one report
-  is shown as taken on another, with "Move it to this report"; every time-and-place match says "It may be
-  someone else's complaint about the same place". A "strong" possible match needs the only row, not cut off,
-  within 60 m, logged after the text was opened and within 30 minutes of the later time, and the two times
-  within an hour. Limits left: a stranger's row logged within 30 minutes after the opening still reads as
-  strong; with a very late "I sent it" and over 50 rows the latest rows are the ones dropped. How long a
-  complaint takes to appear in the city's data is not measured (seen once, 2026-12-09: 20 to 44 hours).
+  row's point. A "strong" possible match needs the only row, not cut off, within 60 m, logged after the text was
+  opened and within 30 minutes of the later time, and the two times within an hour. Limits left: a stranger's row
+  logged within 30 minutes after the opening still reads as strong; at a busy spot a late sender's own row can fall
+  beyond the 50; a city row logged in the repeated hour when daylight time ends (1:00 to 1:59 AM) is read as the
+  first of the two hours, so the rider's own row can be dropped from the candidates (one hour a year; not fixed).
+- A misread that repeats in every frame (TST1284 for TST1234) goes out in one tap: the rule does not check
+  characters against anything but the reader.
+- Going back to `tt-v14` online overwrites the city row of matched reports; `tt-v16` restores the pick at its next
+  look, but only within 14 days of sending.
+- A half-failed update runs the new code under the old service worker: it opens offline with every report, but
+  leaves a record's photos out (the cover worker was not fetched).
 - iOS Safari was never run. The idling video flow was not exercised. Fonts still load from Google.
 - The photo gate fails closed: when the reader cannot find the plate again at record time, the photo is out until
-  the rider covers it or says no plate shows. On a phone where the reader often misses, that will happen often.
-  Undo: revert commit 9207688.
-- Fleet vans with plates one character apart, parked together, stop on the check screen (the near-duplicate rule).
+  the rider draws a plate-sized cover or says no plate shows. On a phone where the reader often misses, that will
+  happen often. Undo: revert commit 9207688.
+- Two cars whose plates are a misread apart (up to 2 characters on a plate of 6 or more), texted within 30 minutes
+  from within 40 m (or the same street, with no GPS): the second stops on the check screen.
 - Rule (b) of the size limits would drop a real face larger than a quarter of the picture's shorter side when it
   scores under 0.8: no measured photo holds one.
 - With storage full, queued drafts are saved without their photo, and the message repeats once per refused write.

@@ -8,6 +8,9 @@ finds the city's record of it. Only the owner sends. Pick cars you can photograp
 page), the 311 number exactly as given (it looks like `311-12345678`), and the "Where:" line the app sent.
 Send those to the next session. Do not post them anywhere: the thread has your phone number in it.
 
+**Before the first report:** About > Check this phone; run each check, then copy the results (figures only) for the
+next session. Do not press Send on its test text.
+
 ## Report 1: a car in a bike lane, by text
 1. Camera, aim at the car, wait for the green line "One tap opens the text to 311", tap **Blocking bike lane**. If the
    check screen comes up instead, its first line says why; the place must show a house number or two cross streets.
@@ -21,7 +24,8 @@ The app is wrong if:
 - the agent asks again for the place, the plate or the time (the text was not clear enough);
 - the agent asks for colour, make and model: expected (311's page asks for them), but note it;
 - most taps stop on the check screen saying "The plate was not read again after the photo" (the phone reads more
-  slowly than the laptop the wait was set on: note how often).
+  slowly than the laptop the wait was set on: note how often);
+- the camera says "The plate reader stopped. Reload the app." (note when, then reload).
 
 Same day: My reports, **Check status on 311**, type the number. Write down Problem, Problem Detail, address and status.
 The app is wrong if Problem Detail is not "Blocked Bike Lane", or the address is on another block.
@@ -50,10 +54,10 @@ The app is wrong if 311 files it under anything else, or replies that bus stops 
   seen once: how long a report takes to show up is **not measured**.
 - A 311 number is not the key the open data uses, so the app never looks your number up there. From 20 hours after
   you sent, open **My reports** and the report: under **After 311** the app shows the illegal-parking complaints the
-  city logged within 150 m of where you stood, from 15 minutes before the text or the website was opened to 6
-  hours after the later of that and the time you told the app it was sent ("I sent it", or the pasted number);
-  the app does not know when 311 received it. At most 50 rows are asked for and the 20 nearest are kept; the
-  panel says when the search was cut off. One candidate is called a possible match ("It may be someone else's
+  city logged within 150 m of where you stood, from 15 minutes before the text or website was opened to 6 hours
+  after it, or after "I sent it" when that tap came within 12 hours of the opening (a later tap does not move the
+  search, and the panel says so); the app does not know when 311 received it. It asks for 50 rows and lists the 20
+  nearest; a cut-off search says there may be more. One candidate is called a possible match ("It may be someone else's
   complaint about the same place"); several are listed to choose from. A row you already picked for another
   report is shown as taken, with "Move it to this report". Compare with 311's status page for your number, then
   tap **This one is mine** ("Not mine: show the choices again" takes it back).
@@ -69,4 +73,5 @@ The app is wrong if 311 files it under anything else, or replies that bus stops 
 ## What to bring back
 For each report: the minute sent, the 311 number, the thread or confirmation screenshot, what 311's status page
 showed, what "After 311" showed two evenings later (a screenshot), and every place the app said something that was
-not so. About > "The plate reader" prints what the phone's camera gave the app: a screenshot of that too.
+not so. About > "The plate reader" prints what the phone's camera gave the app: a screenshot of that too, and the
+copied Check this phone results.
