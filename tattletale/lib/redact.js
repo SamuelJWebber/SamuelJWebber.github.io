@@ -243,10 +243,19 @@
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const x = t.x1 + (i + 0.5) * sx, y = t.y1 + (j + 0.5) * sy; if (covers.some(c => x >= c.x1 && x <= c.x2 && y >= c.y1 && y <= c.y2)) hit++; }
     return hit / (n * n);
   }
+  // A box the plate reader gives counts as a plate only when it is one: four finite numbers, at least READ_BOX_MIN
+  // pixels each way. In a box under 8 x 4 px a 7-character plate's characters are about 1 px wide, which no reader
+  // reads, so such a box, an empty or a NaN one is a fault, and covering it (grown by the margins) would make a cover
+  // that the gate then finds "on the plate" by construction. Such a box is dropped: the photo is then not checked.
+  // (8 x 4, not more: the frozen cover snapshot, fixtures/redact-covers-before-glass.json, has synthetic reader boxes
+  // down to 8.1 x 4.1 px that must keep their covers.)
+  const READ_BOX_MIN = { w: 8, h: 4 };
+  const readBoxOK = b => !!b && [b.x1, b.y1, b.x2, b.y2].every(v => typeof v === 'number' && Number.isFinite(v)) && b.x2 - b.x1 >= READ_BOX_MIN.w && b.y2 - b.y1 >= READ_BOX_MIN.h;
   // the covers for one picture: detected plates and faces, grown and merged, plus any the rider drew (kept apart:
-  // "undo" removes only the rider's). A box the plate reader itself found (readBoxes) is covered too.
+  // "undo" removes only the rider's). A box the plate reader itself found (readBoxes) is covered too, if readBoxOK.
   function planCovers(found, W, H, o = {}) {
     const t = o.tune || TUNE;
+    found = { ...found, readBoxes: (found.readBoxes || []).filter(readBoxOK) };
     const plates = (found.plates || []).filter(b => b.score >= t.plate.min && crediblePlate(b, W, H, t.plate)).map(b => grow(b, t.plate.grow, W, H));
     const low = t.face.low, faceGrow = b => (low && b.score < low.below ? low.grow : t.face.grow);
     // a car's glass (off unless t.face.glass): a lower face floor inside the glass above a real plate
@@ -273,7 +282,7 @@
   // lower-cased file name without extension is divisible by 3 (the caller supplies the byte)
   const heldOut = firstByte => firstByte % 3 === 0;
 
-  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, faceRegions, unmirror, letterbox, decodePlates, decodeFaces, decodeFaceRegion, STRIDES, credibleFace, crediblePlate, glassRegions, glassBand, faceFloor, glassPasses, glassReadRegions, glassTiles, toneRange, toneLUT, centreIn, area, iou, grow, merge, inside, fullyCovered, coveredShare, planCovers, toNorm, fromNorm, dragRect, heldOut };
+  const api = { STRIP, stripRows, imageHeight, TUNE, starts, tiles, faceRegions, unmirror, letterbox, decodePlates, decodeFaces, decodeFaceRegion, STRIDES, credibleFace, crediblePlate, glassRegions, glassBand, faceFloor, glassPasses, glassReadRegions, glassTiles, toneRange, toneLUT, centreIn, area, iou, grow, merge, inside, fullyCovered, coveredShare, READ_BOX_MIN, readBoxOK, planCovers, toNorm, fromNorm, dragRect, heldOut };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTRedact = api;
 })(typeof self !== 'undefined' ? self : this);

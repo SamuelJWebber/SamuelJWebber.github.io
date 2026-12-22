@@ -112,6 +112,21 @@ test('planCovers: plates and faces over their floors, grown and merged; the read
   assert.deepEqual(T.toNorm({ x1: 960, y1: 540, x2: 1152, y2: 648 }, 1920, 1080), [0.5, 0.5, 0.6, 0.6]);
 });
 
+test('planCovers: a reader box that is no box (zero size, tiny, NaN, inverted) is not covered, so the photo is not checked by it', () => {
+  const W = 1920, H = 1080, at = (x1, y1, x2, y2) => ({ x1, y1, x2, y2 });
+  for (const [why, b] of [['zero size', at(900, 500, 900, 500)], ['zero width', at(900, 500, 900, 540)], ['tiny', at(900, 500, 906, 503)], ['thin', at(900, 500, 1000, 503)],
+    ['NaN', at(NaN, 500, 1000, 540)], ['inverted', at(1000, 540, 900, 500)], ['strings', at('900', '500', '1000', '540')], ['missing', null]]) {
+    const c = T.planCovers({ plates: [], faces: [], readBoxes: [b] }, W, H);
+    assert.equal(c.length, 0, `${why}: no cover is made for it`);
+    assert.equal(T.readBoxOK(b), false, why);
+  }
+  // the gate's own test: with nothing covering, a zero-size box must not be found "inside" a cover made from itself
+  assert.equal(T.fullyCovered(at(900, 500, 900, 500), T.planCovers({ readBoxes: [at(900, 500, 900, 500)] }, W, H).filter(x => x.by === 'auto')), true, 'vacuous: why the box is dropped before it is covered');
+  const real = at(905, 502, 998, 538), c = T.planCovers({ plates: [], faces: [], readBoxes: [real] }, W, H);
+  assert.equal(c.length, 1, 'a plate-sized reader box is still covered'); assert.ok(T.fullyCovered(real, c));
+  assert.equal(T.readBoxOK(at(0, 0, T.READ_BOX_MIN.w, T.READ_BOX_MIN.h)), true, 'the smallest box that counts');
+});
+
 test('a drag on the preview: any direction, inside the picture, never thinner than 12 px', () => {
   assert.deepEqual(T.dragRect(50, 60, 10, 20, 100, 100), { x1: 10, y1: 20, x2: 50, y2: 60 });
   const tap = T.dragRect(5, 5, 6, 6, 100, 100); assert.ok(tap.x2 - tap.x1 >= 12 && tap.y2 - tap.y1 >= 12 && tap.x1 >= 0);
