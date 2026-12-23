@@ -1,3 +1,47 @@
+# Face and plate covers: measuring what a record hides
+
+A record that a rider shares shows two photos with every plate and face the phone finds covered by solid blocks
+(`lib/redact.js`, `redact-worker.js`). Three scripts measure how many faces those covers hide, on a folder of your
+own photos, by the rules in `HIDING-SPEC.md` (results in `HIDING-RESULTS.md`). The photos and everything the
+scripts write stay outside this repository: the measuring script refuses a path inside it and aborts every request
+that is not to this machine. Needs the test packages (`tools/tests`: playwright with its Chromium) and, for the
+sheets, Python 3 with Pillow.
+
+    # 1. every box the detectors find, from the widest setting the spec considers (one browser run)
+    node tools/bench/hiding-measure.mjs D:/faces D:/faces-work/wide.jsonl --tune wide
+    # 2. pictures for labelling: numbered proposals on contact sheets, and gridded enlarged tiles
+    python tools/bench/hiding-sheet.py proposals D:/faces D:/faces-work/wide.jsonl D:/faces-work/sheets --min 0.2 --min-h 16
+    python tools/bench/hiding-sheet.py tiles D:/faces D:/faces-work/tiles --scale 1.6 --proposals D:/faces-work/sheets
+    # 3. write decisions.json by eye (which proposals are faces, which faces got none), then the label file
+    python tools/bench/hiding-sheet.py labels D:/faces D:/faces-work/sheets D:/faces-work/decisions.json D:/faces-work/labels.jsonl
+    # 4. score: the app's values now, or every setting the spec lists and the choice
+    node tools/bench/hiding-score.mjs --labels D:/faces-work/labels.jsonl --boxes D:/faces-work/wide.jsonl
+    node tools/bench/hiding-score.mjs --labels D:/faces-work/labels.jsonl --boxes D:/faces-work/wide.jsonl --grid
+    # 5. the covered pictures with the app's values, to look at (and real seconds at 1920 px wide)
+    node tools/bench/hiding-measure.mjs D:/faces D:/faces-work/final.jsonl --save-covered D:/faces-work/covered
+    node tools/bench/hiding-measure.mjs D:/faces D:/faces-work/final-1920.jsonl --resize 1920
+
+- `hiding-measure.mjs <photos> <out.jsonl> [--tune today|wide|file.json] [--save-covered dir] [--resize W]`: one
+  JSON line per photo with every plate and face box, each face tagged with the pass that found it (`base`, `small`,
+  `base-m`, `small-m`), and the time per photo. `wide` = face floor 0.05, the whole picture, 640 px tiles, 320 px
+  tiles enlarged to 640, all mirrored; any setting the spec lists is a subset of it.
+- `hiding-sheet.py`: `proposals` groups overlapping boxes into numbered proposals and draws a contact sheet of
+  crops per photo; `tiles` cuts each photo into overlapping tiles enlarged 1.6 times with a grid every 20 px
+  (numbers every 100 px, in the photo's own pixels) and the proposals drawn on them; `labels` turns the decisions
+  into the label file `{ file, W, H, faces: [{ x1, y1, x2, y2, marks }] }` (marks: `profile`, `partly-hidden`,
+  `behind-glass`, `dark`).
+- `hiding-score.mjs --labels L --boxes B [--tune today|file.json] [--grid] [--json out]`: a face is hidden when the
+  middle of its box (central 60% of the width, rows 20% to 85%) is fully inside the union of the automatic covers;
+  prints k of n left visible with a 95% Wilson interval, by mark, every miss with the share of its middle covered,
+  the median share of a picture covered and the median seconds for a 1920 px photo (estimated from the run's own
+  time per detector read; a run made with `--resize 1920` gives the real figure).
+- `hiding-glass.mjs --set <labels>,<wide run>,<glass run> [--set ...]`: development scoring for the four rules of
+  the fourth measurement (faces behind glass): every combination, the table and the choice by the spec's rule,
+  from recorded boxes. Never given the held-out set. `glass-choice-tune.json` is the choice frozen on 2026-12-22
+  (rule 1, floor 0.2), a tune file for `hiding-measure.mjs` and `hiding-score.mjs`; the app's `TUNE` has it off.
+
+Tests: `tools/tests/redact.test.mjs` covers the passes, the mirrored boxes and the scoring with made-up boxes.
+
 # Plate benchmark
 
 Scores the phone's own plate reader (`ocr-worker.js`, as the app runs it) on a folder of photos, and answers one

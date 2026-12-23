@@ -10,7 +10,7 @@ within a few minutes.
 | `market-calibration-atlas/` | SamuelJWebber/market-calibration-atlas, `dist/` | https://samueljwebber.github.io/market-calibration-atlas/ |
 | `nyc-street-flow/` | SamuelJWebber/nyc-street-flow, `dist/` | https://samueljwebber.github.io/nyc-street-flow/ |
 | `senate-coattails/` | SamuelJWebber/senate-coattails, `dist/` | https://samueljwebber.github.io/senate-coattails/ |
-| `tattletale/` | None yet. A static app with no build step, so this folder is its source; the scripts that built its map tiles, and its tests, are not on GitHub | https://samueljwebber.github.io/tattletale/ |
+| `tattletale/` | None: this folder is the source. A phone web app that opens a filled-in text to NYC 311 for a car blocking a bike lane; fixture-proven on a laptop, never run on a real phone ([README](tattletale/README.md)). Its tests are in `tattletale/tools/tests`; the scripts that built its map tiles are not on GitHub | https://samueljwebber.github.io/tattletale/ |
 
 `curb-report/` only forwards to `tattletale/` (the app's old name), including copies installed under the old name.
 

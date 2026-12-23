@@ -60,11 +60,19 @@ main > *, .card > *, .grid2 > *, .grid3 > * { min-width: 0; }
 .viewfinder .overlay { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
 .viewfinder .start { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: #fff; gap: 12px; align-content: center; }
 .viewfinder .start p { margin: 0; font-size: .9rem; opacity: .9; }
-.vchip { background: rgba(0,0,0,.62); color: #fff; font-size: .8rem; font-weight: 600; padding: 4px 9px; border-radius: 999px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vchip { background: rgba(0,0,0,.62); color: #fff; font-size: .8rem; font-weight: 600; padding: 4px 9px; border-radius: 999px; max-width: 100%; overflow-wrap: anywhere; }
 .vchip.ok { background: rgba(31,122,70,.9); }
 /* zoom and light buttons on the viewfinder, and the box drawn round the plate the reader found */
 .viewfinder { touch-action: pan-y; }
-.vtools { position: absolute; top: 8px; right: 8px; max-width: calc(100% - 16px); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; z-index: 2; }
+/* the zoom buttons at the top right, and the "still there?" line under them (lib/followup-ui.js): it appears and goes
+   on a GPS fix, so it lies over the picture and never moves the violation buttons under the rider's thumb. The row of
+   zoom buttons keeps its height while the camera is off, so the line does not move when they appear. */
+.vtop { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; z-index: 3; pointer-events: none; }
+.vtop > * { pointer-events: auto; }
+.vtools { max-width: 100%; min-height: 44px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+/* with the line up and the camera off, the start screen keeps its heading and button below the line */
+.viewfinder:has(#fu-offer:not([hidden])) .start { align-content: end; padding-bottom: 16px; }
+.viewfinder:has(#fu-offer:not([hidden])) .start p { display: none; }
 .vtool.ask { border-color: #ffd400; box-shadow: 0 0 0 3px rgba(255,212,0,.55); animation: ask 1.2s ease-in-out infinite; }
 @keyframes ask { 50% { box-shadow: 0 0 0 7px rgba(255,212,0,.15); } }
 @media (prefers-reduced-motion: reduce) { .vtool.ask { animation: none; } }
@@ -77,6 +85,20 @@ main > *, .card > *, .grid2 > *, .grid3 > * { min-width: 0; }
 .vbtn { min-height: 58px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 700; font-family: var(--font-display); font-size: 1rem; cursor: pointer; padding: 8px 10px; line-height: 1.15; color: var(--ink); }
 .vbtn.main { grid-column: 1 / -1; background: var(--lane); color: #fff; border-color: var(--lane); min-height: 70px; font-size: 1.25rem; }
 .vbtn:active { transform: scale(.98); }
+.vbtn[aria-busy="true"] { opacity: .7; }
+/* what a tap does right now, under the camera; the bar after a text opens; the check screen's send button stays in reach */
+/* two lines are kept for it whatever it says, so the buttons below never move under the thumb as it changes */
+.taphint { margin: 8px 0 0; font-size: .9rem; font-weight: 600; color: var(--muted); line-height: 1.5; min-height: 3em; }
+.taphint.ok { color: var(--ok); } .taphint.warn { color: var(--warn); }
+.sentbar { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--sign); border-radius: 10px; padding: 8px 10px; display: grid; gap: 6px; font-size: .9rem; margin-bottom: 10px; }
+.sentbar p { margin: 0; }
+/* while the bar is up the camera gives back its room, so the next car's button stays on a short screen (470 px: the
+   header on two rows, the bar on three lines, the line under the camera and the first button) */
+#view-report:has(> #sent-bar) .viewfinder { max-height: min(44vh, max(160px, calc(100vh - 470px))); max-height: min(44vh, max(160px, calc(100svh - 470px))); }
+#view-result { display: grid; gap: 12px; }
+.sendbar { position: sticky; bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 4; display: grid; }
+.sendbar.loose { position: static; }
+.sendbar .btn { box-shadow: 0 3px 12px rgba(0,0,0,.3); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { font-size: .78rem; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: var(--paper); border: 1px solid var(--line); }
 .chip.ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
@@ -173,7 +195,8 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
     <div class="viewfinder" id="vf">
       <video id="cam" playsinline muted autoplay></video>
       <div class="vbox" id="vf-box" hidden></div>
-      <div class="vtools" id="vf-tools"></div>
+      <!-- the zoom buttons, and under them the "still there?" line: inside the picture, so neither takes room in the page -->
+      <div class="vtop" id="vf-top"><div class="vtools" id="vf-tools"></div><div id="fu-offer" hidden></div></div>
       <div class="start" id="vf-start">
         <h2>Point at the car, tap what it's doing</h2>
         <p>TattleTale reads the plate and the block on your phone, then opens a text to 311 with everything filled in. You press Send.</p>
@@ -184,7 +207,8 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
         <span class="vchip mono" id="chip-plate">Plate: looking…</span>
       </div>
     </div>
-    <div class="vgrid" id="vgrid" style="margin-top:12px"></div>
+    <p class="taphint" id="tap-hint" role="status" hidden></p>
+    <div class="vgrid" id="vgrid" style="margin-top:10px"></div>
     <div class="row" style="justify-content:space-between;margin-top:10px">
       <span class="row" style="margin:0"><button class="btn small" type="button" id="btn-pick">Choose photos</button><button class="btn small" type="button" id="btn-native">Phone camera</button></span>
       <input id="in-photo" type="file" accept="image/*" hidden>
@@ -203,10 +227,10 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
   <section id="view-about" hidden>
     <div class="card">
       <h2>How it works</h2>
-      <p>Open the app, point your camera at the car, and tap the button that matches the problem. A box appears round the plate when the reader finds it; if the plate is small or far, pinch or use the 2× and 3× buttons. When it is dark the Light button is ringed in yellow: tap it, or tap Phone camera to take the picture with your phone's own camera app, which has its night mode and every lens, and come straight back with it. Anti-blur, on phones that offer it, shortens the exposure so a moving phone smears the plate less. TattleTale reads the license plate and works out the block from your GPS, using the city's own street map stored in the app. It then opens a text message to NYC 311's text line (311-692) with the complaint written out. You press Send. A 311 agent reads it, may text back a question, and files it with NYPD.</p>
+      <p>Open the app, point your camera at the car, and tap the button that matches the problem. A box appears round the plate when the reader finds it; if the plate is small or far, pinch or use the 2× and 3× buttons. When it is dark the Light button is ringed in yellow: tap it, or tap Phone camera to take the picture with your phone's own camera app, which has its night mode and every lens, and come straight back with it. Anti-blur, on phones that offer it, shortens the exposure so a moving phone smears the plate less. TattleTale reads the license plate and works out the block from your GPS, using the city's own street map stored in the app. It then opens a text message to NYC 311's text line (311-692) with the complaint written out. You press Send. A live 311 agent answers: they may ask questions, file it and text back a 311 number, or point you to the website.</p>
       <p>Photos you took earlier work too. "Choose photos" reads the time and GPS the camera saved in each photo. Pick several and they wait in a queue: you step through the cars, one text and one Send each. On Android it opens the Files picker, because Android's Photo Picker removes the location before a web app sees it. Fastest: install TattleTale (Chrome menu, Install app), then share a photo to it straight from the camera or gallery and tap what's wrong; the text to 311 opens. Sharing keeps the time. If Android removed the location, TattleTale uses where you are now for a photo taken in the last 15 minutes, or reads the street signs in the photo.</p>
       <p>If you prefer the 311 website, turn on "Let me check before texting" and choose the website option. Every report is saved on your phone under My reports so you can track what happened.</p>
-      <p>One tap sends only when the plate is sure and the place is sure. The plate: two different readers on your phone read the same characters, clearly, twice in a row. On your first visit the second reader is still downloading for a while after the camera starts reading; until it is in, every plate stops on the check screen. The place: the phone's GPS is within 25 m, less than 15 seconds old, and on a mapped street. Otherwise the report stops on the check screen so you can confirm the plate or the block. If the plate there is wrong or missing, "Bad read" keeps that picture on your phone so the reader can be tested on it later. Each report keeps a full-size photo with the plate, block and time printed under it; "Save photo" in My reports shares or downloads it. A report shows as "opened" until you paste the 311 number or tap "I sent it", because the app can't see you press Send.</p>
+      <p>One tap opens the text only when the plate is sure and the place is sure; nothing goes to 311 until you press Send. The plate: two different readers on your phone read the same characters clearly in two frames, and the plate is read again after the photo, in a frame the camera took after it (a read already under way when you tapped does not count), so the plate of the car before cannot go out with this car's photo. A plate texted in the last 30 minutes, or one a character off it texted from within 40 m, stops on the check screen too. On your first visit the second reader is still downloading for a while after the camera starts reading; until it is in, every plate stops on the check screen. The place: the phone's GPS is within 25 m, less than 15 seconds old, and on a mapped street. Otherwise the report stops on the check screen so you can confirm the plate or the block. If the plate there is wrong or missing, "Bad read" keeps that picture on your phone so the reader can be tested on it later. Each report keeps a full-size photo with the plate, block and time printed under it; "Save photo" in My reports shares or downloads it. A report shows as "opened" until you paste the 311 number or tap "I sent it", because the app can't see you press Send.</p>
     </div>
     <div class="card" id="ai-card">
       <h2>AI assist</h2>
@@ -232,7 +256,8 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
     </div>
     <div class="card">
       <h3>Privacy</h3>
-      <p>Without AI assist, the photo, plate reading and address lookup never leave your phone. Three things do go out. The text you choose to send. Questions to NYC Open Data: complaint counts near a point (to about 10 meters) on the check screen and the Stats page, and, in My reports, either your 311 number or the place and time of a report, to find the city's record of it. And the page's fonts, which load from Google Fonts.</p>
+      <p>Without AI assist, the photo and the plate reading never leave your phone, and the block is looked up on the phone. Four things do go out. The text you choose to send. Questions to NYC Open Data: complaint counts near a point (to about 10 meters) on the check screen and the Stats page; in My reports, the place and time of a report you sent, to find the city's record of it (a 311 number is not in the city's data, so it is never sent), and for a closed one, two counts for its precinct. When you take a second photo of a reported car, a request to this website for its time, to check the phone's clock. And the page's fonts, which load from Google Fonts. Besides these, the app's own files come from this website, the street map among them in pieces about 3 km across, each fetched the first time you use the app in it: the website's host can tell from that roughly which part of the city you were in.</p>
+      <p>A record of "closed, and still there" is made on your phone, with every plate and face it finds covered, and leaves it only when you share or save it.</p>
       <p>AI assist is on by default when this copy of the app has TattleTale's AI. Even then a photo leaves your phone only when the phone can't tell what's wrong or can't read the plate for sure. It goes to the app owner's computer, or to an open model on Cloudflare (Workers AI) if that computer doesn't answer in 10 seconds. The service keeps no photos, and counts daily use without storing IP addresses. Turn AI assist off above.</p>
       <h3>Where your reports are kept</h3>
       <p class="small" id="storage-note"></p>
@@ -241,6 +266,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
       <p class="small" id="bk-status" role="status"></p>
       <h3>The plate reader</h3>
       <p class="small" id="cam-facts"></p>
+      <div class="row"><a class="btn small" href="#check" id="about-check">Check this phone</a><span class="small muted">Times the reader, the camera and covering on this phone. Nothing is sent.</span></div>
       <label class="cb small" for="set-still"><input type="checkbox" id="set-still"><span>When a plate needs checking, take a full-size photo for a better read (turn off if the camera freezes or stutters when you tap)</span></label>
       <label class="cb small" for="set-autolight"><input type="checkbox" id="set-autolight"><span>Light comes on by itself when it is dark and no plate is being read</span></label>
       <p class="small" id="miss-note" role="status"></p>
@@ -251,6 +277,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
       <p class="small">Street map: NYC Department of City Planning street centerline (CSCL). Plate finding and reading: open-image-models and fast-plate-ocr by ankandrew. Text reading: PaddleOCR PP-OCRv4 models (Apache 2.0). All on ONNX Runtime Web (MIT). Photo data: exifr (MIT). Complaint data: NYC Open Data, 311 Service Requests. Not affiliated with the City of New York.</p>
     </div>
   </section>
+  <section id="view-check" hidden></section>
 </main>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div id="modal-root"></div>
@@ -265,6 +292,11 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
 <script src="lib/queue.js"></script>
 <script src="lib/backup.js"></script>
 <script src="lib/misses.js"></script>
+<script src="lib/followup.js"></script>
+<script src="lib/redact.js"></script>
+<script src="lib/record.js"></script>
+<script src="lib/followup-ui.js"></script>
+<script src="lib/phonecheck.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

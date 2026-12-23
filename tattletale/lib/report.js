@@ -34,27 +34,46 @@
   const minsBetween = (a, b) => (fromLocalInput(b) - fromLocalInput(a)) / 60e3;
 
   // ---------- the message ----------
+  // Street names come from the city's street map (CSCL), which shortens some words in ways nobody writes them:
+  // "GRAND CONC", "BCH 116 ST", "KINGS HWY". 311's own records write them out (GRAND CONCOURSE, BEACH 116 STREET).
+  // Those are spelled out here. St, Ave, Pl, Rd, Blvd, E and W stay short: 311 agents and the city's address search
+  // read them, and the city's records mix both forms themselves (ST EDWARDS STREET, SAINT EDWARDS STREET).
+  const LONG_WORDS = { CONC: 'CONCOURSE', BCH: 'BEACH', CRES: 'CRESCENT', PLZ: 'PLAZA', ALY: 'ALLEY', EXPY: 'EXPRESSWAY', EXPWY: 'EXPRESSWAY', BRG: 'BRIDGE', BRDG: 'BRIDGE', TPKE: 'TURNPIKE', HWY: 'HIGHWAY', TUNL: 'TUNNEL', ESPL: 'ESPLANADE', PROM: 'PROMENADE', GRN: 'GREEN', VLG: 'VILLAGE', TRL: 'TRAIL', HTS: 'HEIGHTS', GDNS: 'GARDENS' };
+  const streetName = s => titleCase(String(s || '').trim().split(/\s+/).map(w => LONG_WORDS[w.toUpperCase()] || w).join(' '));
+  // The map names some short pieces of road "CONNECTOR", a ramp or a footpath, and leaves some ends unnamed: none of
+  // these tells a 311 agent where the car is ("2260 Grand Conc, Bronx, between Connector and E 183 St").
+  const NOT_A_CROSS = /^(CONNECTOR|DEAD END)\b|\b(RAMP|EXIT|ENTRANCE|EN|ET|NB|SB|EB|WB|RB|OPAS)\b|\bPED(ESTRIAN)?\b|\bBIKE (PATH|LINK)\b/;
+  const crossOk = s => !!String(s || '').trim() && !NOT_A_CROSS.test(String(s).trim().toUpperCase());
+  const crossesOf = r => [...new Set([r.crossFrom, r.crossTo].filter(crossOk).map(streetName))];
   function where(r) {
-    const st = titleCase(r.street), b = titleCase(r.borough);
+    const st = streetName(r.street), b = titleCase(r.borough);
     if (!st) return '';
-    if (r.where === 'intersection') return `${st} & ${titleCase(r.crossFrom || r.crossTo)}, ${b}`;
-    const between = r.crossFrom && r.crossTo ? `, between ${titleCase(r.crossFrom)} and ${titleCase(r.crossTo)}` : '';
-    return `${r.houseNumber ? r.houseNumber + ' ' : ''}${st}, ${b}${between}`;
+    const xs = crossesOf(r), at = (s, tail = '') => [s, b].filter(Boolean).join(', ') + tail;
+    if (r.where === 'intersection') return at(xs.length ? `${st} & ${xs[0]}` : st);
+    const near = xs.length === 2 ? `, between ${xs[0]} and ${xs[1]}` : xs.length === 1 ? `, near ${xs[0]}` : '';
+    return at(`${r.houseNumber ? r.houseNumber + ' ' : ''}${st}`, near);
   }
+  // a place that names only a street (no house number, no usable cross street) gets the GPS point as well
+  const weakPlace = r => !!r && !!String(r.street || '').trim() && !(r.where !== 'intersection' && r.houseNumber) && !crossesOf(r).length;
+  const hasPoint = r => [r.lat, r.lon].every(x => x != null && x !== '' && isFinite(+x));
+  const gpsNote = r => (weakPlace(r) && hasPoint(r) ? ` (GPS ${(+r.lat).toFixed(5)}, ${(+r.lon).toFixed(5)})` : '');
   // "I have a photo" only when a full-size photo is actually saved on this phone
   const photoLine = r => r.photoKept ? 'I have a photo.' : 'Photo not kept.';
+  // 311 asks for the vehicle's colour, make and model with the plate (KA-01986); vehicleDesc is free text, when given
+  const vehicleOf = r => [r.vehicleDesc && String(r.vehicleDesc).trim(), r.plate ? `plate ${r.plate} (${r.plateState})` : 'plate not readable'].filter(Boolean).join(', ');
   function smsBody(r) {
     const v = VMAP[r.violation] || VIOLATIONS[0];
     const lines = [`311 complaint: Illegal Parking - ${v.detail}`];
-    lines.push(`Where: ${where(r) || '[address]'}`);
-    lines.push(`Vehicle: ${r.plate ? `plate ${r.plate} (${r.plateState})` : 'plate not readable'}, ${v.phrase}`);
+    lines.push(`Where: ${where(r) ? where(r) + gpsNote(r) : '[address]'}`);
+    lines.push(`Vehicle: ${vehicleOf(r)}, ${v.phrase}`);
     lines.push(`Seen: ${fmtShort(r.observedAt)}`);
     lines.push(`Please file this with NYPD. ${photoLine(r)}`);
     return lines.join('\n');
   }
   function webDescription(r) {
     const v = VMAP[r.violation] || VIOLATIONS[0];
-    let s = `A vehicle${r.plate ? ` with plate ${r.plate} (${r.plateState})` : ''} was ${v.phrase} at ${where(r)} on ${fmtDate(r.observedAt)} at ${fmtTime(r.observedAt)}.`;
+    const desc = r.vehicleDesc && String(r.vehicleDesc).trim();
+    let s = `A vehicle${desc ? ` (${desc})` : ''}${r.plate ? ` with plate ${r.plate} (${r.plateState})` : ''} was ${v.phrase} at ${where(r)}${gpsNote(r)} on ${fmtDate(r.observedAt)} at ${fmtTime(r.observedAt)}.`;
     if (r.violation === 'bike_lane' && r.hasBikeLane) s += ` This block has a ${r.bikeLane} on the city's street map.`;
     return `${s} ${photoLine(r)}`;
   }
@@ -100,6 +119,13 @@
     if (res.sure != null) return !(res.sure && agree >= 2);
     return (!!res.zoomed && agree < 2) || (agree < 2 && res.score < PLATE_CLEAR_SCORE);
   }
+  // A one tap needs the plate read again after the photo (app.js tapReport), so the car before's plate cannot go out
+  // with the next car's photo. read: the live read as app.js keeps it (cam.live). Its frameAt is when the frame it read
+  // was captured (for a dim burst, the earliest frame), never when the read finished: a read takes hundreds of ms and
+  // one is nearly always on its way at a tap, so by its finishing time a frame from before the tap would count as
+  // "after the photo". shotAt: when the photo burst ended. A read with no frameAt never counts.
+  const readAfterShot = (read, plate, shotAt) => !!(read && plate && read.plate === plate && !read.unsure
+    && Number.isFinite(read.frameAt) && Number.isFinite(shotAt) && read.frameAt > shotAt);
 
   // ---------- status ----------
   // opened: Messages (or the 311 website) was opened; nobody saw it sent. texted/web: confirmed sent.
@@ -110,6 +136,54 @@
     let d = String(ref || '').trim().replace(/^311\s*[-–]\s*/, '').replace(/\D/g, '');
     if (/^311\d{8}$/.test(d)) d = d.slice(3);
     return d.length >= 6 ? d : '';
+  }
+  // ---------- the same car tapped twice ----------
+  // A text opened in the last 30 minutes for this plate, or for a plate near it (nearPlate: the same plate misread)
+  // from within 40 m of this report (both with GPS), or, when either has no GPS, on the same street in the same
+  // borough: the same car, or the same car misread. It never goes out in one tap again; the check screen says so, and
+  // Text 311 stays there (two cars' plates can be that close).
+  // list: the saved reports; r: the report being made; now: ms.
+  // -> { prev, near, edits, by } or null (near: not the same plate; edits: how many characters apart; by: 'gps' | 'street')
+  const DUP_MS = 30 * 60e3, DUP_NEAR_M = 40;
+  // characters to add, drop or change to turn a into b (Levenshtein)
+  function plateEdits(a, b) {
+    a = String(a || ''); b = String(b || '');
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  // A misread of the same plate: one character added, dropped or changed (edit distance 1). Not two: the commonest
+  // bike-lane blockers are fleet vans, parked together, whose plates are numbered in sequence (TST2011, TST2044), and
+  // two changed characters would stop every one of them after the first; the app's own browser test, a rider
+  // reporting such a row, showed it (2026-12-22). A misread of two characters is left to the check of the plate
+  // against the photo. A false catch costs only a stop on the check screen.
+  const nearLimit = () => 1;
+  function nearPlate(a, b) {
+    a = String(a || ''); b = String(b || '');
+    if (!a || !b || a === b) return 0;
+    const d = plateEdits(a, b);
+    return d <= nearLimit(a, b) ? d : 0;
+  }
+  const oneCharOff = (a, b) => nearPlate(a, b) === 1;
+  const offWords = n => (n === 1 ? 'one character' : `${n === 2 ? 'two' : n} characters`);
+  const hasFix = x => x && x.lat != null && x.lon != null && x.lat !== '' && x.lon !== '' && Number.isFinite(+x.lat) && Number.isFinite(+x.lon);
+  const streetKey = x => String((x && x.street) || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  const sameStreet = (a, b) => !!streetKey(a) && streetKey(a) === streetKey(b) && (!a.borough || !b.borough || String(a.borough).toUpperCase() === String(b.borough).toUpperCase());
+  function sentBefore(list, r, now) {
+    if (!r || !r.plate) return null;
+    const recent = (list || []).filter(x => x && x.id !== r.id && isTracked(x) && now - Date.parse(x.sentAt || x.createdAt) < DUP_MS);
+    const same = recent.find(x => x.plate === r.plate);
+    if (same) return { prev: same, near: false, edits: 0, by: '' };
+    for (const x of recent) {
+      const edits = nearPlate(x.plate, r.plate); if (!edits) continue;
+      if (hasFix(r) && hasFix(x)) { if (metersBetween({ lat: +r.lat, lon: +r.lon }, { lat: +x.lat, lon: +x.lon }) <= DUP_NEAR_M) return { prev: x, near: true, edits, by: 'gps' }; }
+      else if (sameStreet(r, x)) return { prev: x, near: true, edits, by: 'street' };
+    }
+    return null;
   }
   function confirmSent(r) { if (r.status === 'opened') r.status = r.channel === 'web' ? 'web' : 'texted'; r.confirmedAt = r.confirmedAt || new Date().toISOString(); return r; }
   // reports saved by the old app: "texted" meant Messages opened, so only a pasted SR number proves a send
@@ -123,23 +197,46 @@
   }
 
   // ---------- what 311 actually filed ----------
+  // Field names checked against the dataset's own column list on 2026-12-09. Its timestamps are New York wall-clock
+  // time without an offset (no complaints in the 2:00 hour of 2026-03-08, a double 1:00 hour on 2025-11-02).
   const SODA = 'https://data.cityofnewyork.us/resource/erm2-nwe9.json';
-  const CITY_FIELDS = 'unique_key,created_date,closed_date,status,complaint_type,descriptor,resolution_description,police_precinct,incident_address,cross_street_1,cross_street_2,intersection_street_1,intersection_street_2,latitude,longitude';
+  const CITY_FIELDS = 'unique_key,created_date,closed_date,status,complaint_type,descriptor,descriptor_2,resolution_description,resolution_action_updated_date,police_precinct,incident_address,cross_street_1,cross_street_2,intersection_street_1,intersection_street_2,latitude,longitude';
+  // Every closing text 311 gave illegal-parking complaints from 2026-09-10 to 2026-12-08 falls in one of these but one
+  // (a single complaint closed with a homeless-encampment text).
+  // Each label claims no more than the city's words. "observed no criminal violation upon their arrival" and "observed
+  // no evidence of a criminal violation at that time" never say the car was gone (illegal parking is a traffic
+  // infraction, not a crime), and "the condition was corrected without the need to issue a summons" never says anyone
+  // was moved along.
+  const NO_CRIME = 'Police saw no criminal violation', CORRECTED = 'Corrected, no ticket';
   function bucket(desc, status) {
     if (!desc) return status === 'Closed' ? 'Closed, no detail' : 'Still open';
     if (/issued a summons/i.test(desc)) return 'Ticketed';
     if (/made an arrest/i.test(desc)) return 'Arrest';
     if (/tow truck to remove/i.test(desc)) return 'Towed';
-    if (/corrected without the need/i.test(desc)) return 'Moved along, no ticket';
-    if (/upon their arrival|no evidence of a criminal violation/i.test(desc)) return 'Gone when police came';
+    if (/corrected without the need/i.test(desc)) return CORRECTED;
+    if (/upon their arrival|no evidence of a criminal violation/i.test(desc)) return NO_CRIME;
     if (/police action was not necessary/i.test(desc)) return 'Police said no action needed';
     if (/does not fall under the jurisdiction/i.test(desc)) return 'Sent to another agency';
+    // "reviewed your complaint and provided additional information below": the information is not in the open data
+    if (/reviewed your complaint and provided additional information/i.test(desc)) return 'Reviewed, no details';
+    if (/a report was prepared/i.test(desc)) return 'Report prepared';
+    if (/unable to gain entry/i.test(desc)) return 'Could not get in';
     return 'Other';
   }
+  // Reports saved before 2026-12-15 hold the older labels (in outcome, city.result, follow.riderClosed.result and
+  // follow.outcomeSet). They are never rewritten unasked: every place that tests or draws a label goes through labelOf,
+  // which gives today's label for an old one and any other value as it is.
+  const OLD_LABELS = { 'Gone when police came': NO_CRIME, 'Moved along, no ticket': CORRECTED };
+  const labelOf = s => (Object.prototype.hasOwnProperty.call(OLD_LABELS, s) ? OLD_LABELS[s] : s);
   // ---------- Stats: street complaints, apart from complaints logged at police station houses ----------
-  // Minutes from 311 logging a complaint to NYPD entering a result. Whole calendar days come from date_diff_d,
-  // so a closing after a month end is measured like any other (the earlier form left those complaints out).
-  const MINS_SQL = '(date_diff_d(date_trunc_ymd(closed_date),date_trunc_ymd(created_date))*1440+(date_extract_hh(closed_date)-date_extract_hh(created_date))*60+(date_extract_mm(closed_date)-date_extract_mm(created_date)))';
+  // Seconds from 311 logging a complaint to NYPD entering a result. Whole calendar days come from date_diff_d,
+  // so a closing after a month end is measured like any other (an earlier form left those complaints out). The
+  // seconds count: the form before 2026-12-15 compared clock minutes only, so a closing 4 minutes 20 seconds after
+  // logging (10:00:50 to 10:05:10) read as 5 minutes, and "within 5 minutes" missed 1,025 of 11,684 such closings in a
+  // year (research/closed-still-there/EVIDENCE-DESIGN.md, section 5, point 3). Character for character the formula
+  // the closings study sent to the city's server on 2026-12-15 (research/closed-still-there/soda.py, SECS; a test
+  // checks they stay the same). Compare it with seconds: <300 is "within 5 minutes".
+  const SECS_SQL = '(date_diff_d(date_trunc_ymd(closed_date),date_trunc_ymd(created_date))*86400+(date_extract_hh(closed_date)-date_extract_hh(created_date))*3600+(date_extract_mm(closed_date)-date_extract_mm(created_date))*60+(date_extract_ss(closed_date)-date_extract_ss(created_date)))';
   const STATION_M = 100;
   const circle = (s, m) => `within_circle(location,${(+s.lat).toFixed(5)},${(+s.lon).toFixed(5)},${m})`;
   // true for a complaint within m metres of any listed station house
@@ -160,8 +257,8 @@
     return `${SODA}?$select=${encodeURIComponent((s.zone ? s.zone + ' as zone,' : '') + 'resolution_description,status,count(*) as n')}&$where=${encodeURIComponent(s.where)}&$group=${encodeURIComponent((s.zone ? s.zone + ',' : '') + 'resolution_description,status')}&$limit=400`;
   }
   function timingUrl(o) {
-    const s = statsScope(o), m = MINS_SQL;
-    const sel = `${s.zone ? s.zone + ' as zone, ' : ''}count(*) as n, sum(case(${m}<5,1,true,0)) as f5, sum(case(${m}<10,1,true,0)) as f10, sum(case(${m}>=60,1,true,0)) as s1, sum(case(${m}>=180,1,true,0)) as s3`;
+    const s = statsScope(o), m = SECS_SQL;
+    const sel = `${s.zone ? s.zone + ' as zone, ' : ''}count(*) as n, sum(case(${m}<300,1,true,0)) as f5, sum(case(${m}<600,1,true,0)) as f10, sum(case(${m}>=3600,1,true,0)) as s1, sum(case(${m}>=10800,1,true,0)) as s3`;
     return `${SODA}?$select=${encodeURIComponent(sel)}&$where=${encodeURIComponent(s.where + ' AND closed_date IS NOT NULL')}${s.zone ? '&$group=' + encodeURIComponent(s.zone) : ''}`;
   }
   // rows -> { all, street, station }: each { total, buckets } (outcomes) or { n, f5, f10, s1, s3 } (timing).
@@ -201,29 +298,45 @@
     return `Left out: ${f(s.station.total)} complaint${s.station.total === 1 ? '' : 's'} logged within ${STATION_M} m of ${n} police station house${n === 1 ? '' : 's'}; ${f(tk(s.station))} of those (${pctText(tk(s.station), s.station.total)}%) were ticketed, against ${pctText(tk(s.street), s.street.total)}% of street complaints.`;
   }
 
-  // With an SR number: that one row, no descriptor, radius or time filter (a 311 agent may have filed it differently).
+  // With an SR number: the row whose unique_key is those digits. WARNING: a 311 service request number is not the
+  // dataset's unique_key. A third party published one pair (311-17323508 = unique_key 60061097, 2024-01-18); the city's
+  // data has 60061097 at that time and address, and unique_key=17323508 returns nothing. So this lookup finds nothing for
+  // a real 311 number; nearestQueryUrl(r, { anyDescriptor: true }) with pickNearest(rows, r, { byPlace: true }) can.
+  // Kept because app.js calls it.
   function srQueryUrl(digits) { return `${SODA}?$select=${CITY_FIELDS}&unique_key=${encodeURIComponent(digits)}`; }
   // Without one: the nearest complaint in time of the type sent, within 300 m and 6 h. Only ever a possible match.
-  function nearestQueryUrl(r) {
+  // o.anyDescriptor: any illegal-parking complaint, so one a 311 agent filed under another descriptor is found too.
+  function nearestQueryUrl(r, o = {}) {
     const v = VMAP[r.violation]; if (!v || r.lat == null) return '';
-    const sent = new Date(r.sentAt || r.createdAt);
-    const w = `complaint_type='Illegal Parking' AND descriptor='${v.detail}' AND created_date between '${toLocalInput(new Date(+sent - 15 * 60e3))}' and '${toLocalInput(new Date(+sent + 6 * 3600e3))}' AND within_circle(location,${(+r.lat).toFixed(5)},${(+r.lon).toFixed(5)},300)`;
+    const sent = new Date(r.sentAt || r.createdAt), m = +o.radius > 0 ? Math.round(+o.radius) : 300;
+    const w = `complaint_type='Illegal Parking'${o.anyDescriptor ? '' : ` AND descriptor='${v.detail}'`} AND created_date between '${toLocalInput(new Date(+sent - 15 * 60e3))}' and '${toLocalInput(new Date(+sent + 6 * 3600e3))}' AND within_circle(location,${(+r.lat).toFixed(5)},${(+r.lon).toFixed(5)},${m})`;
     return `${SODA}?$select=${CITY_FIELDS}&$where=${encodeURIComponent(w)}&$order=created_date&$limit=20`;
   }
   const s19 = x => x ? String(x).slice(0, 19) : '';
+  // older rows pad the house number with spaces ("180 EAST   94 STREET")
+  const oneSpace = s => String(s || '').replace(/\s+/g, ' ').trim();
   function cityRecord(row, match) {
     const lat = row.latitude != null && row.latitude !== '' ? +row.latitude : null, lon = row.longitude != null && row.longitude !== '' ? +row.longitude : null;
-    const address = row.incident_address || (row.intersection_street_1 ? `${row.intersection_street_1} & ${row.intersection_street_2 || ''}`.trim() : '');
+    const address = oneSpace(row.incident_address || (row.intersection_street_1 ? `${row.intersection_street_1} & ${row.intersection_street_2 || ''}` : ''));
     return {
       key: row.unique_key, match, created: s19(row.created_date), closed: s19(row.closed_date),
       result: row.closed_date ? bucket(row.resolution_description, row.status) : 'Still open', precinct: row.police_precinct || '',
-      complaintType: row.complaint_type || '', descriptor: row.descriptor || '', address,
+      complaintType: row.complaint_type || '', descriptor: row.descriptor || '', descriptor2: row.descriptor_2 || '', address,
       cross1: row.cross_street_1 || '', cross2: row.cross_street_2 || '', lat: isFinite(lat) ? lat : null, lon: isFinite(lon) ? lon : null,
+      // the city's own words, its status, and when the record was last updated (for closed illegal-parking complaints,
+      // 2 to 12 seconds after closed_date in a sample of 60: the same event, not a later visit)
+      resolution: row.resolution_description || '', status: row.status || '', updated: s19(row.resolution_action_updated_date),
     };
   }
-  function pickNearest(rows, r) {
+  // the row nearest in time to the send; o.byPlace also weighs distance (20 m counts like a minute), for a search that
+  // takes any descriptor and so may hold other people's complaints on the same block
+  function pickNearest(rows, r, o = {}) {
     const sent = new Date(r.sentAt || r.createdAt); let best = null, bd = Infinity;
-    for (const x of rows || []) { const d = Math.abs(fromLocalInput(s19(x.created_date)) - sent); if (d < bd) { bd = d; best = x; } }
+    for (const x of rows || []) {
+      let d = Math.abs(fromLocalInput(s19(x.created_date)) - sent);
+      if (o.byPlace && r.lat != null && x.latitude != null && x.latitude !== '') d += metersBetween({ lat: +r.lat, lon: +r.lon }, { lat: +x.latitude, lon: +x.longitude }) * 3000;
+      if (d < bd) { bd = d; best = x; }
+    }
     return best;
   }
   // warn lines when what 311 filed differs from what was sent
@@ -245,18 +358,18 @@
   // ---------- CSV ----------
   const CSV_COLS = ['createdAt', 'sentAt', 'kind', 'violation', 'status', 'channel', 'ref', 'outcome', 'observedAt', 'plate', 'plateState', 'houseNumber', 'street', 'borough', 'zip', 'crossFrom', 'crossTo', 'bikeLane', 'lat', 'lon', 'acc', 'locSource', 'photo', 'company', 'notes', 'city_key', 'match', 'city_descriptor', 'city_address', 'city_logged', 'nypd_closed', 'minutes_to_close', 'nypd_result', 'precinct', 'rechecks', 'ai1_model', 'ai1_violation', 'ai1_p', 'ai1_plate', 'ai1_ms', 'ai2_model', 'ai2_violation', 'ai2_p', 'ai2_plate', 'ai2_ms'];
   function toCSV(rs) {
-    rs = rs.map(r => ({ ...r, acc: r.acc == null ? '' : Math.round(r.acc), photo: r.photoKept ? 'yes' : 'no',
+    rs = rs.map(r => ({ ...r, acc: r.acc == null ? '' : Math.round(r.acc), photo: r.photoKept ? 'yes' : 'no', outcome: labelOf(r.outcome),
       city_key: r.city?.key, match: r.city?.match || (r.city ? 'nearest' : ''), city_descriptor: r.city?.descriptor, city_address: r.city?.address,
-      city_logged: r.city?.created, nypd_closed: r.city?.closed, minutes_to_close: r.city?.closed ? Math.round(minsBetween(r.city.created, r.city.closed)) : '', nypd_result: r.city?.result, precinct: r.city?.precinct,
+      city_logged: r.city?.created, nypd_closed: r.city?.closed, minutes_to_close: r.city?.closed ? Math.round(minsBetween(r.city.created, r.city.closed)) : '', nypd_result: labelOf(r.city?.result), precinct: r.city?.precinct,
       rechecks: (r.rechecks || []).map(k => `${k.at}${k.plate ? ' ' + k.plate : ''}`).join('; '),
       ...Object.fromEntries((r.aiLog || []).slice(0, 2).flatMap((x, i) => [[`ai${i + 1}_model`, x.model], [`ai${i + 1}_violation`, x.v], [`ai${i + 1}_p`, x.p], [`ai${i + 1}_plate`, x.plate], [`ai${i + 1}_ms`, x.ms]])) }));
     const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     return [CSV_COLS.join(','), ...rs.map(r => CSV_COLS.map(c => q(r[c])).join(','))].join('\n');
   }
 
-  const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, MINS_SQL, STATION_M, atStations, stationsNear, statsScope, statsUrl, timingUrl, parseStats, parseTiming, pctText, timingSentences, outcomeSentence, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
-    where, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, isSent, isTracked, srDigits, confirmSent, migrateReport,
-    bucket, srQueryUrl, nearestQueryUrl, cityRecord, pickNearest, cityMismatch, toCSV, CSV_COLS };
+  const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, SECS_SQL, STATION_M, atStations, stationsNear, statsScope, statsUrl, timingUrl, parseStats, parseTiming, pctText, timingSentences, outcomeSentence, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
+    where, streetName, weakPlace, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, readAfterShot, isSent, isTracked, DUP_MS, DUP_NEAR_M, oneCharOff, plateEdits, nearPlate, offWords, sentBefore, srDigits, confirmSent, migrateReport,
+    bucket, NO_CRIME, CORRECTED, OLD_LABELS, labelOf, srQueryUrl, nearestQueryUrl, cityRecord, pickNearest, cityMismatch, toCSV, CSV_COLS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTReport = api;
 })(typeof self !== 'undefined' ? self : this);

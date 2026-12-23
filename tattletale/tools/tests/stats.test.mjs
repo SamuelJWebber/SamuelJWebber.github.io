@@ -51,12 +51,52 @@ test('near you: only a station house within reach of the 400 m circle is marked'
   assert.deepEqual(R.stationsNear(ST, 40.7226, -73.9982, 400), []);
 });
 
-test('minutes to close: measured across a month end, not only inside one month', () => {
-  assert.match(R.MINS_SQL, /date_diff_d\(date_trunc_ymd\(closed_date\),date_trunc_ymd\(created_date\)\)\*1440/);
+// The time formula run on two New York wall-clock times as the city's server reads it: date_trunc_ymd keeps the day,
+// date_diff_d counts whole days between two days, date_extract_hh / _mm / _ss take the clock's fields.
+function soql(expr) {
+  assert.match(expr, /^[()a-z_*+\-\d, ]+$/, 'only the formula, nothing else, is run');
+  const at = s => { const [d, t] = s.split('T'), [y, mo, da] = d.split('-').map(Number), [h, mi, se] = t.split(':').map(Number); return { y, mo, da, h, mi, se }; };
+  const run = new Function('closed_date', 'created_date', 'date_trunc_ymd', 'date_diff_d', 'date_extract_hh', 'date_extract_mm', 'date_extract_ss', `return ${expr};`);
+  return (created, closed) => run(at(closed), at(created), x => ({ ...x, h: 0, mi: 0, se: 0 }), (a, b) => (Date.UTC(a.y, a.mo - 1, a.da) - Date.UTC(b.y, b.mo - 1, b.da)) / 864e5, x => x.h, x => x.mi, x => x.se);
+}
+// timingUrl's four counts, each decided for one complaint as the server would: { f5, f10, s1, s3 } -> true / false
+function timingOf(url, created, closed) {
+  const out = {};
+  for (const m of select(url).matchAll(/sum\(case\(([^<>]+)(<|>=)(\d+),1,true,0\)\) as (\w+)/g)) { const v = soql(m[1])(created, closed); out[m[4]] = m[2] === '<' ? v < +m[3] : v >= +m[3]; }
+  return out;
+}
+
+test('time to close: counted in seconds, across a month end, with the study\'s own formula', () => {
   const url = R.timingUrl(base);
   assert.ok(!/date_extract_m\(closed_date\)=date_extract_m\(created_date\)/.test(decodeURIComponent(url)), 'the same-month restriction is gone');
   assert.match(where(url), /closed_date IS NOT NULL$/);
-  assert.match(select(url), /sum\(case\(.+<5,1,true,0\)\) as f5/);
+  assert.match(select(url), /sum\(case\(.+<300,1,true,0\)\) as f5/);
+  // the four counts, each against the seconds formula
+  assert.deepEqual([...select(url).matchAll(/sum\(case\((.+?)(<|>=)(\d+),1,true,0\)\) as (\w+)/g)].map(m => [m[1] === R.SECS_SQL, m[2] + m[3], m[4]]),
+    [[true, '<300', 'f5'], [true, '<600', 'f10'], [true, '>=3600', 's1'], [true, '>=10800', 's3']]);
+  // 4 minutes 20 seconds: within 5 minutes (comparing clock minutes only, 10:00 to 10:05, read it as 5)
+  assert.deepEqual(timingOf(url, '2026-11-20T10:00:50', '2026-11-20T10:05:10'), { f5: true, f10: true, s1: false, s3: false });
+  assert.deepEqual(timingOf(url, '2026-11-20T10:00:10', '2026-11-20T10:05:10'), { f5: false, f10: true, s1: false, s3: false }, '5:00 is not within 5 minutes');
+  assert.equal(timingOf(url, '2026-11-20T10:00:10', '2026-11-20T10:05:09').f5, true, '4:59 is');
+  // 59 minutes 1 second is not an hour or more (clock minutes, 10:00 to 11:00, read it as 60)
+  assert.equal(timingOf(url, '2026-11-20T10:00:59', '2026-11-20T11:00:00').s1, false);
+  assert.deepEqual(timingOf(url, '2026-11-20T10:00:00', '2026-11-20T13:00:00'), { f5: false, f10: false, s1: true, s3: true }, 'exactly 3 hours');
+  assert.equal(timingOf(url, '2026-11-20T10:00:01', '2026-11-20T13:00:00').s3, false, '2:59:59 is not 3 hours');
+  // across a month end and a year end
+  assert.equal(timingOf(url, '2026-11-30T23:58:30', '2026-12-01T00:02:10').f5, true, '3 minutes 40 seconds over a month end');
+  assert.equal(timingOf(url, '2025-12-31T23:59:50', '2026-01-01T00:04:40').f5, true, '4 minutes 50 seconds over a year end');
+  assert.equal(timingOf(url, '2025-12-31T23:59:50', '2026-01-01T00:05:00').f5, false, '5 minutes 10 seconds over a year end');
+  assert.equal(soql(R.SECS_SQL)('2026-02-28T23:00:00', '2026-03-01T01:00:00'), 7200, 'two hours over the end of February');
+  // with the station-house zone the counts are the same formula
+  assert.equal(timingOf(R.timingUrl({ ...base, stations: ST }), '2026-11-20T10:00:50', '2026-11-20T10:05:10').f5, true);
+});
+
+test('the seconds formula is, character for character, the one the closings study sent to the city\'s server', () => {
+  const py = readFileSync(new URL('../../research/closed-still-there/soda.py', import.meta.url), 'utf8');
+  const block = py.match(/^SECS = \(((?:\s*"[^"]*")+)\)/m);
+  assert.ok(block, 'soda.py defines SECS');
+  assert.equal(R.SECS_SQL, [...block[1].matchAll(/"([^"]*)"/g)].map(m => m[1]).join(''));
+  assert.equal(R.MINS_SQL, undefined, 'the clock-minutes formula is gone');
 });
 
 // canned response, timing: the shape NYC Open Data returns for timingUrl with stations
@@ -98,6 +138,15 @@ test('outcomes: station and street complaints are bucketed apart', () => {
   assert.equal(R.outcomeSentence(s, 7), 'Left out: 700 complaints logged within 100 m of 7 police station houses; 1 of those (0.1%) were ticketed, against 23% of street complaints.');
   assert.equal(R.outcomeSentence(R.parseStats(rows.slice(0, 3)), 7), '', 'nothing left out, nothing said');
   assert.equal(R.outcomeSentence(s, 0), '');
+});
+
+test('outcomes: the bars are named in labels that claim no more than the closing words (no "gone", no "moved along")', () => {
+  const G1 = 'The New York City Police Department responded to the complaint and observed no criminal violation upon their arrival.';
+  const G2 = 'The New York City Police Department responded to the complaint and with the information available observed no evidence of a criminal violation at that time.';
+  const C = 'The New York City Police Department responded to the complaint and their investigation determined that no criminal violation existed. The condition was corrected without the need to issue a summons or effect an arrest.';
+  const s = R.parseStats([{ resolution_description: G1, status: 'Closed', n: '300' }, { resolution_description: G2, status: 'Closed', n: '200' }, { resolution_description: C, status: 'Closed', n: '50' }, { resolution_description: DESC.summons, status: 'Closed', n: '450' }]);
+  assert.deepEqual(Object.fromEntries(s.all.buckets), { 'Police saw no criminal violation': 500, Ticketed: 450, 'Corrected, no ticket': 50 });
+  assert.doesNotMatch(JSON.stringify(s), /gone|moved along|when police came/i);
 });
 
 test('bus stop and "other sign" share one 311 descriptor, and the list is told apart by button', () => {

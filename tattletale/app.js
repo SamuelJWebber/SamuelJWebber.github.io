@@ -10,11 +10,19 @@ const LINK_DEP = 'https://nycidling.azurewebsites.net/';
 const LINK_OATH = 'https://a820-ecbticketfinder.nyc.gov/searchHome.action';
 const STATES = ['NY', 'NJ', 'PA', 'CT', 'MA', 'FL', 'VA', 'MD', 'DE', 'RI', 'VT', 'NH', 'ME', 'NC', 'SC', 'GA', 'OH', 'MI', 'IL', 'TX', 'CA', 'IN', 'TN', 'AL', 'AZ', 'AR', 'CO', 'DC', 'HI', 'ID', 'IA', 'KS', 'KY', 'LA', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NM', 'ND', 'OK', 'OR', 'SD', 'UT', 'WA', 'WV', 'WI', 'WY', 'AK', 'QC', 'ON'];
 const BOROUGHS = ['MANHATTAN', 'BROOKLYN', 'QUEENS', 'BRONX', 'STATEN ISLAND'];
-const OUTCOMES = ['Waiting', 'Ticketed', 'Moved along, no ticket', 'Gone when police came', 'Police said no action needed', 'Other'];
+// "What happened": labels that claim no more than the city's closing words (TTReport.bucket). A report saved with an
+// older label shows it as today's label (TTReport.labelOf) and is written with today's only when the rider saves it.
+const OUTCOMES = ['Waiting', 'Ticketed', TTReport.CORRECTED, TTReport.NO_CRIME, 'Police said no action needed', 'Other'];
 const IDLE_OUTCOMES = ['Waiting', 'Rejected by DEP', 'Summons issued', 'Upheld at OATH', 'Dismissed', 'Reward paid'];
 
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
+// "After 311" (lib/followup.js, lib/redact.js, lib/record.js, lib/followup-ui.js) is an extra. If any one of its files
+// fails to load (a server error half-way through a new release), reporting, My reports and the saved copy must still
+// open: these stand-ins then do nothing, and My reports says that part did not load. All four or none: followup-ui.js
+// loads without the others and only throws later, when a screen is drawn.
+const FU = (window.TTFollowUI && window.TTFollow && window.TTRedact && window.TTRecord) ? window.TTFollowUI : { missing: true, STATUS_311: 'https://portal.311.nyc.gov/check-status/', init() {}, offer() {}, afterLog() {}, summaryHTML: () => '', chipHTML: () => '', panelHTML: () => '' };
+const FU_AFTER_SEND = (window.TTFollow && window.TTFollow.AFTER_SEND) || '';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const isPhone = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -62,7 +70,10 @@ async function reverseGeocode(lat, lon) {
 // placeAt is the fix (lat, lon, acc, ts) that here.place was looked up from; the send gate judges that fix
 const here = { lat: null, lon: null, acc: null, ts: 0, place: null, placeAt: null, watching: false, denied: false };
 let geoSeq = 0;
-function placeLine(p) { if (!p) return ''; return p.atIntersection ? `${titleCase(p.street)} & ${titleCase(p.nearestCross)}, ${titleCase(p.borough)}` : `${p.houseNumber ? p.houseNumber + ' ' : ''}${titleCase(p.street)}, ${titleCase(p.borough)}`; }
+// the map names some short pieces of road CONNECTOR and leaves some ends blank: a corner is named after the other end
+const noCross = s => !String(s || '').trim() || /^(CONNECTOR|DEAD END)\b/i.test(String(s).trim());
+const cornerOf = p => { const a = p.nearestCross, b = a === p.crossFrom ? p.crossTo : p.crossFrom; return noCross(a) && !noCross(b) ? b : a; };
+function placeLine(p) { if (!p) return ''; const st = TTReport.streetName(p.street), b = titleCase(p.borough); return p.atIntersection ? (noCross(cornerOf(p)) ? `${st}, ${b}` : `${st} & ${TTReport.streetName(cornerOf(p))}, ${b}`) : `${p.houseNumber ? p.houseNumber + ' ' : ''}${st}, ${b}`; }
 function startLocation() {
   if (here.watching || !navigator.geolocation) return;
   here.watching = true;
@@ -74,6 +85,7 @@ function startLocation() {
     const seq = ++geoSeq, place = await reverseGeocode(lat, lon);
     if (seq === geoSeq) { here.place = place; here.placeAt = { lat, lon, acc, ts }; }
     updateChips();
+    if (currentView === 'report') FU.offer(); // a report sent from here earlier: offer the second photo
   }, err => { here.denied = err.code === 1; here.watching = false; updateChips(); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
 
@@ -91,10 +103,15 @@ function hereNow(ms = 8000) {
 // ---------- plate reader (web worker) ----------
 // The reader arrives in two parts (ocr-worker.js). ready: plates can be read. full: the second reader is in too, so
 // a plate can be sure. done: everything that is going to load has loaded.
+// A reader that dies (worker onerror) or a read that never comes back (READ_TIMEOUT_MS, counted only once the reader
+// is in, so never during the download) fails every read on its way and starts a new worker, once. A second failure
+// stops the reader: READER_STOPPED shows where the reader's status shows, and no tap opens a text (ocr.running()).
+const READ_TIMEOUT_MS = { live: 10000, other: 60000 };
+const READER_STOPPED = 'The plate reader stopped. Reload the app.';
 const ocr = {
-  w: null, ready: false, full: false, done: false, textFailed: false, failed: false, part: 1, loaded: 0, total: 0, seq: 0, pend: new Map(),
+  w: null, ready: false, full: false, done: false, textFailed: false, failed: false, part: 1, loaded: 0, total: 0, seq: 0, pend: new Map(), restarts: 0, stopped: false,
   init() {
-    if (this.w) return; try { this.w = new Worker('ocr-worker.js'); } catch { this.failed = true; return; }
+    if (this.w || this.stopped) return; try { this.w = new Worker('ocr-worker.js'); } catch { this.failed = true; return; }
     this.w.onmessage = e => {
       const m = e.data;
       if (m.type === 'progress') { this.part = m.part || 1; this.loaded = m.loaded; this.total = m.total; updateOcrProgress(); }
@@ -103,15 +120,32 @@ const ocr = {
         if ((m.part || 2) === 2) { this.done = true; this.full = m.textReader !== false; this.textFailed = m.textReader === false; }
         updateOcrProgress(); updateChips();
       }
-      else if (m.type === 'result' || (m.type === 'error' && m.id != null)) { const p = this.pend.get(m.id); this.pend.delete(m.id); p && (m.type === 'result' ? p.ok(m) : p.no(new Error(m.message))); }
+      else if (m.type === 'result' || (m.type === 'error' && m.id != null)) { const p = this.pend.get(m.id); this.pend.delete(m.id); if (p) { clearTimeout(p.timer); m.type === 'result' ? p.ok(m) : p.no(new Error(m.message)); } }
       else if (m.type === 'error') { this.failed = true; updateOcrProgress(); }
     };
+    this.w.onerror = () => this.crash();
     this.w.postMessage({ type: 'init' });
   },
+  crash() {
+    const w = this.w; this.w = null; try { w && w.terminate(); } catch {}
+    const pend = [...this.pend.values()]; this.pend.clear();
+    pend.forEach(p => { clearTimeout(p.timer); p.no(new Error(READER_STOPPED)); });
+    this.ready = this.full = this.done = false; this.part = 1; this.loaded = this.total = 0;
+    if (this.restarts++ < 1) this.init(); else this.stopped = true;
+    updateOcrProgress(); updateChips();
+  },
+  // the reader is in and answering: the only state in which a tap may open a text
+  running() { return !!this.w && this.ready && !this.stopped; },
   // opts.frames: more frames of the same scene, for the reader to line up and average (a dim camera)
   read(bitmap, opts = {}) {
-    this.init(); const id = ++this.seq;
-    return new Promise((ok, no) => { this.pend.set(id, { ok, no }); this.w.postMessage({ type: 'read', id, bitmap, ...opts }, [bitmap, ...(opts.frames || [])]); });
+    this.init();
+    if (!this.w) { bitmap?.close?.(); (opts.frames || []).forEach(f => f.close?.()); return Promise.reject(new Error(this.stopped ? READER_STOPPED : 'The plate reader could not start.')); }
+    const id = ++this.seq;
+    return new Promise((ok, no) => {
+      const p = { ok, no };
+      if (this.ready) p.timer = setTimeout(() => { if (this.pend.get(id) === p) this.crash(); }, opts.live ? READ_TIMEOUT_MS.live : READ_TIMEOUT_MS.other);
+      this.pend.set(id, p); this.w.postMessage({ type: 'read', id, bitmap, ...opts }, [bitmap, ...(opts.frames || [])]);
+    });
   },
 };
 // Each part of the reader is about 14 MB as GitHub Pages sends it; the worker reports progress in those bytes.
@@ -119,6 +153,7 @@ const READER_MB = 14;
 const ocrPct = () => (ocr.total ? Math.min(100, Math.round(100 * ocr.loaded / ocr.total)) : 0);
 function updateOcrProgress() {
   const bar = $('#ocr-progress'), note = $('#ocr-note');
+  if (ocr.stopped) { bar.hidden = true; note.textContent = READER_STOPPED; return; }
   if (ocr.failed) { bar.hidden = true; note.textContent = 'The plate reader could not start on this phone. You can still type the plate.'; return; }
   if (ocr.done) { bar.hidden = true; note.textContent = ocr.textFailed ? 'The second plate reader did not download, so every plate will stop for a check. Reload the page to try again.' : ''; return; }
   if (!ocr.total) return;
@@ -129,6 +164,9 @@ function updateOcrProgress() {
 }
 
 // ---------- camera and live plate scanning ----------
+// mono: the clock the one-tap rule compares (frame, photo, read and tap times). performance.now() never steps back or
+// jumps when the phone sets its clock (a network time fix); Date.now() does, so it is kept for what is stored or shown.
+const mono = () => performance.now();
 // The reader is only as good as the frame it is given, so the camera is asked for all the detail it has, the reader
 // looks only at what the viewfinder shows, smeared frames are skipped, and the rider can zoom and light the plate.
 const video = $('#cam'), vf = $('#vf');
@@ -173,7 +211,7 @@ async function startCamera() {
     return false;
   }
 }
-function stopCamera() { if (!cam.on) return; video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; video.style.transform = ''; cam.on = false; cam.track = null; cam.capture = null; cam.live = null; cam.votes = []; cam.torch = false; cam.fast = false; $('#vf-start').hidden = false; $('#vf-overlay').hidden = true; $('#vf-tools').innerHTML = ''; drawGuide(); }
+function stopCamera() { if (!cam.on) return; video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; video.style.transform = ''; cam.on = false; cam.track = null; cam.capture = null; cam.live = null; cam.votes = []; cam.torch = false; cam.fast = false; $('#vf-start').hidden = false; $('#vf-overlay').hidden = true; $('#vf-tools').innerHTML = ''; drawGuide(); tapHint(); }
 // Zoom: the camera's own where it offers one (real detail on a phone with a big sensor), else a crop of the frame.
 function setZoom(z, quiet) {
   const r = cam.zoomRange || { min: 1, max: 4 }; z = Math.max(r.min, Math.min(r.max, +z || 1)); cam.zoom = z;
@@ -223,7 +261,7 @@ async function nextLens() {
 const pinch = new Map(); let pinchFrom = null, pinchAt = 0;
 const spread = () => { const [p, q] = [...pinch.values()]; return Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY); };
 let tapFrom = null;
-vf.addEventListener('pointerdown', e => { pinch.set(e.pointerId, e); tapFrom = pinch.size === 1 && !e.target.closest('button') ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; if (pinch.size === 2) pinchFrom = { d: spread(), z: cam.zoom }; });
+vf.addEventListener('pointerdown', e => { pinch.set(e.pointerId, e); tapFrom = pinch.size === 1 && !e.target.closest('button, #fu-offer') ? { x: e.clientX, y: e.clientY, t: Date.now() } : null; if (pinch.size === 2) pinchFrom = { d: spread(), z: cam.zoom }; });
 // a single tap on the picture: ask the camera to focus and set its exposure there (phones that take the request do it; others ignore it)
 vf.addEventListener('pointerup', e => {
   const t = tapFrom; tapFrom = null;
@@ -273,33 +311,36 @@ async function scanLoop() {
         const skip = TTCapture.skipFrame(q.sharp, cam.sharpBest, cam.blurry); cam.skips.push(skip); if (cam.skips.length > 10) cam.skips.shift();
         if (skip) { cam.blurry++; updateChips(); await sleep(120); continue; }
         cam.blurry = 0;
-        // in dim light one frame is too noisy to read: send a short burst, which the reader lines up and averages
-        const first = await createImageBitmap(video, r.x, r.y, r.w, r.h), frames = [];
+        // in dim light one frame is too noisy to read: send a short burst, which the reader lines up and averages.
+        // frameAt: when the frame was captured, taken before the grab (in a burst, the first and earliest frame). The
+        // read lands hundreds of ms later; "read again after the photo" is judged by this time, never by that one.
+        const frameAt = mono(), first = await createImageBitmap(video, r.x, r.y, r.w, r.h), frames = [];
         if (cam.dim) for (let i = 1; i < TTCapture.STACK.live; i++) { await nextFrame(); frames.push(await createImageBitmap(video, r.x, r.y, r.w, r.h)); }
         const res = await ocr.read(first, { refine: true, live: true, frames });
-        noteLive(res, r);
+        noteLive(res, r, frameAt);
       } catch {}
       updateChips();
-      await sleep(250);
+      await sleep(tapBusy ? 0 : 250); // a tap is waiting for this plate read again after its photo: no pause
     } else await sleep(400);
   }
   cam.scanning = false;
 }
 // One frame's read becomes a vote. The plate shown is the newest read; it may go out in one tap only when the readers
-// are sure of it and a second frame read the same (TTReport.plateUnsureLive).
-function noteLive(res, r) {
-  const now = Date.now(); cam.votes = cam.votes.filter(v => now - v.ts < 4000);
+// are sure of it and a second frame read the same (TTReport.plateUnsureLive), and that sure read is of a frame
+// captured after the photo (tapReport). ts: when the read landed; frameAt: when its frame was captured (scanLoop).
+function noteLive(res, r, frameAt) {
+  const now = mono(); cam.votes = cam.votes.filter(v => now - v.ts < 4000);
   if (res.ms) cam.facts.read = `${res.ms} ms${res.via === 'plate' ? '' : ' (no plate found)'}${res.stacked > 1 ? `, ${res.stacked} frames averaged` : ''}`;
   if (res.plate && res.score >= TTReport.PLATE_MIN_SCORE) {
-    cam.votes.push({ plate: res.plate, ts: now });
+    cam.votes.push({ plate: res.plate, ts: now, frameAt });
     const agree = cam.votes.filter(v => v.plate === res.plate).length, b = res.box;
-    cam.live = { plate: res.plate, state: res.state, score: res.score, agree, unsure: TTReport.plateUnsureLive(res, agree), rivals: res.rivals || 0, small: !!res.small, ts: now,
+    cam.live = { plate: res.plate, state: res.state, score: res.score, agree, unsure: TTReport.plateUnsureLive(res, agree), rivals: res.rivals || 0, small: !!res.small, ts: now, frameAt,
       box: b ? { x1: r.x + b.x1, y1: r.y + b.y1, x2: r.x + b.x2, y2: r.y + b.y2 } : null };
   } else if (cam.live && (cam.live.misses = (cam.live.misses || 0) + 1) >= 2) cam.live = null; // two frames with no plate: that car is no longer in view
   drawGuide();
 }
 // a plate read stays good for three seconds: long enough to tap, too short to carry over to the next car
-function livePlate() { return cam.live && Date.now() - cam.live.ts < 3000 ? cam.live : null; }
+function livePlate() { return cam.live && mono() - cam.live.ts < 3000 ? cam.live : null; }
 // the box around the plate the reader found, so the rider can see which car it means
 function drawGuide() {
   const el = $('#vf-box'); if (!el) return;
@@ -309,16 +350,43 @@ function drawGuide() {
   Object.assign(el.style, { left: `${b.x1 * k + ox}px`, top: `${b.y1 * k + oy}px`, width: `${(b.x2 - b.x1) * k}px`, height: `${(b.y2 - b.y1) * k}px` });
   el.className = lp.unsure ? 'vbox' : 'vbox ok'; el.hidden = false;
 }
+// The send gate on the fix the block was looked up from, as a one tap would judge it now (null: no block yet).
+// The block chip is green only when this passes, so a green chip and a ✓ mean the tap opens the text.
+function liveGate(now = Date.now()) { const f = here.placeAt, p = here.place; return p && f ? TTReport.sendGate({ street: p.street }, { acc: f.acc, ts: f.ts, matchM: p.distanceM, source: 'live' }, now) : null; }
+// why the block is not good enough for one tap, in a few words (the GATE numbers are in lib/report.js)
+function placeTrouble() {
+  const f = here.placeAt, G = TTReport.GATE; if (!f || !here.place) return '';
+  if (!(f.acc <= G.accM)) return f.acc == null ? 'GPS accuracy unknown' : `GPS ±${Math.round(f.acc)} m`;
+  if (!(Date.now() - f.ts <= G.ageMs)) return 'GPS updating…';
+  return here.place.distanceM > G.matchM ? 'off the street map' : '';
+}
+// the fix is fine but old: a fresh one is on its way while the GPS is being watched (the page was away in Messages)
+const fixComing = () => here.watching && !here.denied && !!here.placeAt && here.placeAt.acc <= TTReport.GATE.accM && here.place?.distanceM <= TTReport.GATE.matchM && placeTrouble() === 'GPS updating…';
 function updateChips() {
-  const loc = $('#chip-loc'), pl = $('#chip-plate');
+  const loc = $('#chip-loc'), pl = $('#chip-plate'), g = liveGate();
   if (here.denied) { loc.textContent = 'Location off: you will type the address'; loc.className = 'vchip'; }
-  else if (here.place) { const rough = here.placeAt?.acc > TTReport.GATE.accM; loc.textContent = placeLine(here.place) + (here.place.hasBikeLane ? ' · bike lane' : '') + (rough ? ` · GPS ±${Math.round(here.placeAt.acc)} m` : ''); loc.className = rough ? 'vchip' : 'vchip ok'; }
+  else if (here.place) { const bad = !g.ok; loc.textContent = bad ? `${placeTrouble() || 'GPS unsure'} · ${placeLine(here.place)}` : placeLine(here.place) + (here.place.hasBikeLane ? ' · bike lane' : ''); loc.className = bad ? 'vchip' : 'vchip ok'; }
   else if (here.lat) { loc.textContent = 'Not on a NYC street'; loc.className = 'vchip'; }
   else { loc.textContent = 'Finding your block…'; loc.className = 'vchip'; }
   const lp = livePlate();
   if (lp) { pl.textContent = `${lp.plate} ${lp.state || ''}`.trim() + (lp.rivals ? ' · two plates in view' : !ocr.full ? ' · will need a check' : lp.small ? ' · small: zoom in or step closer' : lp.unsure ? ' · hold steady' : ' ✓'); pl.className = lp.unsure ? 'vchip mono' : 'vchip mono ok'; }
-  else { pl.textContent = !ocr.ready ? (ocr.total ? `Plate reader loading: ${ocrPct()}%` : 'Plate reader loading') : cam.dark ? (cam.canTorch && !cam.torch ? 'Dark: tap Light, or use Phone camera' : 'Dark: move closer, or use Phone camera') : TTCapture.shaky(cam.skips) ? 'Shaky: hold still a moment, or use Phone camera' : 'Plate: point at it, zoom if it is small'; pl.className = 'vchip mono'; }
+  else { pl.textContent = !ocr.ready ? (ocr.stopped ? READER_STOPPED : ocr.total ? `Plate reader loading: ${ocrPct()}%` : 'Plate reader loading') : cam.dark ? (cam.canTorch && !cam.torch ? 'Dark: tap Light, or use Phone camera' : 'Dark: move closer, or use Phone camera') : TTCapture.shaky(cam.skips) ? 'Shaky: hold still, or use Phone camera' : 'Plate: point at it, zoom if it is small'; pl.className = 'vchip'; }
+  tapHint(lp, g);
   drawGuide();
+}
+// One line under the camera: what a tap does right now. The rider should not have to read both chips to know.
+function tapHint(lp = livePlate(), g = liveGate()) {
+  const el = $('#tap-hint'); if (!el) return;
+  if (!cam.on) { el.hidden = true; return; }
+  el.hidden = false;
+  if (tapBusy) { el.textContent = 'Checking the plate and the block…'; el.className = 'taphint'; return; }
+  if (settings.review) { el.textContent = '"Let me check before texting" is on: a tap opens the check screen.'; el.className = 'taphint'; return; }
+  const plate = ocr.stopped ? 'the plate reader stopped' : !ocr.ready ? 'the plate reader is loading' : !lp ? 'no plate read yet' : lp.rivals ? 'two plates in view' : !ocr.full ? 'the second reader is loading' : lp.small ? 'the plate is too small' : lp.unsure ? 'unsure' : '';
+  const place = here.denied ? 'location is off' : !here.place ? (here.lat ? 'not on a city street' : 'finding your block') : g.ok ? '' : placeTrouble() || 'GPS unsure';
+  if (!plate && !place && isPhone()) { el.textContent = '✓ One tap opens the text to 311'; el.className = 'taphint ok'; return; }
+  if (plate === 'unsure' && (!place || fixComing())) { el.textContent = 'Hold steady: reading the plate again'; el.className = 'taphint'; return; }
+  el.textContent = `A tap now opens the check screen: ${[plate === 'unsure' ? 'the plate is not sure' : plate, place].filter(Boolean).join(', ') || 'not on a phone'}.`;
+  el.className = 'taphint warn';
 }
 // A short burst at the camera's own resolution, the sharpest frame kept: the frame a tap happens to land on is often
 // smeared, and a lens still finding focus gets a little longer (TTCapture.burstDone). In dim light the last few other
@@ -353,7 +421,7 @@ async function grabStill(ms = 1200) {
 
 // ---------- building a report ----------
 function placeFields(p) {
-  return { houseNumber: p?.houseNumber || '', street: p?.street || '', borough: p?.borough || '', zip: p?.zip || '', crossFrom: (p?.atIntersection ? p.nearestCross : p?.crossFrom) || '', crossTo: (p?.atIntersection ? '' : p?.crossTo) || '',
+  return { houseNumber: p?.houseNumber || '', street: p?.street || '', borough: p?.borough || '', zip: p?.zip || '', crossFrom: (p?.atIntersection ? cornerOf(p) : p?.crossFrom) || '', crossTo: (p?.atIntersection ? '' : p?.crossTo) || '',
     where: p?.atIntersection ? 'intersection' : 'front', bikeLane: p?.bikeLane || '', hasBikeLane: !!p?.hasBikeLane, mapChecked: !!p };
 }
 function newReport(vkey, opts = {}) {
@@ -419,24 +487,75 @@ const photoName = (r, k = '') => `tattletale-${r.plate || 'car'}-${String(r.obse
 let lastShot = null, pendingSent = null;
 // the fix behind here.place, as the send gate sees it
 const liveFix = () => here.placeAt ? { ...here.placeAt, source: 'current' } : null;
-async function onViolationTap(vkey) {
-  if (!cam.on) { const ok = await startCamera(); if (!ok) { toast('Camera is off. Pick a photo instead, or allow the camera in your browser settings.'); return; } await sleep(600); }
-  const lp = livePlate(), fix = liveFix();
+// A text already opened in the last 30 minutes for this plate, or for a plate a misread away from it (one
+// character added, dropped or changed) from within 40 m, or from the same street when either has no GPS
+// (TTReport.sentBefore): the same car tapped twice, or misread the second time. It never goes out in one tap again;
+// the check screen says when the first one was opened. -> { prev, near } or null
+const sentBefore = r => TTReport.sentBefore(store.all(), r, Date.now());
+// Messages opens only from a tap the browser still counts as the rider's (about 5 s in Chrome): after that, the
+// check screen's own button opens it instead of a text that never appeared
+const tapStillCounts = () => !navigator.userActivation || navigator.userActivation.isActive;
+// A tap waits up to this long (the burst included) for what it lacks that more looking can bring: a read of the same
+// plate after the photo, sure (the second frame that agrees), or a fresh GPS fix after the page was away. Nothing else
+// changes: the plate must still be sure and the place sure.
+const TAP_WAIT_MS = 1800;
+let tapBusy = false;
+async function onViolationTap(vkey, btn) {
+  if (tapBusy) return; // a second tap while the first is still at work is the same car
+  tapBusy = true; btn?.setAttribute('aria-busy', 'true'); tapHint();
+  try { await tapReport(vkey); } finally { tapBusy = false; btn?.removeAttribute('aria-busy'); tapHint(); }
+}
+async function tapReport(vkey) {
+  const t0 = mono();
+  // the first tap may be on a violation rather than on "Turn on camera and location": start both
+  if (!cam.on) { startLocation(); const ok = await startCamera(); if (!ok) { toast('Camera is off. Pick a photo instead, or allow the camera in your browser settings.'); return; } await sleep(600); }
+  const lp0 = livePlate();
   const { best: frame, rest } = await sharpFrame();
+  const shotAt = mono();
+  // only the plate already read before the photo may be confirmed after it, so the photo shows the car that was read
+  const plateNow = () => { const l = livePlate(); return l && lp0 && l.plate === lp0.plate ? l : null; };
+  // What one tap needs from the camera. A read from before the photo may be the car before: it stays on screen up to
+  // 3 s while the phone swings to the next car (smeared frames are skipped, not read), and a read in flight at the
+  // tap is of a frame from before it however late it lands. So:
+  // - lp0: a plate on screen at the tap, and
+  // - one read of that same plate whose FRAME was captured after the photo burst ended (frameAt > shotAt), and that
+  //   read sure: the readers were sure of it in that frame, and with it at least two frames of the last 4 s read the
+  //   same plate (TTReport.plateUnsureLive). Only this one read must be from after the photo; the frame that agrees
+  //   with it may be older. Agreement guards against a misread character; which car it is, is settled by the frame
+  //   after the photo: that plate was in view after the photo was taken (within TAP_WAIT_MS of the tap) and before
+  //   the tap, so the photo, taken between the two, shows it; two plates in one frame make the reader say "rivals",
+  //   which never goes out in one tap. Nothing more is required: a second read after the photo would add one more
+  //   read time to every tap.
+  const sureNow = () => TTReport.readAfterShot(plateNow(), lp0?.plate, shotAt);
+  const plateHope = () => !!lp0 && !lp0.rivals && !lp0.small && ocr.full;
+  const placeOK = () => !!liveGate()?.ok;
+  while (mono() - t0 < TAP_WAIT_MS && !settings.review && isPhone() && !(sureNow() && placeOK())
+    && (sureNow() || plateHope()) && (placeOK() || fixComing())) await sleep(80);
+  const lp = plateNow() || lp0, fix = liveFix();
   let c = canvasFrom(frame, 1920);
   lastShot = { canvas: c, box: null, full: frame };
   const r = newReport(vkey, { place: here.place, lat: fix?.lat ?? here.lat, lon: fix?.lon ?? here.lon, plate: lp?.plate, state: lp?.state || 'NY', thumb: canvasFrom(c, 360).toDataURL('image/jpeg', 0.7), fix });
   r.plateUnsure = !!lp?.unsure; if (lp?.rivals) r.plateNote = 'rivals'; else if (lp && !ocr.full) r.plateNote = 'partial'; else if (lp?.small) r.plateNote = 'small';
-  if (lp) r._read = { plate: lp.plate, score: +lp.score.toFixed(2), agree: lp.agree, unsure: lp.unsure, via: 'live' };
+  // after: read again after the photo; frameMs: when the shown read's frame was captured, from the end of the photo
+  if (lp) r._read = { plate: lp.plate, score: +lp.score.toFixed(2), agree: lp.agree, unsure: lp.unsure, via: 'live', waitedMs: Math.round(mono() - t0), after: sureNow(), frameMs: Number.isFinite(lp.frameAt) ? Math.round(lp.frameAt - shotAt) : null };
   const gate = TTReport.sendGate(r, TTReport.fixOf(r), Date.now());
-  const ready = r.street && r.plate && !r.plateUnsure && gate.ok && isPhone() && !settings.review;
+  const others = !!r.street && gate.ok && isPhone() && !settings.review && !sentBefore(r);
+  // a sure plate not read again after the photo, when nothing else stops the tap: the photo is read instead (below)
+  const stale = !!r.plate && !r.plateUnsure && !sureNow() && others;
+  if (stale) r.plateUnsure = true;
+  // why this tap did not open the text in one go, for the check screen's first line (stopLine)
+  r._stop = !lp ? 'none' : stale ? 'stale' : lp.unsure ? 'unsure' : '';
+  const ready = ocr.running() && !!r.plate && !r.plateUnsure && others;
   if (ready) {
-    await within(keepPhoto(r, c), 2500);
-    r.message = smsBody(r); r.status = 'opened'; r.channel = 'sms'; r.sentAt = new Date().toISOString(); store.save(r); pendingSent = r.id;
-    openSms(r.message);
-    showSentBar(r);
-    rest.forEach(f => f.close?.());
-    return;
+    await within(keepPhoto(r, c), Math.max(800, 4200 - (mono() - t0)));
+    if (tapStillCounts()) {
+      r.message = smsBody(r); r.status = 'opened'; r.channel = 'sms'; r.sentAt = new Date().toISOString(); store.save(r); pendingSent = r.id;
+      openSms(r.message);
+      showSentBar(r);
+      rest.forEach(f => f.close?.());
+      return;
+    }
+    r._late = true; // too long since the tap for the browser to open Messages: the check screen's button does it
   }
   // Not a one-tap. When the plate is missing or unsure, a full-resolution still is the best thing to read and to keep.
   const reread = !r.plate || r.plateUnsure, still = reread ? await grabStill() : null;
@@ -445,9 +564,23 @@ async function onViolationTap(vkey) {
   if (reread && rest.length) burst = still ? [await createImageBitmap(frame), ...rest] : rest; else rest.forEach(f => f.close?.());
   if (still) { c = canvasFrom(still, 1920); lastShot = { canvas: c, box: null, full: still }; r.thumb = canvasFrom(c, 360).toDataURL('image/jpeg', 0.7); frame.close?.(); }
   r.camera = { ...cam.facts, zoom: +cam.zoom.toFixed(1), torch: cam.torch, antiBlur: cam.fast, brightness: Math.round(cam.lum), source: still ? 'still' : 'frame' };
-  await within(keepPhoto(r, c), 2500);
+  if (!r.photoKept) await within(keepPhoto(r, c), 2500);
   draft = r; go('result');
+  // no block yet (the GPS had not answered, or was only just asked for): fill it in when it answers
+  if (!r.street && !here.denied && navigator.geolocation) locateLater(r);
   if (reread) readShot(lastShot.full, burst ? { burst, still: !!still } : null);
+}
+// The block for a draft that has none yet, from where the phone is now (it was taken a moment ago, here)
+async function locateLater(d) {
+  d._locating = true; if (draft === d) renderResult();
+  const p = await hereNow();
+  if (draft !== d) { d._locating = false; return; }
+  const pl = p && (!d.street || d.locSource === 'signs') ? await reverseGeocode(p.lat, p.lon) : null;
+  if (draft !== d) { d._locating = false; return; }
+  if (pl) Object.assign(d, placeFields(pl), { lat: p.lat, lon: p.lon }, fixFields({ acc: p.acc, ts: p.ts, source: 'current' }, pl));
+  d._locating = false;
+  if (!d.msgTouched) d.message = smsBody(d);
+  renderResult(); pickFollowUp(false);
 }
 // src: the photo or frame at its full size (a bitmap or a canvas). The AI assist is sent the display copy instead.
 // more.burst: video frames from a dim camera. Without a still they are the same scene as src and are averaged with
@@ -510,23 +643,35 @@ async function sharedAssist(d, canvas, res) {
   d._ai = false;
   if (draft === d) { if (!d.msgTouched) d.message = smsBody(d); renderResult(); }
 }
+// After a text opens: one short bar above the camera, so the next car is still one tap away when the rider comes
+// back from Messages. The 311 number arrives later, by text: its field waits under "More".
 function showSentBar(r) {
-  const bar = document.createElement('div'); bar.className = 'card'; bar.id = 'sent-bar';
-  bar.innerHTML = `<div><b>Text to 311 opened</b> for ${esc(r.plate)} at ${esc(where(r))}. Press Send in Messages. My reports shows it as opened until you confirm it went.</div>
-    <label class="f" for="sent-ref">311 texts back a service request number. Paste it here to track the result<input id="sent-ref" class="mono" placeholder="311-12345678" autocomplete="off"></label>
-    <div class="row"><button class="btn primary" type="button" id="sent-save">Save number</button><button class="btn" type="button" id="sent-yes">I sent it</button></div>
-    <div class="row">${r.photoKept ? '<button class="btn small" type="button" id="sent-photo">Save photo</button>' : ''}<button class="btn small" type="button" id="sent-edit">Fix details and resend</button><button class="btn small" type="button" id="sent-undo">I didn't send it</button></div>`;
+  const bar = document.createElement('div'); bar.className = 'sentbar'; bar.id = 'sent-bar';
+  bar.innerHTML = `<p><b>Text to 311 opened</b> for ${esc(r.plate)} at ${esc(where(r))}. Nothing goes to 311 until you press Send in Messages.</p>
+    <div class="row"><button class="btn small" type="button" id="sent-yes">I sent it</button><button class="btn small" type="button" id="sent-undo">I didn't send it</button><button class="btn small" type="button" id="sent-web">Use the 311 website instead</button><button class="btn small" type="button" id="sent-more" aria-expanded="false">More</button></div>
+    <div id="sent-extra" hidden>
+      <label class="f" for="sent-ref">311 number, if 311 texts you one<input id="sent-ref" class="mono" placeholder="311-12345678" autocomplete="off"></label>
+      <div class="row"><button class="btn small primary" type="button" id="sent-save">Save number</button>${r.photoKept ? '<button class="btn small" type="button" id="sent-photo">Save photo</button>' : ''}<button class="btn small" type="button" id="sent-edit">Fix details and resend</button></div>
+    </div>`;
   $('#sent-bar')?.remove(); $('#view-report').prepend(bar);
+  $('#sent-more').onclick = e => { const x = $('#sent-extra'); x.hidden = !x.hidden; e.currentTarget.setAttribute('aria-expanded', String(!x.hidden)); };
   $('#sent-save').onclick = () => {
     const l = store.get(r.id), ref = $('#sent-ref').value.trim();
-    if (l) { l.ref = ref; if (TTReport.srDigits(ref)) TTReport.confirmSent(l); store.save(l); }
-    bar.remove(); toast(TTReport.srDigits(ref) ? 'Saved: marked as sent' : 'Saved to My reports');
+    if (l) { l.ref = ref; if (TTReport.srDigits(ref)) saidSent(l); store.save(l); }
+    bar.innerHTML = `<p><b>${TTReport.srDigits(ref) ? 'Saved: marked as sent.' : 'Saved to My reports.'}</b> ${esc(FU_AFTER_SEND)}</p>`;
+    setTimeout(() => bar.remove(), 12000);
   };
-  $('#sent-yes').onclick = () => { const l = store.get(r.id); if (l) store.save(TTReport.confirmSent(l)); bar.remove(); toast('Marked as sent'); };
+  $('#sent-yes').onclick = () => { const l = store.get(r.id); if (l) store.save(saidSent(l)); bar.remove(); toast('Marked as sent'); };
   $('#sent-photo') && ($('#sent-photo').onclick = () => savePhoto(r.id, photoName(r)));
   // not sent is not the same as unwanted: the report and its photo stay, as saved only (Delete is in My reports)
   $('#sent-undo').onclick = () => { const l = store.get(r.id); if (l) { l.status = 'logged'; delete l.sentAt; store.save(l); } bar.remove(); toast('Kept in My reports as saved, not sent'); };
   $('#sent-edit').onclick = () => { draft = store.get(r.id) || r; bar.remove(); go('result'); };
+  // 311 may answer the text with "please use the website": the same report goes there, no second one is made
+  $('#sent-web').onclick = async () => {
+    const l = store.get(r.id) || r; bar.remove();
+    const copied = await copyQuiet(webDescription(l)); l.status = 'opened'; l.channel = 'web'; l.sentAt = new Date().toISOString(); store.save(l);
+    showWebSteps(l, 'report', copied);
+  };
 }
 
 // ---------- AI assist: Jev, an open-weights model, or your own computer (lib/ai.js) ----------
@@ -628,7 +773,7 @@ function bindAI() {
 
 // ---------- quick pick (photos shared to the app or chosen from the gallery) ----------
 const gateOf = r => TTReport.sendGate(r, TTReport.fixOf(r), Date.parse(r.createdAt) || Date.now());
-function solidDraft(r) { return !!(r && r.street && r.plate && !r.plateUnsure && !r._ai && r.locSource !== 'signs' && r.timeSource !== 'file' && !r._reading && !r._locating && gateOf(r).ok); }
+function solidDraft(r) { return !!(r && r.street && r.plate && !r.plateUnsure && !r._ai && r.locSource !== 'signs' && r.timeSource !== 'file' && !r._reading && !r._locating && gateOf(r).ok && !sentBefore(r)); }
 const finalMessage = r => r.msgTouched ? TTReport.fixPhotoClaim(r.message, r) : smsBody(r);
 function sendDraftNow() {
   const r = draft; if (!r) return;
@@ -674,16 +819,42 @@ function fld(key, label, o = {}) {
 }
 function checksFor(r) {
   const out = [];
-  out.push(r.plate && r.plateAI ? ['ok', `Plate ${r.plate} (${r.plateState}), double-checked by ${AI.LABEL[r.plateAIModel] || 'AI'} (${Math.round(100 * r.plateAI)}%).`] : r.plate && r.plateUnsure ? ['warn', r.plateNote === 'rivals' ? `Plate ${r.plate} (${r.plateState})? There is more than one plate in the picture: check this is the right car.` : r.plateNote === 'small' ? `Plate ${r.plate} (${r.plateState})? It is small in the picture, where a 5 and a B look alike: check every character against the photo. Zooming in or stepping closer lets the reader be sure.` : r.plateNote === 'partial' ? `Plate ${r.plate} (${r.plateState})? The second reader that double-checks plates is still downloading, so check every character against the photo.` : `Plate ${r.plate} (${r.plateState})? The reader is not sure of it: check every character against the photo.`] : r.plate ? ['ok', `Plate ${r.plate} (${r.plateState}). Check it against the photo.`] : r._reading ? ['warn', 'Reading the plate…'] : ['warn', 'Plate not readable. Type it, or send without it.']);
+  out.push(r.plate && r.plateAI ? ['ok', `Plate ${r.plate} (${r.plateState}), double-checked by ${AI.LABEL[r.plateAIModel] || 'AI'} (${Math.round(100 * r.plateAI)}%).`] : r.plate && r.plateUnsure ? ['warn', r.plateNote === 'rivals' ? `Plate ${r.plate} (${r.plateState})? There is more than one plate in the picture: check this is the right car.` : r.plateNote === 'small' ? `Plate ${r.plate} (${r.plateState})? It is small in the picture, where a 5 and a B look alike: check every character against the photo. Zooming in or stepping closer lets the reader be sure.` : r.plateNote === 'partial' ? `Plate ${r.plate} (${r.plateState})? The second reader that double-checks plates is still downloading, so check every character against the photo.` : r._stop === 'stale' && !r.plateTouched ? `Plate ${r.plate} (${r.plateState})? It was read before the photo and not again after it: check that the photo shows this plate.` : `Plate ${r.plate} (${r.plateState})? The reader is not sure of it: check every character against the photo.`] : r.plate ? ['ok', `Plate ${r.plate} (${r.plateState}). Check it against the photo.`] : r._reading ? ['warn', 'Reading the plate…'] : ['warn', 'Plate not readable. Type it, or send without it.']);
   const locNote = { photo: " (from the photo's GPS)", current: ' (your current location)', signs: r.gpsBlanked ? " (Android removed the photo's GPS, so this was read from the street signs: check it)" : ' (read from the street signs: check it)' }[r.locSource] || '';
   out.push(r.street ? [r.locSource === 'signs' ? 'warn' : 'ok', `Location: ${where(r)}${locNote}`] : r._locating ? ['warn', 'Finding where you are…'] : ['bad', r.gpsBlanked ? 'Android removed this photo\'s location. Pick it with "Choose photos" (it opens Files, which keeps it), or type the address.' : r.fromPhoto ? 'No location in this photo. Type the address.' : here.denied ? 'Location is off for this site. Type the address, or allow location in your browser settings.' : 'No GPS fix yet. Type the address.']);
   // the location gate: why this one did not go out in one tap
   if (r.street && r.locSource && r.locSource !== 'signs' && !r.locEdited) for (const w of gateOf(r).warn) out.push(['warn', w]);
+  const dup = sentBefore(r), prev = dup?.prev, ago = prev && fmtMins((Date.now() - Date.parse(prev.sentAt || prev.createdAt)) / 60e3);
+  if (dup && !dup.near) out.push(['warn', `A text about ${r.plate} was opened ${ago} ago${prev.street ? ` (${where(prev)})` : ''}. Send again only if this is a new complaint.`]);
+  if (dup?.near) out.push(['warn', `A text about ${prev.plate} was opened ${ago} ago ${dup.by === 'street' ? 'on this street' : `within ${TTReport.DUP_NEAR_M} m of here`}${prev.street ? ` (${where(prev)})` : ''}. This plate, ${r.plate}, is ${TTReport.offWords(dup.edits)} different: the same car read wrong once, or another car? Send only if it is another car.`]);
   out.push(r.photoKept ? ['ok', 'Full-size photo saved on this phone (Save photo in My reports).'] : ['warn', 'Photo not saved on this phone, so the text says "Photo not kept."']);
   if (r.timeSource) out.push(r.timeSource === 'photo' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (from the photo)`] : r.timeSource === 'camera' ? ['ok', `Taken ${fmtWhen(r.observedAt)} (just now, with the phone's camera)`] : ['warn', `No capture time in this photo; using ${fmtWhen(r.observedAt)}. Fix it below if that's wrong.`]);
   out.push(...aiLines(r));
   if (r.violation === 'bike_lane' && r.mapChecked) out.push(r.hasBikeLane ? ['ok', `City map shows a ${r.bikeLane} on this block`] : ['warn', 'The city map shows no bike lane on this block.']);
   return out;
+}
+// The first line of the check screen: why this report did not go out in one tap, or that nothing is left to check.
+// The Text 311 button stays on screen below it (index.html, .sendbar), so the next thing to press is always in reach.
+function stopLine(r) {
+  if ((r.fromPhoto && !r._pick) || !['draft', 'queued'].includes(r.status)) return '';
+  const why = [];
+  if (r._reading) why.push('Reading the plate…');
+  else if (!r.plate) why.push('No plate read: type it below, or send without it.');
+  else if (r.plateUnsure) why.push(r._stop === 'stale' && !r.plateTouched ? 'The plate was not read again after the photo, so it may be the car before: check it against the photo.' : 'The plate is not sure: check it against the photo.');
+  // the tap stopped for the plate and the photo's own read settled it: say so, rather than "nothing to fix"
+  else if (r._stop && !r.plateTouched) why.push(`${{ none: 'The camera had not read the plate before the tap', unsure: 'The camera was not sure of the plate', stale: 'The plate was not read again after the photo' }[r._stop]}. The photo reads ${r.plate}: check it against the photo.`);
+  if (!r.street) why.push(r._locating ? 'Finding the block…' : 'No block: type the address.');
+  else if (r.locSource === 'signs') why.push('The block was read from street signs: check it.');
+  else if (r.locSource && !r.locEdited) why.push(...gateOf(r).warn);
+  const dup = sentBefore(r);
+  if (dup && !dup.near) why.push(`A text about ${r.plate} was already opened: send again only for a new complaint.`);
+  else if (dup) why.push(`${r.plate} is ${TTReport.offWords(dup.edits)} off ${dup.prev.plate}, texted ${fmtMins((Date.now() - Date.parse(dup.prev.sentAt || dup.prev.createdAt)) / 60e3)} ago ${dup.by === 'street' ? 'on this street' : `within ${TTReport.DUP_NEAR_M} m`}: the same car? Send only if it is another car.`);
+  if (r.timeSource === 'file') why.push('The photo has no time in it: check "Seen at".');
+  if (r._late) why.push('Messages did not open from that tap: tap Text 311.');
+  if (!why.length && settings.review) why.push('"Let me check before texting" is on.');
+  if (!why.length) return '<p class="notice ok small" id="why"><b>Not sent yet.</b> The app found nothing to fix: tap Text 311, then press Send in Messages.</p>';
+  const addr = !r.street && !r._locating ? ' <button class="btn small" type="button" data-act="addr">Type the address</button>' : '';
+  return `<p class="notice ${addr ? 'bad' : 'warn'} small" id="why"><b>Not sent yet.</b> ${esc(why[0])}${why.length > 1 ? ` (${why.length - 1} more below)` : ''}${addr}</p>`;
 }
 function renderResult() {
   const el = $('#view-result'); if (!draft) { el.innerHTML = ''; return; }
@@ -694,16 +865,17 @@ function renderResult() {
   el.innerHTML = `<div class="card">
       <div class="row" style="justify-content:space-between"><h2>Check and send</h2>${qCtx && qCtx.id === r.id ? '' : '<button class="btn small" type="button" data-act="discard">Start over</button>'}</div>
       ${qCtx && qCtx.id === r.id ? `<div class="notice small">Car ${Math.min(qCtx.done + 1, qCtx.total)} of ${qCtx.total} in your photo queue. Nothing is sent until you tap, and you press Send in Messages.<div class="row" style="margin-top:6px"><button class="btn small" type="button" data-q="skip">Skip</button><button class="btn small" type="button" data-q="discard">Discard</button><button class="btn small" type="button" data-q="back">Back to the list</button></div></div>` : ''}
+      ${stopLine(r)}
       ${photo}
       ${pickBlock(r)}
       <ul class="checks">${checksFor(r).map(([l, t]) => `<li class="${l}"><span class="i">${l === 'ok' ? '✓' : l === 'warn' ? '!' : '✕'}</span><span>${esc(t)}</span></li>`).join('')}</ul>
       ${lastShot?.canvas ? `<div class="row"><button class="btn small" type="button" data-act="badread"${r._missId ? ' disabled' : ''}>${r._missId ? 'Kept as a bad read' : 'Bad read'}</button><span class="small muted">${r._missId ? 'Type the right plate below so it can be checked later.' : 'Wrong or missing plate? Keep this picture on the phone to test the reader.'}</span></div>` : ''}
       <div id="block-stats" class="small muted"></div>
     </div>
+    <div class="sendbar${r.fromPhoto && !r._pick ? ' loose' : ''}"><a class="btn primary big" id="sms-link" href="${esc(smsHref(r.message))}" data-act="sms">Text 311 (you press Send)</a></div>
     <div class="card">
-      <a class="btn primary big" id="sms-link" href="${esc(smsHref(r.message))}" data-act="sms">Text 311 (you press Send)</a>
       <div class="row"><button class="btn" type="button" data-act="web">Use the 311 website</button><button class="btn" type="button" data-act="save">Just save it</button></div>
-      <p class="tip">Texting goes to 311's text line, 311-692. An agent may text back a question, then replies with a service request number: paste it into the app to track the result. The website takes about a minute: the description is copied for you.</p>
+      <p class="tip">Texting goes to 311's text line, 311-692. A live 311 agent answers. They may ask questions, file it and text a 311 number, or point you to the website. The website takes about a minute: the description is copied for you.</p>
     </div>
     <div class="card">
       <h3>Fix anything that's wrong</h3>
@@ -730,6 +902,7 @@ document.addEventListener('change', e => { if (e.target.dataset?.r && draft && e
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-act]'); if (!a || !draft && !['still-plate', 'still-co', 'idle-save', 'idle-discard'].includes(a.dataset.act)) return;
   const act = a.dataset.act;
+  if (act === 'addr') { const f = $('#r-street'); f?.scrollIntoView({ block: 'center' }); f?.focus(); return; }
   if (act === 'discard') { if (!store.get(draft.id)) store.delPhoto(draft.id); draft = null; go('report'); }
   if (act === 'badread') {
     // the picture as the reader saw it, what it said, and the camera's settings: kept on this phone only
@@ -737,7 +910,7 @@ document.addEventListener('click', async e => {
     a.disabled = true;
     try {
       const c = canvasFrom(src, 4096), blob = await toBlob(c, 0.9);
-      const id = await misses.add({ blob, w: c.width, h: c.height, read: d._read || { plate: d.plate || '', via: 'live' }, shown: d.plate || '', truth: d.plateTouched ? d.plate : '', truthState: d.plateState || '', camera: d.camera || null, source: d.fromPhoto ? 'photo' : 'camera', app: 'tt-v14' });
+      const id = await misses.add({ blob, w: c.width, h: c.height, read: d._read || { plate: d.plate || '', via: 'live' }, shown: d.plate || '', truth: d.plateTouched ? d.plate : '', truthState: d.plateState || '', camera: d.camera || null, source: d.fromPhoto ? 'photo' : 'camera', app: 'tt-v16' });
       if (!id) toast(`Bad reads are full (${misses.MAX}). Save them as a .zip in About, then delete them.`);
       else { d._missId = id; toast('Kept on this phone. Type the right plate, then send as usual.'); }
     } catch { toast('Could not keep it: the phone refused to store the picture.'); }
@@ -757,30 +930,43 @@ document.addEventListener('click', async e => {
   if (act === 'web') {
     if (!draft.street) { toast('Add the address first.'); return; }
     recaption(draft);
-    noteTruth(draft); await copyText(webDescription(draft)); draft.status = 'opened'; draft.channel = 'web'; draft.sentAt = new Date().toISOString(); store.save(clean(draft));
-    showWebSteps(draft);
+    noteTruth(draft); const copied = await copyQuiet(webDescription(draft)); draft.status = 'opened'; draft.channel = 'web'; draft.sentAt = new Date().toISOString(); store.save(clean(draft));
+    showWebSteps(draft, 'log', copied);
   }
   if (act === 'save') { recaption(draft); noteTruth(draft); draft.status = 'logged'; store.save(clean(draft)); const q = qCtx && qCtx.id === draft.id; draft = null; toast('Saved to My reports'); if (q) queueAdvance('skip'); else go('log'); }
 });
 // a bad read the rider then corrected: the plate they typed is what the picture really shows
 function noteTruth(d) { if (d && d._missId && d.plateTouched && d.plate) misses.setTruth(d._missId, d.plate, d.plateState).catch(() => {}); }
-function clean(r) { const { _reading, _noPlate, _locating, _pick, _ai, _res, _read, _missId, aiFirst, aiAltBy, plateTouched, plateUnsure, fromPhoto, aiCands, aiNote, aiAltPlate, locEdited, ...rest } = r; return rest; }
-function showWebSteps(r) {
+function clean(r) { const { _reading, _noPlate, _locating, _pick, _ai, _res, _read, _missId, _late, _stop, aiFirst, aiAltBy, plateTouched, plateUnsure, fromPhoto, aiCands, aiNote, aiAltPlate, locEdited, ...rest } = r; return rest; }
+// the address for 311's address search: a corner, or a house number and street, never "between" (TTReport.where says that)
+const webAddress = r => r.where === 'intersection' ? where(r) : `${r.houseNumber ? r.houseNumber + ' ' : ''}${TTReport.streetName(r.street)}, ${titleCase(r.borough)}`;
+// the description on the clipboard, quietly: the steps below say whether it worked (copyText's own box would be
+// replaced by them at once)
+async function copyQuiet(text) { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } }
+// In the order the rider does it: save the photo here, open the form, fill it in, come back and say it went.
+function showWebSteps(r, back = 'log', copied = true) {
   const v = VMAP[r.violation];
   $('#modal-root').innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="311 website steps"><div class="card">
     <h2>File on the 311 website</h2>
-    <p class="small">The description is copied. On 311's form:</p>
+    <p class="small">${copied ? 'The description is copied.' : 'Copy the description first: press and hold it below, then Copy.'}${r.photoKept ? ' Save the photo here first, so the form can attach it, then open the form.' : ''}</p>
+    ${copied ? '' : `<textarea id="web-desc" class="small" readonly rows="4" style="width:100%">${esc(webDescription(r))}</textarea>`}
+    <div class="row">${r.photoKept ? '<button class="btn" type="button" id="web-photo">1. Save photo</button>' : ''}<a class="btn primary" href="${LINK_311}" target="_blank" rel="noopener" id="open-311">${r.photoKept ? '2. ' : ''}Open 311 form</a></div>
+    <p class="small" style="margin:0">On 311's form:</p>
     <ol class="small" style="margin:0;padding-left:20px;display:grid;gap:4px">
       <li>Problem Detail: <b>${esc(v.detail)}</b></li>
+      ${r.violation === 'permit' ? '<li>If 311 asks what the car was doing, pick it</li>' : ''}
       <li>Date/Time Observed: use the calendar, ${esc(fmtShort(r.observedAt))}</li>
       <li>Description: paste</li>
-      <li>Address: tap the search icon, type <b>${esc(r.where === 'intersection' ? `${titleCase(r.street)} & ${titleCase(r.crossFrom || r.crossTo)}, ${titleCase(r.borough)}` : `${r.houseNumber} ${titleCase(r.street)}, ${titleCase(r.borough)}`)}</b>, pick the match</li>
+      <li>Address: tap the search icon, type <b>${esc(webAddress(r))}</b>, pick the match</li>
+      ${r.photoKept ? '<li>Attach the photo you saved</li>' : ''}
       <li>Stay anonymous or add your email to get the result</li>
-      <li>Submit, then add the 311 number in My reports</li>
+      <li>Submit, then come back here</li>
     </ol>
-    <div class="row"><a class="btn primary" href="${LINK_311}" target="_blank" rel="noopener" id="open-311">Open 311 form</a><button class="btn" type="button" id="web-done">I submitted it</button><button class="btn" type="button" id="web-close">Not yet</button></div>
+    <div class="row"><button class="btn" type="button" id="web-done">I submitted it</button><button class="btn" type="button" id="web-close">Not yet</button></div>
+    <p class="small muted" style="margin:0">311's number for it goes in My reports.</p>
   </div></div>`;
-  const close = sent => { if (sent) { const l = store.get(r.id); if (l) store.save(TTReport.confirmSent(l)); } $('#modal-root').innerHTML = ''; draft = null; go('log'); };
+  $('#web-photo') && ($('#web-photo').onclick = () => savePhoto(r.id, photoName(r)));
+  const close = sent => { if (sent) { const l = store.get(r.id); if (l) store.save(saidSent(l)); } $('#modal-root').innerHTML = ''; draft = null; go(back); };
   $('#web-done').onclick = () => close(true);
   $('#web-close').onclick = () => close(false);
 }
@@ -1196,28 +1382,27 @@ function renderLog() {
   const el = $('#view-log'), list = store.all();
   el.innerHTML = `<div class="row" style="justify-content:space-between"><h2>My reports (${list.length})</h2><button class="btn small" type="button" id="csv"${list.length ? '' : ' disabled'}>Download CSV</button></div>
     ${list.length ? '' : '<div class="card"><p>Nothing yet. Each report you text or file is saved here, on this phone only, with its 311 number and what happened.</p></div>'}
+    ${FU.missing ? '<div class="notice warn small" id="fu-missing">The "After 311" part of the app did not load this time, so nothing is looked up in the city\'s data. Your reports are all here. Reload when you have a connection.</div>' : ''}
+    ${FU.summaryHTML(list)}
     <div class="list">${list.map(r => {
       const v = r.kind === 'idling' ? 'Idling truck (DEP)' : (VMAP[r.violation]?.label || 'Report');
       const st = { opened: r.channel === 'web' ? '311 website opened, not confirmed' : 'Text opened, not confirmed sent', texted: 'Texted 311', web: 'Filed on 311 website', logged: 'Saved only', draft: 'Draft', queued: 'In the photo queue, not reported' }[r.status] || r.status;
-      const cls = /Ticketed|Summons|Upheld|Reward/.test(r.outcome) ? 'ok' : /Gone|no action|Rejected|Dismissed/.test(r.outcome) ? 'bad' : 'warn';
-      return `<button class="item" type="button" data-open="${esc(r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : '<span class="ph"></span>'}<span><span class="t">${esc(v)}</span><br><span class="s">${esc([r.plate && `${r.plate} ${r.plateState}`, fmtWhen(r.observedAt)].filter(Boolean).join(' · '))}</span><br><span class="s">${esc(where(r))}</span><span class="chips" style="margin-top:4px"><span class="chip">${esc(st)}</span><span class="chip ${cls}">${esc(r.outcome || 'Waiting')}</span>${cityChip(r)}${r.ref ? `<span class="chip mono">${esc(r.ref)}</span>` : ''}</span></span></button>` + (openId === r.id ? editorHTML(r) : '');
+      const out = TTReport.labelOf(r.outcome || 'Waiting'), cls = /Ticketed|Summons|Upheld|Reward/.test(out) ? 'ok' : /no criminal violation|no action|Rejected|Dismissed/.test(out) ? 'bad' : 'warn';
+      return `<button class="item" type="button" data-open="${esc(r.id)}">${r.thumb ? `<img src="${r.thumb}" alt="">` : '<span class="ph"></span>'}<span><span class="t">${esc(v)}</span><br><span class="s">${esc([r.plate && `${r.plate} ${r.plateState}`, fmtWhen(r.observedAt)].filter(Boolean).join(' · '))}</span><br><span class="s">${esc(where(r))}</span><span class="chips" style="margin-top:4px"><span class="chip">${esc(st)}</span><span class="chip ${cls}">${esc(out)}</span>${FU.chipHTML(r)}${r.ref ? `<span class="chip mono">${esc(r.ref)}</span>` : ''}</span></span></button>` + (openId === r.id ? editorHTML(r) : '');
     }).join('')}</div>`;
   $('#csv') && ($('#csv').onclick = () => download(new Blob([TTReport.toCSV(list)], { type: 'text/csv' }), `tattletale-${new Date().toISOString().slice(0, 10)}.csv`));
-  autoCheckCity();
+  FU.afterLog(openId); // the city look-ups that are due, and the open report's context from the city's data
 }
+// "Check status on 311" only for a report with a 311 number to check; without one the After 311 block says what to do
 function editorHTML(r) {
   const outs = r.kind === 'idling' ? IDLE_OUTCOMES : OUTCOMES;
   return `<div class="card">
     <div class="grid2"><label class="f" for="e-ref">${r.kind === 'idling' ? 'DEP complaint #' : '311 number'}<input id="e-ref" class="mono" value="${esc(r.ref || '')}"${r.kind === 'idling' ? '' : ' placeholder="311-12345678"'} autocomplete="off"></label>
-    <label class="f" for="e-out">What happened<select id="e-out">${outs.map(o => `<option${(r.outcome || 'Waiting') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label></div>
+    <label class="f" for="e-out">What happened<select id="e-out">${outs.map(o => `<option${TTReport.labelOf(r.outcome || 'Waiting') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label></div>
     <label class="f" for="e-notes">Notes${r.kind === 'idling' ? ' (summons #, reward amount)' : ''}<input id="e-notes" value="${esc(r.notes || '')}"></label>
-    ${r.status === 'opened' ? `<div class="notice warn small">${r.channel === 'web' ? 'The 311 website was opened' : 'Messages was opened'} ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}, but the app can't see whether you pressed ${r.channel === 'web' ? 'Submit' : 'Send'}. Paste the 311 number, or tap "I sent it".</div>` : ''}
-    ${r.kind !== 'idling' && TTReport.isTracked(r) ? `<div class="track-nypd"><h3>Did NYPD really come?</h3>
-      ${cityLines(r).length ? `<ul class="checks">${cityLines(r).map(([l, t]) => `<li class="${l}"><span class="i">${l === 'ok' ? '✓' : l === 'warn' ? '!' : '✕'}</span><span>${esc(t)}</span></li>`).join('')}</ul>` : `<p class="small muted">Sent ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}. The city publishes when 311 logged it and when NYPD closed it, overnight.</p>`}
-      ${(r.rechecks || []).length ? `<div class="rechecks">${r.rechecks.map((k, i) => `<figure><img src="${k.thumb}" alt="Re-check photo"><figcaption>${esc(fmtClock(new Date(k.at)))}${k.plate ? ` · ${esc(k.plate)}` : ''}${k.photo ? ` <button class="btn small" type="button" data-log="kphoto" data-k="${i}" data-id="${esc(r.id)}">Save</button>` : ''}</figcaption></figure>`).join('')}</div>` : ''}
-      <div class="row"><button class="btn small" type="button" data-log="city" data-id="${esc(r.id)}">Check the city's record</button><button class="btn small" type="button" data-log="recheck" data-id="${esc(r.id)}">Still there? Take a photo</button></div>
-      <p class="tip">If NYPD closes it as gone or fixed and the car is still there, a photo taken after the closing time is your proof.</p></div>` : ''}
-    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Edit and resend</button>` : ''}<a class="btn small" href="https://portal.311.nyc.gov/check-status/" target="_blank" rel="noopener">Check status on 311</a><button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
+    ${r.status === 'opened' ? `<div class="notice warn small">${r.channel === 'web' ? 'The 311 website was opened' : 'Messages was opened'} ${esc(fmtClock(new Date(r.sentAt || r.createdAt)))}, but the app can't see whether you pressed ${r.channel === 'web' ? 'Submit' : 'Send'}. Paste the 311 number, or tap "I sent it" or "I didn't send it".</div>` : ''}
+    ${FU.panelHTML(r)}
+    <div class="row"><button class="btn primary small" type="button" data-log="save" data-id="${esc(r.id)}">Save</button>${r.status === 'opened' ? `<button class="btn small" type="button" data-log="sent" data-id="${esc(r.id)}">I sent it</button><button class="btn small" type="button" data-log="unsent" data-id="${esc(r.id)}">I didn't send it</button>` : ''}${r.photoKept ? `<button class="btn small" type="button" data-log="photo" data-id="${esc(r.id)}">Save photo</button>` : ''}${r.kind !== 'idling' ? `<button class="btn small" type="button" data-log="resend" data-id="${esc(r.id)}">Edit and resend</button>` : ''}${r.kind !== 'idling' && String(r.ref || '').trim() ? `<a class="btn small" href="${FU.STATUS_311}" target="_blank" rel="noopener">Check status on 311</a>` : ''}<button class="btn small" type="button" data-log="del" data-id="${esc(r.id)}">Delete</button></div>
   </div>`;
 }
 document.addEventListener('click', e => {
@@ -1226,116 +1411,27 @@ document.addEventListener('click', e => {
   const r = store.all().find(x => x.id === b.dataset.id); if (!r) return;
   if (b.dataset.log === 'save') {
     const ref = $('#e-ref').value.trim();
-    // a new SR number replaces a possible (nearest) match, and is checked again on the next pass
-    if (ref !== (r.ref || '') && r.city?.match !== 'sr') { delete r.city; delete r.cityCheckedAt; }
+    // a 311 number is not the city data's key: changing it leaves the city's row matched by time and place
     r.ref = ref; r.outcome = $('#e-out').value; r.notes = $('#e-notes').value;
-    if (r.kind !== 'idling' && TTReport.srDigits(ref)) TTReport.confirmSent(r);
+    if (r.kind !== 'idling' && TTReport.srDigits(ref)) saidSent(r);
     store.save(r); openId = null; toast('Saved'); renderLog();
   }
-  if (b.dataset.log === 'sent') { store.save(TTReport.confirmSent(r)); toast('Marked as sent'); renderLog(); }
+  if (b.dataset.log === 'sent') { store.save(saidSent(r)); toast('Marked as sent'); renderLog(); }
+  // as the bar's "I didn't send it": kept with its photo, as saved only, and no longer followed in the city's data
+  if (b.dataset.log === 'unsent') { r.status = 'logged'; delete r.sentAt; store.save(r); toast('Kept in My reports as saved, not sent'); renderLog(); }
   if (b.dataset.log === 'photo') savePhoto(r.id, photoName(r));
-  if (b.dataset.log === 'kphoto') { const k = r.rechecks?.[+b.dataset.k]; if (k?.photo) savePhoto(k.photo, photoName(r, `-recheck${+b.dataset.k + 1}`)); }
   if (b.dataset.log === 'resend') { draft = r; draft.locEdited = true; lastShot = null; go('result'); }
-  if (b.dataset.log === 'city') { b.textContent = 'Checking…'; b.disabled = true; checkCity(r).then(ok => { if (!ok) toast("Couldn't reach NYC Open Data."); renderLog(); }); }
-  if (b.dataset.log === 'recheck') recheck(r);
   if (b.dataset.log === 'del') { if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete'; return; } store.remove(r.id); openId = null; renderLog(); }
 });
-// ---------- did NYPD really come? Each report is matched to the city's record of it ----------
-const BAD_RESULTS = ['Gone when police came', 'Police said no action needed', 'Moved along, no ticket'];
+// ---------- after 311: lib/followup.js (the rules and words) and lib/followup-ui.js (the screens) ----------
+// A 311 number is not the key of the city's open data, so each report is matched to the city's row by time and place
+// only, and every sentence says "possible match" until the rider picks the row as theirs (tt-311/FINDINGS.md, A to C).
 const fmtMins = m => { m = Math.max(0, Math.round(m)); if (m < 60) return `${m} min`; const h = Math.floor(m / 60), r = m % 60; return h < 10 && r ? `${h} h ${r} min` : `${Math.round(m / 60)} h`; };
 const fmtClock = s => { const d = typeof s === 'string' ? fromLocalInput(s) : s; return d ? d.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
-const ordinal = n => { n = +n; const t = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'); return n + t; };
-const precinctName = p => { const n = String(p || '').match(/\d+/); return n ? `${ordinal(n[0])} Precinct` : ''; };
-// With a 311 number: exactly that service request, whatever descriptor or address 311 gave it.
-// Without one: the nearest complaint of the type sent, shown only as a possible match.
+// The rider confirms a send ("I sent it", or a 311 number pasted). The follow-up keeps the time they said so
+// (TTFollow.noteSaidSent): the search in the city's data then runs to 6 hours after it, not only after the opening.
+function saidSent(r) { const was = r.status; TTReport.confirmSent(r); if (window.TTFollow && window.TTFollow.noteSaidSent) window.TTFollow.noteSaidSent(r, was, Date.now()); return r; }
 const sodaGet = url => fetch(url).then(x => { if (!x.ok) throw new Error('city data'); return x.json(); });
-async function cityLookup(r) {
-  const digits = TTReport.srDigits(r.ref);
-  if (digits) { const rows = await sodaGet(TTReport.srQueryUrl(digits)); return rows[0] ? TTReport.cityRecord(rows[0], 'sr') : null; }
-  const url = TTReport.nearestQueryUrl(r); if (!url) return null;
-  const best = TTReport.pickNearest(await sodaGet(url), r);
-  return best ? TTReport.cityRecord(best, 'nearest') : null;
-}
-async function checkCity(r) {
-  try {
-    r.city = await cityLookup(r); r.cityCheckedAt = new Date().toISOString();
-    if (r.city?.match === 'sr') {
-      TTReport.confirmSent(r);
-      // only the user's own service request may fill in what happened
-      if (r.city.closed && (!r.outcome || r.outcome === 'Waiting') && OUTCOMES.includes(r.city.result)) r.outcome = r.city.result;
-    }
-    store.save(r); return true;
-  } catch { return false; }
-}
-let cityBusy = false;
-async function autoCheckCity() {
-  if (cityBusy || !navigator.onLine) return; cityBusy = true;
-  try {
-    const now = Date.now(), age = r => now - new Date(r.sentAt || r.createdAt);
-    const due = store.all().filter(r => TTReport.isTracked(r) && r.kind !== 'idling' && (r.lat != null || TTReport.srDigits(r.ref)) && !(r.city?.closed && (r.city.match === 'sr' || !TTReport.srDigits(r.ref)))
-      && age(r) > 3 * 3600e3 && age(r) < 60 * 864e5 && !(r.cityCheckedAt && now - new Date(r.cityCheckedAt) < 6 * 3600e3)).slice(0, 8);
-    let changed = false;
-    for (const r of due) changed = (await checkCity(r)) || changed;
-    if (changed && currentView === 'log') renderLog();
-  } finally { cityBusy = false; }
-}
-function cityLines(r) {
-  const c = r.city, out = [];
-  const digits = TTReport.srDigits(r.ref);
-  if (!c) {
-    if (r.cityCheckedAt) out.push(['warn', digits ? `Service request ${digits} isn't in the city's data yet. It updates overnight, so check again tomorrow.` : Date.now() - new Date(r.sentAt || r.createdAt) < 36 * 3600e3 ? "Not in the city's data yet. It updates overnight, so check again tomorrow." : "No matching complaint in the city's data. If 311 texted you a number, paste it above."]);
-    return out;
-  }
-  out.push(c.match === 'sr' ? ['ok', `Matched by your 311 number, ${c.key}.`] : ['warn', `Possible match, not confirmed: the nearest "${VMAP[r.violation]?.detail}" complaint in time, within 300 m. It may be someone else's. Paste your 311 number to confirm.`]);
-  for (const t of TTReport.cityMismatch(r, c)) out.push(['warn', t]);
-  const sent = r.sentAt ? new Date(r.sentAt) : null;
-  const lag = sent ? (fromLocalInput(c.created) - sent) / 60e3 : null;
-  out.push(['ok', `311 logged it ${fmtClock(c.created)}${lag != null && lag > 1 ? `, ${fmtMins(lag)} after you sent it` : ''}${c.precinct ? `, for the ${precinctName(c.precinct)}` : ''}.`]);
-  if (!c.closed) { out.push(['warn', 'NYPD has not closed it yet.']); return out; }
-  const m = minsBetween(c.created, c.closed);
-  const when = `NYPD closed it ${fmtClock(c.closed)}, ${fmtMins(m)} after 311 logged it`;
-  out.push(m < 5 ? ['bad', `${when}. That is very fast. The city's record shows when a result was entered, not whether an officer came.`]
-    : m < 10 ? ['bad', `${when}. That's about as fast as police get to a 911 crime in progress.`]
-    : m >= 180 ? ['warn', `${when}. After 3 hours the car is usually gone.`]
-    : ['ok', `${when}.`]);
-  out.push([/Ticketed|Towed|Arrest/.test(c.result) ? 'ok' : 'bad', `NYPD's result: ${c.result}.`]);
-  const closedAt = fromLocalInput(c.closed);
-  for (const k of r.rechecks || []) {
-    const at = new Date(k.at); if (!(at > closedAt) || !BAD_RESULTS.includes(c.result)) continue;
-    const far = k.lat != null && r.lat != null ? metersBetween(k, r) : 0;
-    if (far > 150) continue;
-    const same = k.plate && r.plate && k.plate === r.plate;
-    out.push(['bad', `Your photo ${fmtClock(at)}, ${fmtMins((at - closedAt) / 60e3)} after NYPD closed it as "${c.result}", ${same ? `shows ${r.plate} still there` : 'shows the spot after the closing'}.`]);
-  }
-  return out;
-}
-function cityChip(r) {
-  const c = r.city; if (!c) return '';
-  if (!c.closed) return '<span class="chip warn">NYPD: open</span>';
-  const m = minsBetween(c.created, c.closed), bad = m < 10 || BAD_RESULTS.includes(c.result), maybe = c.match !== 'sr' ? '?' : '';
-  return `<span class="chip ${bad ? 'bad' : 'ok'}">NYPD closed in ${esc(fmtMins(m))}${maybe}</span>`;
-}
-const inRecheck = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', hidden: true });
-inRecheck.setAttribute('capture', 'environment'); document.body.appendChild(inRecheck);
-async function recheck(r) {
-  const f = await new Promise(res => { inRecheck.onchange = () => { const x = inRecheck.files[0] || null; inRecheck.value = ''; res(x); }; inRecheck.click(); });
-  if (!f) return;
-  toast('Reading the photo…');
-  const meta = await photoMeta(f).catch(() => ({}));
-  const at = meta.when ? fromLocalInput(meta.when) : new Date();
-  const pos = meta.lat != null ? { lat: meta.lat, lon: meta.lon } : await hereNow(6000);
-  const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }).catch(() => null);
-  if (!bmp) { toast('Could not open that photo.'); return; }
-  const c = canvasFrom(bmp, 1600);
-  let plate = '';
-  try { const res = await ocr.read(await createImageBitmap(bmp), { maxSide: 1600, zoom: true }); if (res.plate && res.score >= 3.4) plate = res.plate; } catch {}
-  const n = (r.rechecks || []).length + 1, key = `${r.id}#k${n}`;
-  const caption = { ...r, plate: plate || '', observedAt: toLocalInput(at) };
-  const kept = await keepPhoto(caption, c, key);
-  const k = { at: at.toISOString(), lat: pos?.lat ?? null, lon: pos?.lon ?? null, plate, thumb: canvasFrom(c, 240).toDataURL('image/jpeg', 0.6), photo: kept ? key : '' };
-  r.rechecks = [...(r.rechecks || []), k]; store.save(r); renderLog();
-  toast(plate && plate === r.plate ? `Same plate, ${plate}, at ${fmtClock(at)}` : plate ? `Read ${plate} at ${fmtClock(at)}` : `Saved, ${fmtClock(at)}`);
-}
 
 // ---------- stats ----------
 let statDetail = 'Blocked Bike Lane';
@@ -1357,7 +1453,7 @@ async function renderStats() {
       <p class="tip" id="s-note">Source: NYC Open Data, 311 Service Requests, last 12 months, grouped by NYPD's closing note. Time to close runs from when 311 logged the complaint to when NYPD entered a result.</p>
       <div class="row"><button class="btn small" type="button" id="s-copy">Copy these numbers</button></div>
     </div>
-    <div class="card"><h3>Your reports</h3><div class="stat"><div class="tile"><b>${mine.length}</b><span>reports</span></div><div class="tile"><b>${mineSent}</b><span>sent to 311${mineOpened ? ` (+${mineOpened} opened, not confirmed)` : ''}</span></div><div class="tile"><b>${mine.filter(r => /Ticketed|Summons|Upheld|Reward/.test(r.outcome)).length}</b><span>ticketed</span></div></div>
+    <div class="card"><h3>Your reports</h3><div class="stat"><div class="tile"><b>${mine.length}</b><span>reports</span></div><div class="tile"><b>${mineSent}</b><span>sent to 311${mineOpened ? ` (+${mineOpened} opened, not confirmed)` : ''}</span></div><div class="tile"><b>${mine.filter(r => /Ticketed|Summons|Upheld|Reward/.test(r.outcome) && !(window.TTFollow && window.TTFollow.unsettledOutcome && window.TTFollow.unsettledOutcome(r))).length}</b><span>ticketed</span></div></div>
       ${bars(Object.entries(byV).sort((a, b) => b[1] - a[1]))}</div>`;
   $('#s-detail').onchange = e => { statDetail = e.target.value; renderStats(); };
   const detail = statDetail, stale = () => detail !== statDetail || !$('#s-city');
@@ -1369,7 +1465,7 @@ async function renderStats() {
     const s = await sodaStats(detail, null, null, 0, true); if (stale()) return;
     const x = s.street, t = of(x, 'Ticketed'), split = TTReport.outcomeSentence(s, s.stations);
     summary = `Citywide in the last 12 months, NYC 311 got ${x.total.toLocaleString()} "${detail}" ${split ? 'street ' : ''}complaints. NYPD ticketed ${t.toLocaleString()} (${share(t, x.total)}%).${split ? ' ' + split : ''}`;
-    $('#s-city').innerHTML = `<div class="stat"><div class="tile"><b>${x.total.toLocaleString()}</b><span>${split ? 'street complaints' : 'complaints'}, citywide</span></div><div class="tile"><b>${share(t, x.total)}%</b><span>ticketed</span></div><div class="tile"><b>${share(of(x, 'Gone when police came'), x.total)}%</b><span>gone when police came</span></div></div>${bars(x.buckets, k => k === 'Ticketed' || k === 'Towed' || k === 'Arrest' ? '' : k === 'Still open' ? 'warn' : 'bad')}${split ? `<p class="small">${esc(split)}</p>` : ''}`;
+    $('#s-city').innerHTML = `<div class="stat"><div class="tile"><b>${x.total.toLocaleString()}</b><span>${split ? 'street complaints' : 'complaints'}, citywide</span></div><div class="tile"><b>${share(t, x.total)}%</b><span>ticketed</span></div><div class="tile"><b>${share(of(x, TTReport.NO_CRIME), x.total)}%</b><span>police saw no criminal violation</span></div></div>${bars(x.buckets, k => k === 'Ticketed' || k === 'Towed' || k === 'Arrest' ? '' : k === 'Still open' ? 'warn' : 'bad')}${split ? `<p class="small">${esc(split)}</p>` : ''}`;
   } catch { if (!stale()) $('#s-city').innerHTML = '<p class="small">Could not reach NYC Open Data. Check your connection and try again.</p>'; }
   try {
     const t = await sodaTiming(detail, null, null, 0, true); if (stale()) return;
@@ -1462,17 +1558,22 @@ function bindReader() {
   $('#miss-clear').onclick = async e => { const b = e.currentTarget; if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete'; return; } b.dataset.confirm = ''; b.textContent = 'Delete them'; await misses.clear().catch(() => {}); renderReader(); };
 }
 
+// ---------- About > Check this phone (lib/phonecheck.js): figures only a real phone can give; nothing is sent ----------
+const phoneCheck = window.TTPhoneCheck ? TTPhoneCheck.create({ ocr, store, misses, esc, toast, copyText, isIOS, appVersion: 'tt-v16', tapWaitMs: TAP_WAIT_MS,
+  sureOf: x => !!x.plate && x.score >= TTReport.PLATE_MIN_SCORE && TTReport.plateSureAlone(x), // a live vote (noteLive), sure on its own
+  openStream: () => (settings.lens ? openStream(settings.lens).catch(() => openStream()) : openStream()) }) : null;
+
 // ---------- routing ----------
 let currentView = 'report';
-const VIEWS = ['report', 'result', 'queue', 'idling', 'log', 'stats', 'about'];
+const VIEWS = ['report', 'result', 'queue', 'idling', 'log', 'stats', 'about', 'check'];
 function go(v) { if (location.hash !== '#' + v) location.hash = v; else route(); }
 function route() {
   const h = (location.hash || '#report').slice(1); let v = VIEWS.includes(h) ? h : 'report';
   if (v === 'result' && !draft) v = 'report';
   currentView = v;
   for (const x of VIEWS) $('#view-' + x).hidden = x !== v;
-  for (const x of ['report', 'queue', 'idling', 'log', 'stats', 'about']) { const a = $('#nav-' + x); if (x === v || (v === 'result' && x === 'report')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
-  if (v === 'report') { if (settings.camOK && !cam.on) startCamera(); else if (cam.on) scanLoop(); }
+  for (const x of ['report', 'queue', 'idling', 'log', 'stats', 'about']) { const a = $('#nav-' + x); if (x === v || (v === 'result' && x === 'report') || (v === 'check' && x === 'about')) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+  if (v === 'report') { if (settings.camOK && !cam.on) startCamera(); else if (cam.on) scanLoop(); FU.offer(true); }
   else if (v !== 'result') stopCamera();
   if (v === 'result') renderResult(); else $('#view-result').innerHTML = '';
   if (v === 'idling') renderIdling();
@@ -1481,14 +1582,16 @@ function route() {
   if (v === 'log') renderLog();
   if (v === 'stats') renderStats();
   if (v === 'about') { renderStorage(); renderReader(); }
+  if (v === 'check') { if (phoneCheck) phoneCheck.show($('#view-check')); else $('#view-check').innerHTML = '<div class="card"><p>The phone check did not load. Reload the page to try again.</p></div>'; }
+  else if (phoneCheck) phoneCheck.leave();
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && currentView === 'report') { if (settings.camOK && !cam.on) startCamera(); else scanLoop(); } if (document.visibilityState === 'hidden') stopCamera(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && currentView === 'report') { if (settings.camOK && !cam.on) startCamera(); else scanLoop(); FU.offer(true); } if (document.visibilityState === 'hidden') stopCamera(); });
 
 // ---------- start ----------
 $('#vgrid').innerHTML = VIOLATIONS.slice(0, 7).map((v, i) => `<button class="vbtn${i === 0 ? ' main' : ''}" type="button" data-v="${v.key}">${esc(v.btn)}</button>`).join('');
-$('#vgrid').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) onViolationTap(b.dataset.v); });
+$('#vgrid').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) onViolationTap(b.dataset.v, b); });
 $('#btn-start').onclick = async () => { startLocation(); await startCamera(); };
 $('#btn-pick').onclick = async () => { const fs = await pickMedia('image', true); if (fs?.length) openPicked(fs, 'picker'); };
 // The phone's own camera app, for when the live view cannot do it (night, a far plate, a moving phone): it has the
@@ -1507,6 +1610,11 @@ async function takeShared() {
   } catch {}
 }
 $('#set-review').checked = !!settings.review;
+FU.init({
+  store, read: (bmp, o) => ocr.read(bmp, o), photoMeta, hereNow, keepPhoto, savePhoto, photoName, toast, esc, canvasFrom, download, outcomes: OUTCOMES,
+  position: () => (here.lat != null && Date.now() - here.ts < 60000 ? { lat: here.lat, lon: here.lon, acc: here.acc } : null),
+  redraw: () => { if (currentView === 'log') renderLog(); }, fetchJSON: sodaGet, appVersion: 'tt-v16',
+});
 bindAI();
 bindBackup();
 bindReader();

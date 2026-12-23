@@ -15,8 +15,8 @@ const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const POINT = { latitude: 40.72260, longitude: -73.99820 }; // SoHo, Manhattan (the app maps it to Crosby St & Spring St)
-const results = [];
-const step = async (name, fn) => { const t = Date.now(); try { await fn(); results.push(['ok', name, Date.now() - t]); } catch (e) { results.push(['FAIL', name, Date.now() - t, e.message]); } };
+const results = [], waits = []; // waits: how long each plain one tap waited after the tap, for the log
+const step =async (name, fn) => { const t = Date.now(); try { await fn(); results.push(['ok', name, Date.now() - t]); } catch (e) { results.push(['FAIL', name, Date.now() - t, e.message]); } };
 
 // A small static server in this process. Python's http.server, used before, refused connections on Windows when the
 // page, the service worker and the model loader all asked at once, and a whole run failed with "store is not defined".
@@ -32,10 +32,13 @@ const server = http.createServer(async (req, res) => {
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const PORT = server.address().port;
 const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+// Every live read a step writes straight into cam.live goes through window.__setLive, so none lacks the time its frame
+// was captured: ts when the read landed (age ms ago), frameAt when its frame was captured (readMs before that).
+const SET_LIVE = () => { window.__setLive = ({ age = 0, readMs = 250, ...o } = {}) => { const ts = performance.now() - age; return (cam.live = { state: 'NY', score: 5, agree: 2, unsure: false, rivals: 0, small: false, ...o, ts, frameAt: ts - readMs }); }; };
 try {
   const ctx = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'] });
   await ctx.route(u => !/^http:\/\/(127\.0\.0\.1|localhost)/.test(u.href), r => r.abort());
-  await ctx.addInitScript(() => { window.__curbTest = {}; });
+  await ctx.addInitScript(() => { window.__curbTest = {}; }); await ctx.addInitScript(SET_LIVE);
   const page = await ctx.newPage();
   const pageErrors = []; page.on('pageerror', e => pageErrors.push(e.message));
   const url = `http://localhost:${PORT}/index.html`;
@@ -53,13 +56,35 @@ try {
     assert.deepEqual(Object.fromEntries(s.rows), { m1: 'opened', m2: 'texted', m3: 'web' });
   });
 
-  // the live plate read, injected: the fake camera shows a test pattern, not a car
-  const injectPlate = () => page.evaluate(() => { cam.live = { plate: 'TST1234', state: 'NY', score: 5, agree: 2, unsure: false, ts: Date.now() }; });
-  const fixWith = acc => page.waitForFunction(a => here.placeAt && here.placeAt.acc === a && here.place && Date.now() - here.placeAt.ts < 10000, acc, { timeout: 15000 });
+  // The live reader's answer, scripted for one plate (the fake camera shows a test pattern, which would clear it).
+  // over: more fields for each live read ({ sure: false }); window.__photoSays: what a read of the kept photo says
+  // ('fail': the read of the photo fails, so the live read stays the report's _read).
+  // window.__hold = true: each live read waits, from the moment it is asked for (its frame was just captured), until a
+  // step lets it go with window.__gates[i].go(); { at } is when it was asked for.
+  const liveSays = (plate, ms = 250, over = {}) => page.evaluate(([plate, ms, over]) => {
+    window.__realRead ||= ocr.read; window.__hold = false; window.__gates = [];
+    ocr.read = (b, o = {}) => {
+      if (!o.live) return window.__photoSays === 'fail' ? (b.close?.(), Promise.reject(new Error('the photo is not read in this step'))) : window.__photoSays ? (b.close?.(), Promise.resolve(window.__photoSays)) : window.__realRead.call(ocr, b, o);
+      b.close?.(); (o.frames || []).forEach(f => f.close?.());
+      const ans = { plate, state: 'NY', score: 5, sure: true, agree: true, via: 'plate', ms, ...over };
+      return window.__hold ? new Promise(r => window.__gates.push({ at: Date.now(), go: () => r(ans) })) : new Promise(r => setTimeout(() => r(ans), ms));
+    };
+    cam.live = null; cam.votes = [];
+  }, [plate, ms, over]);
+  // back to the real reader; a scripted read still on its way (or held) is let through and forgotten
+  const liveReal = async () => { await page.evaluate(() => { window.__photoSays = null; window.__hold = false; (window.__gates || []).forEach(g => g.go()); if (window.__realRead) ocr.read = window.__realRead; }); await page.waitForTimeout(800); await page.evaluate(() => { cam.live = null; cam.votes = []; }); };
+  // A plate the live reader keeps reading, sure: a one tap needs it read again after the photo, so a read injected
+  // once is not enough any more (it would be the car before, for all the app can tell)
+  const sure = async plate => { await liveSays(plate); await page.waitForFunction(p => cam.live && cam.live.plate === p && !cam.live.unsure, plate, { timeout: 10000 }); };
+  const injectPlate = () => sure('TST1234');
+  // how long the one tap for this plate waited after the tap (the burst, then a read of a frame from after the photo)
+  const noteWait = async plate => { const w = await page.evaluate(p => store.all().find(x => x.plate === p && x._read)?._read.waitedMs ?? null, plate); if (w != null) waits.push(w); };
+  const fixWith =acc => page.waitForFunction(a => here.placeAt && here.placeAt.acc === a && here.place && Date.now() - here.placeAt.ts < 10000, acc, { timeout: 15000 });
 
   await step('one tap: accurate GPS + agreed plate opens Messages, with the photo kept', async () => {
     await page.click('#btn-start');
     await page.waitForFunction(() => cam.on, null, { timeout: 15000 });
+    await page.waitForFunction(() => ocr.full, null, { timeout: 90000 }); // until the second reader is in, no plate is sure and a tap does not wait
     await fixWith(8);
     await page.evaluate(() => { window.__curbTest.sms = null; });
     await injectPlate();
@@ -74,6 +99,7 @@ try {
     assert.match(out.sms, /I have a photo\.$/);
     assert.equal(out.status, 'opened'); assert.equal(out.acc, 8); assert.equal(out.photoKept, true);
     assert.ok(out.size > 5000, `photo blob ${out.size} bytes`); assert.equal(out.type, 'image/jpeg'); assert.ok(out.bar);
+    await noteWait('TST1234');
   });
 
   await step('sent bar: "I sent it" turns opened into texted', async () => {
@@ -109,6 +135,265 @@ try {
     assert.deepEqual(after, { status: 'logged', sentAt: undefined, photo: true, bar: false });
   });
 
+  // ---- what the rider's walk found (tools/tests/rider.playwright.mjs) ----
+  const onReport = async () => { await page.evaluate(() => { draft = null; document.querySelector('#modal-root').innerHTML = ''; location.hash = 'report'; }); await page.waitForFunction(() => cam.on && location.hash === '#report', null, { timeout: 15000 }); };
+  const texts = () => page.evaluate(() => (window.__curbTest.smsLog || []).length);
+  // a fresh fix: Playwright's GPS answers only when it is moved, and a fix over 15 s old stops a one tap (rightly)
+  let jig = 0; const freshFix = async (acc = 8) => { jig = (jig + 1) % 5; await ctx.setGeolocation({ latitude: POINT.latitude + jig * 0.000001, longitude: POINT.longitude, accuracy: acc }); await page.waitForFunction(a => here.placeAt && here.placeAt.acc === a && Date.now() - here.placeAt.ts < 3000, acc, { timeout: 10000 }); };
+  await step('two quick taps on one car open one text and keep one report', async () => {
+    await onReport(); await freshFix();
+    const r0 = await page.evaluate(() => store.all().length), n0 = await texts();
+    await sure('TST2011');
+    await page.click('#vgrid [data-v="bike_lane"]'); await page.click('#vgrid [data-v="bike_lane"]');
+    await page.waitForFunction(n => window.__curbTest.smsLog.length > n, n0, { timeout: 10000 }); await page.waitForTimeout(1500);
+    assert.equal(await texts(), n0 + 1, 'one text'); assert.equal(await page.evaluate(() => store.all().length), r0 + 1, 'one report');
+    await noteWait('TST2011');
+  });
+  await step('the same car tapped again within 30 minutes stops on the check screen and says when the first text was opened', async () => {
+    await onReport(); const n0 = await texts();
+    await sure('TST2011');
+    await page.click('#vgrid [data-v="hydrant"]');
+    await page.waitForFunction(() => location.hash === '#result' && document.querySelector('#why'), null, { timeout: 10000 });
+    const t = await page.evaluate(() => ({ why: document.querySelector('#why').textContent, checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent) }));
+    assert.equal(await texts(), n0, 'no second text');
+    assert.match(t.why, /A text about TST2011 was already opened: send again only for a new complaint\./);
+    assert.ok(t.checks.some(c => /A text about TST2011 was opened \d+ min ago \(Crosby St & Spring St, Manhattan\)\. Send again only if this is a new complaint\./.test(c)), t.checks.join(' | '));
+    await page.click('[data-act="discard"]');
+  });
+  // (the plates of this test are two or more characters apart, so only this step meets the one-character rule)
+  await step('a plate one character off a text opened minutes ago from the same spot stops on the check screen, naming both plates; Text 311 still opens it', async () => {
+    await onReport(); await freshFix(); const n0 = await texts();
+    await sure('TST4400'); await page.click('#vgrid [data-v="bike_lane"]');
+    await page.waitForFunction(n => window.__curbTest.smsLog.length > n, n0, { timeout: 10000 });
+    await page.waitForSelector('#sent-yes'); await page.click('#sent-yes');
+    await onReport(); await freshFix();
+    await sure('TST4408'); // the same car, its last 0 read as an 8 this time
+    await page.click('#vgrid [data-v="bike_lane"]');
+    await page.waitForFunction(() => location.hash === '#result' && document.querySelector('#why'), null, { timeout: 10000 });
+    const t = await page.evaluate(() => ({ why: document.querySelector('#why').textContent, checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent), plate: draft.plate }));
+    assert.equal(await texts(), n0 + 1, 'no second text in one tap');
+    assert.equal(t.plate, 'TST4408');
+    assert.match(t.why, /^Not sent yet\. TST4408 is one character off TST4400, texted \d+ min ago within 40 m: the same car\? Send only if it is another car\./);
+    assert.ok(t.checks.some(c => /A text about TST4400 was opened \d+ min ago within 40 m of here \(Crosby St & Spring St, Manhattan\)\. This plate, TST4408, is one character different/.test(c)), t.checks.join(' | '));
+    await page.click('#sms-link'); await page.waitForFunction(n => window.__curbTest.smsLog.length > n + 1, n0, { timeout: 10000 });
+    assert.match(await page.evaluate(() => window.__curbTest.sms), /plate TST4408 \(NY\)/);
+    await page.waitForSelector('#sent-yes'); await page.click('#sent-yes');
+    await liveReal();
+  });
+  await step('a tap on a plate read once waits for the second frame that agrees, then opens the text in one tap', async () => {
+    await page.waitForFunction(() => ocr.full, null, { timeout: 90000 }); // until the second reader is in, no plate can be sure, and a tap does not wait
+    await onReport(); await liveSays('TST2022', 600); const n0 = await texts();
+    await page.evaluate(() => { window.__atTap = null; document.querySelector('#vgrid').addEventListener('click', () => { window.__atTap = livePlate() && { agree: livePlate().agree, unsure: livePlate().unsure }; }, { capture: true, once: true }); });
+    await freshFix();
+    await page.waitForFunction(() => cam.live && cam.live.plate === 'TST2022' && cam.live.agree === 1, null, { timeout: 10000 });
+    await page.click('#vgrid [data-v="bike_lane"]');
+    await page.waitForFunction(n => window.__curbTest.smsLog.length > n, n0, { timeout: 10000 });
+    assert.deepEqual(await page.evaluate(() => window.__atTap), { agree: 1, unsure: true }, 'the tap landed before the plate was sure');
+    assert.match(await page.evaluate(() => window.__curbTest.sms), /plate TST2022 \(NY\)/);
+    await liveReal();
+  });
+  await step('an old GPS fix: the block chip says so, and the tap waits for the fresh fix instead of stopping', async () => {
+    await onReport(); await liveSays('TST2033'); await page.waitForFunction(() => cam.live && cam.live.plate === 'TST2033' && !cam.live.unsure, null, { timeout: 10000 });
+    await page.evaluate(() => { here.placeAt.ts = here.ts = Date.now() - 20000; updateChips(); });
+    const chip = await page.evaluate(() => ({ text: document.querySelector('#chip-loc').textContent, ok: document.querySelector('#chip-loc').classList.contains('ok'), hint: document.querySelector('#tap-hint').textContent }));
+    assert.match(chip.text, /^GPS updating… · Crosby St & Spring St, Manhattan$/); assert.equal(chip.ok, false, 'not green while a tap would stop');
+    assert.match(chip.hint, /^A tap now opens the check screen: GPS updating…\.$/);
+    const n0 = await texts();
+    await page.click('#vgrid [data-v="bike_lane"]'); await ctx.setGeolocation({ latitude: POINT.latitude + 0.000002, longitude: POINT.longitude, accuracy: 8 });
+    await page.waitForFunction(n => window.__curbTest.smsLog.length > n, n0, { timeout: 10000 });
+    assert.match(await page.evaluate(() => window.__curbTest.sms), /plate TST2033 \(NY\)/);
+    await liveReal();
+  });
+  await step('a sure plate read only before the photo (the phone swung on to the next car) opens no text, whatever read is still on its way: the photo is read instead', async () => {
+    await onReport(); await freshFix(); const n0 = await texts();
+    await sure('TST2077');
+    // from now every frame is smeared, as when the phone turns: skipped, so the last read stays on screen up to 3 s.
+    // The tap follows at once: a read already on its way (of a frame from before the tap) may land after the photo.
+    await page.evaluate(() => { window.__skip = TTCapture.skipFrame; TTCapture.skipFrame = () => true; });
+    assert.ok(await page.evaluate(() => !!livePlate() && livePlate().plate === 'TST2077' && !livePlate().unsure), 'the chip still says TST2077 ✓');
+    await page.click('#vgrid [data-v="bike_lane"]');
+    await page.waitForFunction(n => window.__curbTest.smsLog.length > n || (location.hash === '#result' && draft && !draft._reading), n0, { timeout: 20000 });
+    const t = await page.evaluate(() => ({ stop: draft?._stop, why: document.querySelector('#why')?.textContent || '' }));
+    await page.evaluate(() => { TTCapture.skipFrame = window.__skip; });
+    assert.equal(await texts(), n0, 'no text: TST2077 was not read again after the photo');
+    assert.equal(t.stop, 'stale', JSON.stringify(t));
+    await page.click('[data-act="discard"]'); await liveReal();
+  });
+  // A read held on its way (liveSays, window.__hold): its frame was captured before the tap, and it is let go after the
+  // photo. By the time it lands it is "after the photo"; by the time its frame was captured it is not.
+  // smeared: every later frame is skipped (the phone swings on), or none is (a steady phone). The caller puts
+  // TTCapture.skipFrame back from window.__skip.
+  const tapWithHeldRead = async (plate, smeared) => {
+    await onReport(); await freshFix(); const n0 = await texts();
+    await sure(plate);
+    await page.evaluate(() => { window.__hold = true; window.__gates = []; });
+    await page.waitForFunction(() => window.__gates.length === 1, null, { timeout: 5000 }); // a read is on its way: its frame was captured just now
+    await page.evaluate(smeared => { TTCapture.skipFrame = () => smeared; cam.facts.burst = ''; window.__tapAt = Date.now(); window.__shot0 = lastShot; }, smeared);
+    await page.click('#vgrid [data-v="bike_lane"]');
+    await page.waitForFunction(() => cam.facts.burst, null, { timeout: 5000 }); // the photo is taken
+    return n0;
+  };
+  const readA = {}, readB = {};
+  await step('a read of a frame from before the tap that lands just after the photo opens no text, and the check screen says the plate was not read again after the photo', async () => {
+    await page.evaluate(() => { window.__photoSays = 'fail'; window.__skip = TTCapture.skipFrame; });
+    try {
+      const n0 = await tapWithHeldRead('TST3311', true); // the phone swings on: no frame after the held one is read
+      const held = await page.evaluate(() => { const g = window.__gates[0]; g.go(); return { atBeforeTap: g.at <= window.__tapAt }; });
+      assert.ok(held.atBeforeTap, 'the held read was asked for (its frame captured) before the tap');
+      await page.waitForFunction(n => window.__curbTest.smsLog.length > n || (location.hash === '#result' && draft && !draft._reading), n0, { timeout: 20000 });
+      const t = await page.evaluate(() => { const r = draft || store.all().find(x => x.plate === 'TST3311'); return { landed: cam.live && cam.live.plate === 'TST3311', read: r && r._read, stop: r && r._stop, why: document.querySelector('#why')?.textContent || '', checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent) }; });
+      Object.assign(readA, t.read || {});
+      assert.equal(await texts(), n0, 'no text: the only read after the photo was of a frame from before the tap');
+      assert.ok(t.landed, 'the held read did land');
+      assert.equal(t.stop, 'stale', JSON.stringify(t));
+      assert.match(t.why, /^Not sent yet\. The plate was not read again after the photo, so it may be the car before: check it against the photo\./);
+      assert.ok(t.checks.some(c => /Plate TST3311 \(NY\)\? It was read before the photo and not again after it/.test(c)), t.checks.join(' | '));
+      await page.click('[data-act="discard"]');
+    } finally { await page.evaluate(() => { TTCapture.skipFrame = window.__skip; }); await liveReal(); }
+  });
+  await step('a read of a frame captured after the photo opens the text in one tap; the held read from before the tap, landing first, does not', async () => {
+    await page.evaluate(() => { window.__skip = TTCapture.skipFrame; });
+    try {
+      const n0 = await tapWithHeldRead('TST3322', false); // a steady phone: every frame after the held one is read
+      await page.evaluate(() => window.__gates[0].go()); // the read of the frame from before the tap lands after the photo
+      await page.waitForFunction(() => window.__gates.length === 2, null, { timeout: 3000 }); // the next frame, captured after the photo, is being read
+      await page.waitForTimeout(250); // three turns of the tap's wait (80 ms each): long enough for it to end on what has landed
+      // lastShot is set the moment the tap stops waiting: unchanged, the tap is still waiting for a read after the photo
+      const between = await page.evaluate(() => ({ landed: !!livePlate() && livePlate().plate === 'TST3322', waiting: lastShot === window.__shot0 }));
+      assert.ok(between.landed, 'the held read landed');
+      assert.ok(between.waiting, 'the tap did not take the read of the frame from before the tap as read again after the photo');
+      assert.equal(await texts(), n0, 'no text while the only read after the photo is of a frame from before the tap');
+      await page.evaluate(() => window.__gates[1].go());
+      await page.waitForFunction(n => window.__curbTest.smsLog.length > n, n0, { timeout: 5000 });
+      const t = await page.evaluate(() => ({ sms: window.__curbTest.sms, read: store.all().find(x => x.plate === 'TST3322')?._read }));
+      Object.assign(readB, t.read || {});
+      assert.match(t.sms, /Vehicle: plate TST3322 \(NY\), parked in the bike lane/);
+      assert.ok(t.read && t.read.frameMs > 0, 'the read that opened it is of a frame captured after the photo: ' + JSON.stringify(t.read));
+      await page.waitForSelector('#sent-yes'); await page.click('#sent-yes');
+    } finally { await page.evaluate(() => { TTCapture.skipFrame = window.__skip; }); await liveReal(); }
+  });
+  await step('the report\'s _read.after is true only for the read of a frame captured after the photo', async () => {
+    assert.deepEqual([readA.after, readB.after], [false, true], JSON.stringify({ readA, readB }));
+  });
+  await step('the check screen says why the tap stopped when the photo\'s own read then settled the plate', async () => {
+    await onReport(); await freshFix(); const n0 = await texts();
+    await liveSays('TST2088', 250, { sure: false }); await page.waitForFunction(() => cam.live && cam.live.plate === 'TST2088' && cam.live.unsure, null, { timeout: 10000 });
+    await page.evaluate(() => { window.__photoSays = { plate: 'TST2088', state: 'NY', score: 5, sure: true, agree: true, via: 'plate', ms: 40 }; });
+    await page.click('#vgrid [data-v="bike_lane"]');
+    await page.waitForFunction(() => location.hash === '#result' && draft && !draft._reading && draft._read && draft._read.via !== 'live', null, { timeout: 20000 });
+    const t = await page.evaluate(() => ({ why: document.querySelector('#why').textContent, unsure: draft.plateUnsure }));
+    assert.equal(await texts(), n0); assert.equal(t.unsure, false, 'the photo read it sure');
+    assert.match(t.why, /^Not sent yet\. The camera was not sure of the plate\. The photo reads TST2088: check it against the photo\./);
+    assert.ok(!/found nothing to fix/.test(t.why), t.why);
+    await page.click('[data-act="discard"]'); await liveReal();
+  });
+  await step('375 px: the line under the camera keeps two lines, so the buttons do not move under the thumb when it changes', async () => {
+    await page.setViewportSize({ width: 375, height: 812 }); await onReport();
+    const tops = await page.evaluate(() => {
+      const h = document.querySelector('#tap-hint'), g = document.querySelector('#vgrid'), out = [];
+      for (const t of ['✓ One tap opens the text to 311', 'A tap now opens the check screen: the plate is not sure, finding your block.']) { h.hidden = false; h.textContent = t; out.push([Math.round(g.getBoundingClientRect().top), Math.round(h.getBoundingClientRect().height)]); }
+      tapHint(); return out;
+    });
+    assert.ok(tops[1][1] >= 36, `the long line wraps to two lines here (${tops[1][1]} px), or this step tests nothing`);
+    assert.equal(tops[0][0], tops[1][0], `the buttons start at ${tops.map(x => x[0]).join(' and ')} px (line ${tops.map(x => x[1]).join(' and ')} px high)`);
+    await page.setViewportSize({ width: 412, height: 839 });
+  });
+  await step('a tap the browser no longer counts as the rider\'s opens no text: the check screen says to tap Text 311', async () => {
+    await onReport(); await freshFix(); const n0 = await texts();
+    await sure('TST2044');
+    await page.evaluate(() => { Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: false, hasBeenActive: true } }); });
+    await page.click('#vgrid [data-v="bike_lane"]');
+    await page.waitForFunction(() => location.hash === '#result' && document.querySelector('#why'), null, { timeout: 10000 });
+    const t = await page.evaluate(() => ({ why: document.querySelector('#why').textContent, status: draft.status }));
+    await page.evaluate(() => { delete navigator.userActivation; });
+    assert.equal(await texts(), n0); assert.equal(t.status, 'draft'); assert.match(t.why, /Messages did not open from that tap: tap Text 311\./);
+    await page.click('#sms-link'); await page.waitForFunction(n => window.__curbTest.smsLog.length > n, n0, { timeout: 10000 });
+    await page.waitForSelector('#sent-yes'); await page.click('#sent-yes');
+  });
+  await step('375 x 812: after a text the bar is short, the next car is one tap away, and "Use the 311 website instead" files the same report', async () => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await onReport(); await freshFix(); const n0 = await texts();
+    await page.evaluate(() => window.scrollTo(0, 0)); await sure('TST2055');
+    await page.click('#vgrid [data-v="bike_lane"]'); await page.waitForFunction(n => window.__curbTest.smsLog.length > n, n0, { timeout: 10000 });
+    await page.waitForSelector('#sent-bar'); await noteWait('TST2055');
+    const lay = await page.evaluate(() => ({ main: document.querySelector('#vgrid [data-v="bike_lane"]').getBoundingClientRect().bottom, vh: innerHeight, bar:document.querySelector('#sent-bar').getBoundingClientRect().height, text: document.querySelector('#sent-bar p').textContent }));
+    assert.ok(lay.main <= lay.vh, `the next car's button ends at ${lay.main} px of ${lay.vh}`);
+    assert.match(lay.text, /^Text to 311 opened for TST2055 at Crosby St & Spring St, Manhattan\. Nothing goes to 311 until you press Send in Messages\.$/);
+    // the clipboard, as a phone that lets the page write to it
+    await page.evaluate(() => { window.__copied = null; window.__wt = navigator.clipboard.writeText; navigator.clipboard.writeText = t => { window.__copied = t; return Promise.resolve(); }; });
+    await page.click('#sent-web');
+    await page.waitForSelector('#modal-root #open-311');
+    const m = await page.evaluate(() => { const q = s => document.querySelector('#modal-root ' + s); return { intro: q('p').textContent, steps: q('ol').innerText, photoFirst: !!(q('#web-photo').compareDocumentPosition(q('#open-311')) & Node.DOCUMENT_POSITION_FOLLOWING), copied: window.__copied, box: !!q('#web-desc'), rows: store.all().filter(r => r.plate === 'TST2055').map(r => [r.status, r.channel]) }; });
+    assert.deepEqual(m.rows, [['opened', 'web']], 'the same report, now on the website route, not confirmed');
+    assert.match(m.intro, /^The description is copied\. Save the photo here first, so the form can attach it, then open the form\.$/);
+    assert.ok(m.photoFirst, '"1. Save photo" comes before "2. Open 311 form"'); assert.equal(m.box, false);
+    assert.match(m.copied, /^A vehicle with plate TST2055 \(NY\) was parked in the bike lane at Crosby St & Spring St, Manhattan on /);
+    assert.match(m.steps, /Address: tap the search icon, type Crosby St & Spring St, Manhattan, pick the match/);
+    assert.match(m.steps, /Attach the photo you saved/); assert.ok(!/Save photo here first/.test(m.steps), 'no step that sends the rider back');
+    await page.click('#web-close'); await page.waitForFunction(() => location.hash === '#report' && !document.querySelector('#modal-root .modal'));
+  });
+  await step('375 x 667: after a text the camera gives back room, so the next car\'s button is still on screen', async () => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await onReport(); await freshFix(); const n0 = await texts();
+    await sure('TST2099');
+    await page.click('#vgrid [data-v="bike_lane"]'); await page.waitForFunction(n => window.__curbTest.smsLog.length > n, n0, { timeout: 10000 });
+    await page.waitForSelector('#sent-bar'); await page.evaluate(() => window.scrollTo(0, 0)); await noteWait('TST2099');
+    const lay = await page.evaluate(() => ({ main: document.querySelector('#vgrid [data-v="bike_lane"]').getBoundingClientRect().bottom, vh: innerHeight, vf: document.querySelector('#vf').getBoundingClientRect().height }));
+    assert.ok(lay.main <= lay.vh, `the next car's button ends at ${Math.round(lay.main)} px of ${lay.vh} (camera ${Math.round(lay.vf)} px high)`);
+    await page.click('#sent-yes');
+    const back = await page.evaluate(() => document.querySelector('#vf').getBoundingClientRect().height);
+    assert.ok(back > lay.vf, `the camera grows back when the bar goes (${Math.round(lay.vf)} -> ${Math.round(back)} px)`);
+    await page.setViewportSize({ width: 375, height: 812 });
+  });
+  await step('375 x 812: the check screen says first why it stopped, and Text 311 stays on screen; a failed copy shows the description', async () => {
+    await ctx.setGeolocation({ latitude: POINT.latitude + 0.00001, longitude: POINT.longitude, accuracy: 60 }); await fixWith(60);
+    await onReport(); await sure('TST2066');
+    await page.click('#vgrid [data-v="crosswalk"]');
+    await page.waitForFunction(() => location.hash === '#result' && document.querySelector('#why'), null, { timeout: 10000 });
+    const t = await page.evaluate(() => { const b = document.querySelector('#sms-link').getBoundingClientRect(); return { why: document.querySelector('#why').textContent, top: b.top, bottom: b.bottom, vh: innerHeight, tip: document.querySelector('#view-result .tip').textContent }; });
+    assert.match(t.why, /^Not sent yet\. GPS is ±60 m: check the block\./);
+    assert.ok(t.top >= 0 && t.bottom <= t.vh, `Text 311 at ${t.top}-${t.bottom} of ${t.vh}`);
+    assert.match(t.tip, /A live 311 agent answers\. They may ask questions, file it and text a 311 number, or point you to the website\./);
+    assert.ok(!/replies with a service request number/.test(t.tip));
+    // a phone that refuses the clipboard: the steps must not say it is copied, and show the text to copy by hand
+    await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error('not allowed')); });
+    await page.click('[data-act="web"]'); await page.waitForSelector('#modal-root #open-311');
+    const w = await page.evaluate(() => ({ intro: document.querySelector('#modal-root p').textContent, box: document.querySelector('#web-desc')?.value || '' }));
+    await page.evaluate(() => { navigator.clipboard.writeText = window.__wt; });
+    assert.ok(!/is copied/.test(w.intro), w.intro); assert.match(w.intro, /^Copy the description first/);
+    assert.match(w.box, /^A vehicle with plate TST2066 \(NY\) was parked in the crosswalk at /);
+    await page.click('#web-close'); await liveReal();
+    await page.setViewportSize({ width: 412, height: 839 }); await ctx.setGeolocation({ ...POINT, accuracy: 8 }); await fixWith(8);
+  });
+  await step('block names: map words spelled out, no empty house number, and no corner named after a CONNECTOR', async () => {
+    const t = await page.evaluate(() => ({
+      mid: placeLine({ street: 'GRAND CONC', houseNumber: '2260', borough: 'BRONX', atIntersection: false }),
+      corner: placeLine({ street: 'GRAND CONC', borough: 'BRONX', atIntersection: true, nearestCross: 'CONNECTOR', crossFrom: 'CONNECTOR', crossTo: 'E 183 ST' }),
+      fields: placeFields({ street: 'GRAND CONC', borough: 'BRONX', atIntersection: true, nearestCross: 'CONNECTOR', crossFrom: 'CONNECTOR', crossTo: 'E 183 ST' }).crossFrom,
+      web: webAddress({ where: 'front', houseNumber: '', street: 'W 17 ST', borough: 'MANHATTAN' }),
+    }));
+    assert.deepEqual(t, { mid: '2260 Grand Concourse, Bronx', corner: 'Grand Concourse & E 183 St, Bronx', fields: 'E 183 ST', web: 'W 17 St, Manhattan' });
+  });
+  await step('first visit: a tap on a violation before "Turn on camera and location" asks for the location too and fills in the block', async () => {
+    const c3 = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'] });
+    try {
+      await c3.route(u => !/^http:\/\/(127\.0\.0\.1|localhost)/.test(u.href), r => r.abort());
+      await c3.addInitScript(() => {
+        window.__curbTest = {}; let asked = false; const q = navigator.permissions.query.bind(navigator.permissions), g = navigator.geolocation, w = g.watchPosition.bind(g);
+        navigator.permissions.query = d => (d && d.name === 'geolocation' && !asked ? Promise.resolve({ state: 'prompt' }) : q(d)); // a phone that was never asked
+        g.watchPosition = (...a) => { asked = true; window.__geoAsked = true; return w(...a); };
+      });
+      const p3 = await c3.newPage(); const errs = []; p3.on('pageerror', e => errs.push(e.message));
+      await p3.goto(url); await p3.waitForFunction(() => typeof store !== 'undefined' && store.backend);
+      await p3.click('#vgrid [data-v="hydrant"]');
+      await p3.waitForFunction(() => location.hash === '#result' && draft && draft.street, null, { timeout: 20000 });
+      const d = await p3.evaluate(() => ({ asked: !!window.__geoAsked, street: draft.street, src: draft.locSource, checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent) }));
+      assert.equal(d.asked, true); assert.equal(d.street, 'CROSBY ST'); assert.equal(d.src, 'current');
+      assert.ok(d.checks.some(c => /Location: Crosby St & Spring St, Manhattan \(your current location\)/.test(c)), d.checks.join(' | '));
+      assert.deepEqual(errs, []);
+    } finally { await c3.close(); }
+  });
+
   // ---- the camera path and the plate models ----
   await step('camera: zoom buttons, the region the reader is given, and what the camera gave', async () => {
     await page.evaluate(() => { location.hash = 'report'; });
@@ -125,10 +410,10 @@ try {
   });
 
   await step('camera: a plate read expires after 3 s, and an unsure one stops on the check screen', async () => {
-    await page.evaluate(() => { cam.live = { plate: 'TST1234', state: 'NY', score: 5, agree: 2, unsure: false, ts: Date.now() - 3500 }; });
+    await page.evaluate(() => { __setLive({ plate: 'TST1234', age: 3500 }); });
     assert.equal(await page.evaluate(() => livePlate()), null, 'a read from 3.5 s ago is not this car any more');
     await ctx.setGeolocation({ ...POINT, accuracy: 8 }); await fixWith(8); // a good fix, so the plate is the only reason to stop
-    await page.evaluate(() => { window.__curbTest.sms = null; cam.live = { plate: 'TST7777', state: 'NY', score: 5, agree: 1, unsure: true, ts: Date.now() }; });
+    await page.evaluate(() => { window.__curbTest.sms = null; __setLive({ plate: 'TST7777', agree: 1, unsure: true }); });
     await page.click('#vgrid [data-v="hydrant"]');
     await page.waitForFunction(() => location.hash === '#result' && document.querySelector('#view-result .checks'), null, { timeout: 15000 });
     const t = await page.evaluate(() => ({ sms: window.__curbTest.sms, checks: [...document.querySelectorAll('#view-result .checks li')].map(li => li.textContent), cam: draft.camera }));
@@ -241,7 +526,7 @@ try {
     await page.waitForFunction(() => document.querySelector('#vf-tools [data-torch]')?.classList.contains('ask'), null, { timeout: 10000 });
     assert.match(await page.evaluate(() => { cam.live = null; updateChips(); return document.querySelector('#chip-plate').textContent; }), /^Dark: tap Light, or use Phone camera$/);
     // a tap with a plate the reader is unsure of: the check screen read gets the burst
-    await page.evaluate(() => { window.__curbTest.sms = null; window.__reads.length = 0; cam.live = { plate: 'TST7777', state: 'NY', score: 5, agree: 1, unsure: true, ts: Date.now() }; });
+    await page.evaluate(() => { window.__curbTest.sms = null; window.__reads.length = 0; __setLive({ plate: 'TST7777', agree: 1, unsure: true }); });
     await page.click('#vgrid [data-v="hydrant"]');
     await page.waitForFunction(() => location.hash === '#result' && draft && !draft._reading && draft._read, null, { timeout: 60000 });
     const t = await page.evaluate(() => ({ reads: window.__reads.filter(r => r.zoom), cam: draft.camera, sms: window.__curbTest.sms }));
@@ -300,7 +585,7 @@ try {
     const ctx2 = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'], extraHTTPHeaders: { 'x-tt-test': 'first-visit' } });
     try {
       await ctx2.route(u => !/^http:\/\/(127\.0\.0\.1|localhost)/.test(u.href), r => r.abort());
-      await ctx2.addInitScript(() => { window.__curbTest = {}; });
+      await ctx2.addInitScript(() => { window.__curbTest = {}; }); await ctx2.addInitScript(SET_LIVE);
       const p2 = await ctx2.newPage(); const errs = []; p2.on('pageerror', e => errs.push(e.message));
       await p2.goto(url);
       await p2.waitForFunction(() => typeof ocr !== 'undefined' && ocr.ready, null, { timeout: 90000 });
@@ -311,14 +596,15 @@ try {
       const readIt = () => p2.evaluate(async b => { const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const r = await ocr.read(await createImageBitmap(new Blob([u], { type: 'image/jpeg' })), { zoom: true, textWaitMs: 300 }); return { plate: r.plate, sure: !!r.sure, agree: !!r.agree, partial: !!r.partial, unsure: !TTReport.plateSureAlone(r) }; }, b64);
       const first = await readIt();
       assert.deepEqual(first, { plate: 'TST4567', sure: false, agree: false, partial: true, unsure: true }, 'read by the plate models alone, and never sure');
-      assert.match(await p2.evaluate(() => { cam.on = true; cam.live = { plate: 'TST4567', state: 'NY', score: 4, agree: 2, unsure: true, ts: Date.now() }; updateChips(); const t = document.querySelector('#chip-plate').textContent; cam.on = false; cam.live = null; return t; }), /TST4567 NY · will need a check/);
+      assert.match(await p2.evaluate(() => { cam.on = true; __setLive({ plate: 'TST4567', score: 4, unsure: true }); updateChips(); const t = document.querySelector('#chip-plate').textContent; cam.on = false; cam.live = null; return t; }), /TST4567 NY · will need a check/);
       release(); hold = null;
       await p2.waitForFunction(() => ocr.done && ocr.full, null, { timeout: 90000 });
       assert.equal(await p2.evaluate(() => document.querySelector('#ocr-note').textContent), '');
       const second = await readIt();
       assert.equal(second.plate, 'TST4567'); assert.equal(second.agree, true); assert.equal(second.partial, false);
-      // the five big files are kept under their own name, whoever was in charge of the page when they were asked for
-      await p2.waitForFunction(async () => (await (await caches.open('tt-models-1')).keys()).length === 5, null, { timeout: 30000 });
+      // the five big files are kept under their own name, whoever was in charge of the page when they were asked for,
+      // and beside them the face detector a record needs (232 KB, fetched once by the service worker when it installs)
+      await p2.waitForFunction(async () => (await (await caches.open('tt-models-1')).keys()).length === 6, null, { timeout: 30000 });
       await p2.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30000 });
       await ctx2.setOffline(true); const before = asked2.length;
       await p2.reload();
@@ -326,7 +612,8 @@ try {
       const off = await readIt();
       assert.equal(off.plate, 'TST4567'); assert.equal(off.agree, true);
       assert.equal(asked2.length, before, 'nothing was asked of the server with the network off');
-      assert.ok(asked2.filter(n => /\.onnx$|\.wasm$/.test(n)).length === 5, 'each big file was downloaded once: ' + asked2.filter(n => /\.onnx$|\.wasm$/.test(n)).join(', '));
+      const big = asked2.filter(n => /\.onnx$|\.wasm$/.test(n));
+      assert.deepEqual([...big].sort(), ['/models/det.onnx', '/models/face-det.onnx', '/models/plate-det.onnx', '/models/plate-rec.onnx', '/models/rec.onnx', '/vendor/ort-wasm-simd-threaded.wasm'], 'each big file was downloaded once: ' + big.join(', '));
       assert.deepEqual(errs, []);
     } finally { hold = null; release && release(); await ctx2.close(); }
   });
@@ -342,6 +629,18 @@ try {
     assert.ok(await page.$(`[data-log="photo"][data-id="${id}"]`), 'Save photo button in the editor');
     await page.evaluate(() => { location.hash = 'about'; });
     await page.waitForFunction(() => /stored on this phone, in this browser only/.test(document.querySelector('#storage-note').textContent));
+    // About says what one tap does: it opens a text, and nothing is sent until the rider presses Send
+    const about = await page.evaluate(() => document.querySelector('#view-about').textContent);
+    assert.match(about, /One tap opens the text only when the plate is sure and the place is sure; nothing goes to 311 until you press Send\./);
+    assert.ok(!/One tap sends|files it with NYPD/.test(about), 'no claim that the app sends, or of what 311 does with a text');
+  });
+  await step('My reports: a text opened earlier (not the one in the bar) can be marked "I didn\'t send it" there', async () => {
+    await page.evaluate(() => store.save({ id: 'u1', kind: 'parking', violation: 'bike_lane', createdAt: new Date().toISOString(), observedAt: TTReport.toLocalInput(new Date()), plate: 'TST3311', plateState: 'NY', street: 'CROSBY ST', borough: 'MANHATTAN', where: 'front', status: 'opened', channel: 'sms', sentAt: new Date().toISOString(), outcome: 'Waiting', photoKept: false, ref: '', notes: '' }));
+    await page.evaluate(() => { location.hash = 'log'; }); await page.waitForSelector('[data-open="u1"]');
+    await page.click('[data-open="u1"]'); await page.click('[data-log="unsent"][data-id="u1"]');
+    const r = await page.evaluate(() => { const x = store.get('u1'); return { status: x.status, sentAt: x.sentAt, chip: [...document.querySelectorAll('[data-open="u1"] .chip')].map(c => c.textContent) }; });
+    assert.deepEqual([r.status, r.sentAt], ['logged', undefined]); assert.ok(r.chip.includes('Saved only'), r.chip.join(' | '));
+    await page.evaluate(() => store.remove('u1'));
   });
 
 
@@ -462,6 +761,9 @@ try {
     assert.deepEqual(t.tiles, ['0.8%', '3.0%', '30%'], 'the tiles are the street figures');
     assert.match(t.note, /7 police station houses \(the 94th, 108th, 114th, 76th, 88th, 84th and 28th Precincts\)/);
     assert.ok(!/too fast for anyone/.test(t.text), 'no claim about what officers did');
+    // the third tile is named as the city's words allow: never "gone when police came"
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#s-city .tile span')].map(s => s.textContent)), ['street complaints, citywide', 'ticketed', 'police saw no criminal violation']);
+    assert.doesNotMatch(t.text, /gone when police came|moved along/i);
     const citywide = urls.filter(u => !/within_circle\(location,[\d.-]+,[\d.-]+,400\)/.test(u));
     assert.equal(citywide.length, 2, 'one outcomes request and one timing request citywide');
     assert.ok(citywide.every(u => /,100\) OR .+,'station',true,'street'\) as zone/.test(u)), 'both carry the station-house zone');
@@ -492,10 +794,37 @@ try {
     const nav = await page.evaluate(() => { const n = document.querySelector('nav'); return [n.scrollWidth, n.clientWidth]; });
     assert.ok(nav[0] <= nav[1], `tab bar is ${nav[0]} px wide in a ${nav[1]} px space`);
   });
+  // a release half-way through its upload can answer one script with an error: the app must still open
+  for (const lost of ['lib/followup-ui.js', 'lib/followup.js', 'lib/redact.js', 'lib/record.js']) {
+    await step(`the After 311 scripts fail to load (${lost}): reporting and My reports still open, and say so`, async () => {
+      const ctx2 = await browser.newContext({ ...devices['Pixel 7'], geolocation: { ...POINT, accuracy: 8 }, permissions: ['geolocation', 'camera'], serviceWorkers: 'block' });
+      try {
+        await ctx2.route(u => !/^http:\/\/(127\.0\.0\.1|localhost)/.test(u.href), r => r.abort());
+        await ctx2.route(u => u.pathname.endsWith('/' + lost), r => r.fulfill({ status: 500, body: 'error' }));
+        await ctx2.addInitScript(() => { window.__curbTest = {}; });
+        const p2 = await ctx2.newPage(), errs = []; p2.on('pageerror', e => errs.push(e.message));
+        await p2.goto(url);
+        await p2.waitForFunction(() => typeof store !== 'undefined' && store.backend, null, { timeout: 15000 });
+        await p2.evaluate(async () => { await store.save({ id: 'lost1', kind: 'parking', violation: 'bike_lane', createdAt: new Date().toISOString(), observedAt: '2026-11-01T07:00:00', plate: 'TST9001', plateState: 'NY', street: 'BROADWAY', borough: 'MANHATTAN', status: 'texted', sentAt: new Date().toISOString(), lat: 40.7226, lon: -73.9982, outcome: 'Waiting' }); location.hash = 'log'; });
+        await p2.waitForSelector('[data-open="lost1"]', { timeout: 10000 });
+        assert.ok(await p2.$('#fu-missing'), 'My reports says the After 311 part did not load');
+        await p2.click('[data-open="lost1"]');
+        assert.ok(await p2.$('[data-log="save"][data-id="lost1"]'), 'the editor opens');
+        await p2.evaluate(() => { location.hash = 'report'; });
+        await p2.waitForSelector('#vgrid button', { timeout: 10000 });
+        await p2.evaluate(() => { location.hash = 'about'; });
+        await p2.waitForSelector('#bk-export', { timeout: 10000 });
+        // the lost script's own error is expected (a module that needs it may say so); nothing else may throw
+        const other = errs.filter(m => !/TTFollow|followup/i.test(m));
+        assert.deepEqual(other, []);
+      } finally { await ctx2.close(); }
+    });
+  }
   await step('no uncaught page errors', async () => { assert.deepEqual(pageErrors, []); });
 } finally {
   await browser.close(); server.close(); server.closeAllConnections?.();
 }
+if (waits.length) console.log(`  one tap on this machine: ${waits.join(', ')} ms from the tap until it chose to open the text (the burst, then a read of a frame captured after the photo; live reads scripted at 250 ms; TAP_WAIT_MS 1800)`);
 for (const [s, n, ms, err] of results) console.log(`${s.padEnd(4)} ${n} (${ms} ms)${err ? '\n     ' + err : ''}`);
 const bad = results.filter(r => r[0] !== 'ok').length;
 console.log(`${results.length - bad} passed, ${bad} failed`);
