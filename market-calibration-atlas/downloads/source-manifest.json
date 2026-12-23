@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "snapshot_id": "atlas-source-6387a408f1b7c71f",
-  "source_content_sha256": "6387a408f1b7c71f9abbede46c3478fc23f045b1c02019b20e5caa6e0a350ba4",
-  "generated_at": "2026-12-08T05:43:56.522964+00:00",
-  "base_commit": "f5271745e076e3ac3dbc6631261b1917c148f7ef",
+  "snapshot_id": "atlas-source-3a8f1560312493d4",
+  "source_content_sha256": "3a8f1560312493d495072c4afa3324868e790b45c8a2194422194f1c5c5ae1b1",
+  "generated_at": "2026-12-23T21:07:55.207439+00:00",
+  "base_commit": "6a5b6249c0365b2057d1acfcd82966b787e0d062",
   "base_commit_note": "Commit before this packaging run; source_content_sha256 identifies the included source bytes.",
   "website": "https://samueljwebber.github.io/market-calibration-atlas",
   "source_files": [
@@ -94,8 +94,8 @@
     },
     {
       "path": "dist/followups.js",
-      "bytes": 42798,
-      "sha256": "447fd342eda7b5aba9fa062f533652dc4db0ec1b092a586b0a24eaa0f5329bcd"
+      "bytes": 44362,
+      "sha256": "00664fe7f6398b39307fa729a994596f94f1ad8fecb8d6d0f82a64cf58a86c60"
     },
     {
       "path": "dist/history.css",
@@ -109,8 +109,8 @@
     },
     {
       "path": "dist/index.html",
-      "bytes": 21694,
-      "sha256": "f983da2520719d3f3167989cb595cf25fd8b7f9c3ad06c8fe178ea5765d41f3e"
+      "bytes": 21585,
+      "sha256": "543d604cc696799dbaec626d9f2be7c0bebe3c54cc2be76ef35eb714846099c8"
     },
     {
       "path": "dist/intraday.css",
@@ -149,8 +149,8 @@
     },
     {
       "path": "dist/research.html",
-      "bytes": 4979,
-      "sha256": "d11f30a23eb30a65b76ed657d940ff9405719f3304fc2598066aa56ab58eabde"
+      "bytes": 4846,
+      "sha256": "a256b8e39d5f0095d12381d3aa789a77d304c55faf3979a3d34af6eaa9a970fa"
     },
     {
       "path": "dist/research.js",
@@ -189,8 +189,8 @@
     },
     {
       "path": "dist/style.css",
-      "bytes": 8993,
-      "sha256": "27f441317ba9ee5961a9959356666dc58074fc9eaf5a70f68fe0407a863c7222"
+      "bytes": 9089,
+      "sha256": "cd3df4d24ca66150c176f47ad8dcde706b319822fab57ffa4d0207dd62927795"
     },
     {
       "path": "dist/validation.css",
@@ -494,8 +494,8 @@
     },
     {
       "path": "scripts/package_source.py",
-      "bytes": 8531,
-      "sha256": "d1dc36899499f938cd22652826449a55b9e20f328ec4485dbbf55e5b2300c12d"
+      "bytes": 9775,
+      "sha256": "ac86f34899169d5b07b67e384b8ed30a0003128cdaa454c7e24bb87392be5371"
     },
     {
       "path": "scripts/pool_history.py",
@@ -809,8 +809,8 @@
     },
     {
       "path": "studies/news-clock/README.md",
-      "bytes": 28235,
-      "sha256": "dfc6cb617b0ebc7b8fdc16fd97b7d4d37a3385174aeaa4b917b918896af55d16"
+      "bytes": 27340,
+      "sha256": "6fab062e44e1ea1369d5ff1450938df87bcd2f01662804288f282dad0c132add"
     },
     {
       "path": "studies/news-clock/clock_audit.py",
@@ -949,8 +949,8 @@
     },
     {
       "path": "studies/news-clock/sports_clock.py",
-      "bytes": 32018,
-      "sha256": "9a737999d6ab1f32cf21222e4e506aaac06fa74fc7a8e5104afa27546b30dd87"
+      "bytes": 31236,
+      "sha256": "9dec7d945691eb617e092e1fbb0afcf465f728116b57925c6de9014867c67a55"
     },
     {
       "path": "studies/reaction-forward/README.md",
@@ -1004,8 +1004,8 @@
     },
     {
       "path": "tests/test_election_caveat.py",
-      "bytes": 28354,
-      "sha256": "5a0e572c89aad968e77b15e5adef69125bc09925bdb488d67d4fc13348973455"
+      "bytes": 28545,
+      "sha256": "9c8f1c3d72fd31c22f3a98823fed3dea955afca585fbad5e9b5a47df7dfa13a7"
     },
     {
       "path": "tests/test_followups_page.py",
@@ -1049,8 +1049,8 @@
     },
     {
       "path": "tests/test_sports_clock.py",
-      "bytes": 4686,
-      "sha256": "b7d2139989876a496b25b80feb25911e110961e5c4be32f227e895a97988d42d"
+      "bytes": 4657,
+      "sha256": "1d103556762cb1a4418ea6c912a1855a3c54dae0a6303c4b639a996b1c650257"
     },
     {
       "path": "tools/build_followup_report.py",
@@ -1064,8 +1064,8 @@
     },
     {
       "path": "tools/publish_exclude.txt",
-      "bytes": 229,
-      "sha256": "1db60c01ad6e846b746439030fbec76682d8def11aab74a94c2ce74e34924b65"
+      "bytes": 284,
+      "sha256": "2fa6b0d6564713b94df1acb5ee25681244bceeb6afd0230f6346c7800c18212c"
     },
     {
       "path": "tools/publish_site.py",
@@ -10456,8 +10456,8 @@
     },
     {
       "path": "dist/data/news-clock/sports-clock.json",
-      "bytes": 34363,
-      "sha256": "a69d95b1dec06295fc61c5be265da0e492a28355e90a4ae3ab182b14a9c2194c",
+      "bytes": 34194,
+      "sha256": "d4418513442a208c7b4322b2d71903bea156b86cb551f4a6edc338913a7e50e6",
       "url": "https://samueljwebber.github.io/market-calibration-atlas/data/news-clock/sports-clock.json"
     },
     {
@@ -13154,17 +13154,23 @@
     "Credentials and local caches",
     "Public result/input files (listed separately)",
     "Upstream raw archives not already published by the Atlas",
-    "studies/news-clock/inputs/sports-clocks.json: Tier D per-game ESPN clocks: not redistributed (ESPN terms of use); sports_clock.py needs the private repository",
+    "studies/news-clock/inputs/sports-clocks.json: Tier D per-game ESPN clocks: not redistributed; sports_clock.py needs the private repository",
+    "tests/test_kalshi_headline.py: tests studies/kalshi-headline, which is private (see PRIVATE_FOLDERS)",
     "tests/test_recurring_edge_artifacts.py: tests studies/recurring-edge-artifacts, which is private (see PRIVATE_FOLDERS)",
+    "tests/test_reflexivity_ladder.py: tests studies/reflexivity-ladder, which is private (see PRIVATE_FOLDERS)",
+    "tests/test_unpolled_races.py: tests studies/unpolled-races, which is private (see PRIVATE_FOLDERS)",
     "tests/test_weather_highs.py: tests studies/weather-highs, which is private (see PRIVATE_FOLDERS)",
+    "studies/kalshi-headline/ (whole folder): Kalshi Research's accuracy headline read on the Kalshi panel: Kalshi-derived; R2-7",
     "studies/recurring-edge-artifacts/ (whole folder): artifact checks on recurring-edge holdouts (WO-R2-MARKET-EDGES-3): Kalshi-derived; its README asks for this; R2-7",
+    "studies/reflexivity-ladder/ (whole folder): reflexivity classes for every panel contract, scores by class, FOMC count: Kalshi-derived; R2-7",
+    "studies/unpolled-races/ (whole folder): Polymarket 2026 race markets with and without polls: unreviewed, cached third-party responses; owner decision",
     "studies/weather-highs/ (whole folder): Kalshi daily-high ladders vs NBM (WO-R2-MARKET-EDGES-1): Kalshi-derived rows, results and station check; R2-7"
   ],
   "verification_note": "Hashes identify bytes; they do not validate the findings or grant data-use rights.",
   "archive": {
     "path": "dist/downloads/source-code.zip",
-    "bytes": 4662003,
-    "sha256": "bfde0ef8bbf198c424f03be03454397d0ebb95fab3a294460f3c4fd5d3187950",
+    "bytes": 4662215,
+    "sha256": "df5fcf9c465bf6680293c6fcaad37bf54a378a9ab079c17e329c4bcf63f46d40",
     "url": "https://samueljwebber.github.io/market-calibration-atlas/downloads/source-code.zip"
   }
 }

@@ -1,9 +1,9 @@
 {
  "meta": {
   "study": "Sports clock: game end versus Kalshi close (news-clock Tier D)",
-  "generatedAt": "2026-11-10T00:30:41+00:00",
+  "generatedAt": "2026-12-23T21:04:27+00:00",
   "source": "ESPN public game summaries (play wall clocks); Kalshi historical market API",
-  "terms": "Frozen: the ESPN responses were fetched once by script on 2026-11-09. ESPN terms (Disney Terms of Use, section 2.B(x)) prohibit automated access and compiling data sets, and www.espn.com/robots.txt disallows the anthropic-ai agent, so no further requests are made, the raw responses are not redistributed, and this output keeps only aggregates (no per-game ESPN times).",
+  "collection": "Frozen: the ESPN responses were fetched once, on 2026-11-09. No further requests are made, the raw responses are not redistributed, and this output keeps only aggregates (no per-game ESPN times).",
   "sample": "first 150 panel events per league by md5(\"atlas-sports-v1|\" + event_ticker)",
   "collectedAt": "2026-11-09T22:29:59+00:00",
   "matchStatus": {

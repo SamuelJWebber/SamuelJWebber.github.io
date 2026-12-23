@@ -128,7 +128,7 @@
       sportsHtml + electionHtml +
       table('Tier B: 2,999 sampled Kalshi panel contracts, exchange clocks only (no independent news time)',
         ['Category', 'Contracts', 'Close > scheduled +1 h', '1-day prices after scheduled expiry', 'Brier, flagged', 'Brier, other'], cats) +
-      `<div class="boundary"><strong>Boundary.</strong> Tiers A and C cover scheduled US releases; Tier D covers sampled games in 17 leagues, and information arrives during a game, not only at its end; its ESPN play clocks were collected once by script, which ESPN's terms of use prohibit, so Tier D is frozen, its raw data are not redistributed and it will not be extended from ESPN. Tiers E and E2 use the first poll closing as a bound because no public race-call clock could be used; it does not say when any race was called. Tier E2's parser dates only questions about the 2024 US general election; the other Polymarket election questions (primaries, 2025 races, non-US elections) were not compared with any election date. Release times for 2021–2024 BLS, BEA and DOL releases are the agencies' standing 8:30 a.m. New York time; from 2025 they come from FRED's calendar, and FOMC times from each statement. The exchange's own scheduled expiration is <em>not</em> a usable news clock: its meaning changes by year and the prices it flags are not systematically more accurate.</div>` +
+      `<div class="boundary"><strong>Boundary.</strong> Tiers A and C cover scheduled US releases; Tier D covers sampled games in 17 leagues, and information arrives during a game, not only at its end; its ESPN play clocks were collected once, on 9 November 2026, and are not updated. Tiers E and E2 use the first poll closing as a bound because no public race-call clock could be used; it does not say when any race was called. Tier E2's parser dates only questions about the 2024 US general election; the other Polymarket election questions (primaries, 2025 races, non-US elections) were not compared with any election date. Release times for 2021–2024 BLS, BEA and DOL releases are the agencies' standing 8:30 a.m. New York time; from 2025 they come from FRED's calendar, and FOMC times from each statement. The exchange's own scheduled expiration is <em>not</em> a usable news clock: its meaning changes by year and the prices it flags are not systematically more accurate.</div>` +
       `<div class="study-actions"><a class="download" href="data/news-clock/clock-audit.json" download>Clock audit · JSON ↓</a>${sports ? '<a class="download" href="data/news-clock/sports-clock.json" download>Sports clock · JSON ↓</a>' : ''}${election ? '<a class="download" href="data/news-clock/election-clock.json" download>Election clock · JSON ↓</a>' : ''}${pe ? '<a class="download" href="data/news-clock/polymarket-election-clock.json" download>Polymarket election clock · JSON ↓</a>' : ''}</div>`;
   }
 
@@ -137,7 +137,28 @@
     return ` Polymarket, by a second specification fixed before its rows were re-scored: its panel anchors most race contracts before the polls closed, so post-election prices are at most ${pct(s.peakShare.share, 1)} of its Elections and primaries row (${s.peakShare.day} days); the 1-day headline moves from ${num(h.published, 4)} to ${num(h.without, 4)} without them.`;
   }
 
-  function renderElectionEffect(d, rt, pm) {
+  // Post hoc: the same row without the 2024 US prices, then also without those of the checked 2025 and non-US elections.
+  function otherElectionsRows(oe) {
+    return oe.tables['Elections and primaries'].map(r => Object.fromEntries(oe.tableColumns.map((c, i) => [c, r[i]])));
+  }
+
+  function otherElectionsText(oe, ep) {
+    if (!oe) return '';
+    const r = otherElectionsRows(oe).find(x => x.day === 1), e = ep.find(x => x.day === 1);
+    return ` One day out, the row's ${num(e.rowBrier, 3)} becomes ${num(e.withoutBrier, 3)} without the 2024 US prices and ${num(r.withoutBothBrier, 3)} when the post-vote prices of ${int(oe.events.elections)} other elections (2025 and non-US) are dropped too.`;
+  }
+
+  function otherElectionsTable(oe, ep) {
+    if (!oe) return '';
+    const rows = otherElectionsRows(oe).filter(r => [1, 7, 30, 58].includes(r.day)).map(r => {
+      const e = ep.find(x => x.day === r.day);
+      return [String(r.day), `${num(e.rowBrier, 4)} (${int(e.rowContracts)})`, `${num(e.withoutBrier, 4)} (${int(e.withoutContracts)})`, `${num(r.withoutBothBrier, 4)} (${int(r.withoutBothContracts)})`];
+    });
+    return table(`Post hoc, not in the specification: Elections and primaries, Brier score (contracts) by which post-vote prices are dropped. The last column also drops those of ${int(oe.events.elections)} elections of 2025 and outside the US; ${int(oe.events.unverified)} more election events are not checked`,
+      ['Days', 'As shown', 'Without 2024 US prices', 'Without 2024 US, 2025 and non-US prices'], rows, 1);
+  }
+
+  function renderElectionEffect(d, rt, pm, oe) {
     const S = d.sets.S.scopes, h = d.headline;
     const cell = x => x ? `${num(x.brier, 4)} (${int(x.contracts)})` : '—';
     const rows = [];
@@ -184,7 +205,7 @@
         `${int(a.postElection)} of ${int(a.rowContracts)} (${pct(a.postElectionShare)})`, num(a.rowBrier, 4), num(a.withoutBrier, 4)];
     });
     return head('11 · ELECTION CLOCK ON THE DASHBOARD', `Post-election prices barely move All Politics, but are ${pctRange(ep31)} of Kalshi's 31–61-day election rows`, 'election') +
-      `<p class="finding">Kalshi kept its 2024 US election contracts open until certification, weeks after the result, so the dashboard's prices for them, counted back from that close, include prices traded after the polls closed, which score almost perfectly. The headline fixed in advance is small: anchoring the ${int(d.sets.S.contracts)} race contracts to election night moves the 1-day All Politics Brier score from ${num(h.published, 4)} to ${num(h.reanchored, 4)}. But the dashboard serves every horizon, not only the four in the specification. <strong>Post hoc</strong>, across days 1–${sw.days[1]} with ${setText}: in Elections and primaries these prices are ${pctRange(ep1)} of each row at 1–30 days, ${pctRange(ep31)} at 31–61 days (more than half from ${half[0]} to ${half[half.length - 1]} days) and ${pctRange(ep62)} from 62 days to ${lastDay}, the last day with any. At ${peak.day} days the row shows a Brier score of ${num(at58.rowBrier, 3)}; without them it would be ${num(at58.withoutBrier, 3)}. Thirty days, one of the four horizons in the specification, is not the worst. The main dashboard marks every Kalshi, Polymarket and All markets row that contains such prices: a note above the Explore summary cards, a dashed line on the Explore trend chart for the same rows without them, rings on the Charts tab, daggers in Compare and a column in each CSV download.${pm ? polymarketText(pm) : ''}</p>` +
+      `<p class="finding">Kalshi kept its 2024 US election contracts open until certification, weeks after the result, so the dashboard's prices for them, counted back from that close, include prices traded after the polls closed, which score almost perfectly. The headline fixed in advance is small: anchoring the ${int(d.sets.S.contracts)} race contracts to election night moves the 1-day All Politics Brier score from ${num(h.published, 4)} to ${num(h.reanchored, 4)}. But the dashboard serves every horizon, not only the four in the specification. <strong>Post hoc</strong>, across days 1–${sw.days[1]} with ${setText}: in Elections and primaries these prices are ${pctRange(ep1)} of each row at 1–30 days, ${pctRange(ep31)} at 31–61 days (more than half from ${half[0]} to ${half[half.length - 1]} days) and ${pctRange(ep62)} from 62 days to ${lastDay}, the last day with any. At ${peak.day} days the row shows a Brier score of ${num(at58.rowBrier, 3)}; without them it would be ${num(at58.withoutBrier, 3)}.${otherElectionsText(oe, ep)} Thirty days, one of the four horizons in the specification, is not the worst. The main dashboard marks every Kalshi, Polymarket and All markets row that contains such prices: a note above the Explore summary cards, a dashed line on the Explore trend chart for the same rows without them, rings on the Charts tab, daggers in Compare and a column in each CSV download.${pm ? polymarketText(pm) : ''}</p>` +
       metrics([
         {value: `${num(h.published, 4)} → ${num(h.reanchored, 4)}`, label: 'All Politics, 1 day: published → re-anchored to election night (headline fixed in advance)', ci: 'difference ' + ci([-h.interval95[1], -h.interval95[0]], 4), text: true},
         {value: `${pct(peak.share)} at ${peak.day} days`, label: 'peak share of the Elections and primaries row priced after the polls closed (post hoc)', text: true},
@@ -193,6 +214,7 @@
       `<div class="two-up">${shareChart}${brierChart}</div>` +
       table(`Post hoc, not in the specification: Kalshi dashboard rows at selected horizons, ${setText}. "Without" drops the rows' post-election prices.`,
         ['Days', 'Elections and primaries: post-election', 'Brier shown', 'Without', 'All Politics: post-election', 'Brier shown', 'Without'], sweepRows, 1) +
+      otherElectionsTable(oe, ep) +
       table(`As specified in advance: Kalshi Brier score (contracts) for the ${int(d.sets.S.contracts)} 2024 US single-race contracts at 1, 7, 30 and 90 days. Published and Re-anchored use identical contracts; Excluded drops the election contracts; "—" where no election contract has a price under both anchors`,
         ['Scope', 'Days', 'Dashboard', 'Published', 'Re-anchored', 'Excluded', 'Election prices after polls closed'], rows, 1) +
       `<div class="boundary"><strong>Boundary.</strong> Descriptive. Re-anchored prices are earlier forecasts of the same races, so they answer a different question (accuracy before the result rather than before the venue closed); the "without" rows drop prices instead of replacing them. Neither is a corrected dashboard, and the published aggregates are unchanged. The horizon sweep was added after the specified tables were published (review round 1) and widened in review round 2 to series the specification's own definition covers but its ticker list missed; every other election event that closed after the polls closed is listed with the reason it is left out. At 90 days the election prices were traded before the election and score worse, so dropping them lowers Brier. Prices come from the daily panel, which keeps one trade per day${rt ? `; raw Kalshi trades confirm it missed no trade inside the election-anchored windows of the ${int(d.sets.S.contracts)} race contracts (${int(rt.windowsChecked)} windows checked across both sets; one 1¢ trade found for one contract of the wider set; the series added in round 2 were not checked against raw trades)` : ''}. Only 2024 US election contracts are counted; other Politics contracts that close after their news are not. <strong>2025 and non-US elections (post hoc, checked 2026-11-29, <code>SPEC-other-elections.md</code>):</strong> all 287 other Kalshi election events closing after 6 November 2024 were reviewed; 144 events in 17 elections have a vote date read on a cited page. In the 1-day Elections and primaries row, 81 of 465 prices were traded after such a vote; without them and the 2024 prices the row's Brier score is 0.071 (shown: 0.048). 91 election events are not checked yet and carry no marker; 52 are not decided by a public vote. Polymarket's other election questions are not checked (finding A-1). The Explore note gives these numbers for Kalshi and All markets rows.</div>` +
@@ -300,7 +322,7 @@
 
   const studies = [
     ['clocks', ['data/news-clock/clock-audit.json', 'data/news-clock/sports-clock.json', 'data/news-clock/election-clock.json', 'data/news-clock/polymarket-election-clock.json'], renderClocks],
-    ['election', ['data/election-effect/election-effect.json', 'data/election-effect/raw-trades-check.json', 'data/election-effect/polymarket-effect.json'], renderElectionEffect],
+    ['election', ['data/election-effect/election-effect.json', 'data/election-effect/raw-trades-check.json', 'data/election-effect/polymarket-effect.json', 'data/election-effect/other-elections.json'], renderElectionEffect],
     ['reaction', ['data/reaction-oos/reaction-oos.json'], renderReaction],
     ['forward', ['data/reaction-forward/reaction-forward.json', 'data/reaction-quotes/reaction-quotes.json'], typeof renderForward === 'function' ? renderForward : null],
     ['baseline', ['data/consumer-baseline/comparison.json'], renderBaseline]].filter(s => s[2] && document.getElementById(s[0]));

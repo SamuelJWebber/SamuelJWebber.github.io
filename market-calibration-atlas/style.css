@@ -23,3 +23,4 @@
 @media(min-width:781px){.head nav{gap:15px;flex-wrap:wrap}.head nav button{font-size:13px}}
 
 .research-nav{display:flex;align-items:center;color:var(--blue);font-size:13px;font-weight:650;text-decoration:none;border-bottom:3px solid transparent;padding:3px 2px 0}.research-nav:hover{text-decoration:underline}.intro .study-links{display:flex;gap:8px 22px;flex-wrap:wrap;margin-top:10px;font-size:13px}.study-links a{color:var(--blue);text-underline-offset:3px}
+@media(max-width:550px){.filter{grid-template-columns:minmax(0,1fr)}.filter select{width:100%}}
