@@ -24,7 +24,7 @@ const ctl = await listen(async (req, res) => { // fake Workers AI (through the w
     if (ai === 'allowance') return send(res, 200, { throw: '3036: You have used up your daily free allocation of 10,000 neurons.' });
     if (ai === 'paid') return send(res, 200, { throw: '5035: This model requires a Workers Paid plan.' });
     if (ai === 'garbage') return send(res, 200, { response: 'It looks like a blue car.' });
-    const plate = ai === 'misread' ? 'B4535NG' : '84535NG';
+    const plate = ai === 'misread' ? 'TSTB535' : 'TST8535';
     return send(res, 200, { response: reading ? `{"plate":"${plate}","plate_state":"NY"}` : `Here you go: {"violation":"crosswalk","confidence":0.83,"plate":"${plate}","plate_state":"ny","plate_box_2d":[555,193,580,222]}` });
   }
   seen.push('openrouter');
@@ -41,7 +41,7 @@ const make = (bindings, withAI = true) => new Miniflare({ workers: [
     durableObjects: { LIMITS: { className: 'Limits', useSQLite: true } }, bindings, ...(withAI ? { wrappedBindings: { AI: { scriptName: 'fake-ai' } } } : {}) },
   ...(withAI ? [{ name: 'fake-ai', modules: true, script: FAKE_AI, bindings: { CTL: `http://127.0.0.1:${ctl.address().port}` } }] : [])] });
 let mf = make(base);
-const IMG = 'data:image/jpeg;base64,' + '/9j/'.repeat(3000), SITE = 'https://samueljwebber.github.io', CANDS = ['84535NG', '84S35NG'];
+const IMG = 'data:image/jpeg;base64,' + '/9j/'.repeat(3000), SITE = 'https://samueljwebber.github.io', CANDS = ['TST8535', 'TST8S35'];
 const call = (path, body, { ip = '1.2.3.4', origin = SITE, method = 'POST' } = {}) => mf.dispatchFetch('https://tattletale-ai.example.workers.dev' + path, { method, headers: { Origin: origin, 'CF-Connecting-IP': ip, 'Content-Type': 'application/json' }, body: method === 'POST' ? JSON.stringify(body) : undefined });
 let fails = 0;
 const row = async (label, p, expect) => {
@@ -54,23 +54,23 @@ const row = async (label, p, expect) => {
 const pre = await call('/v1/look', null, { method: 'OPTIONS' }), evil = await call('/v1/look', { image: IMG }, { origin: 'https://evil.example' });
 console.log(`${pre.status === 204 && evil.status === 403 ? 'ok  ' : 'FAIL'} preflight from the app ${pre.status}, from another site ${evil.status}`);
 computer = 'fast';   await row('computer answers', call('/v1/look', { image: IMG }), (s, j) => s === 200 && j.tier === 'computer');
-computer = 'slow';   await row('computer too slow -> free cloud model', call('/v1/look', { image: IMG }), (s, j) => j.tier === 'cloud' && j.label === 'Gemma 4' && j.fallback === 'timeout' && j.plate === '84535NG' && j.plateState === 'NY' && Math.abs(j.box.left - 0.193) < 1e-9 && j.cost === 0);
+computer = 'slow';   await row('computer too slow -> free cloud model', call('/v1/look', { image: IMG }), (s, j) => j.tier === 'cloud' && j.label === 'Gemma 4' && j.fallback === 'timeout' && j.plate === 'TST8535' && j.plateState === 'NY' && Math.abs(j.box.left - 0.193) < 1e-9 && j.cost === 0);
 const sent = aiInputs.at(-1); console.log(`${sent?.model === '@cf/google/gemma-4-26b-a4b-it' && sent.input.messages[0].content.some(c => c.type === 'image_url' && c.image_url.url.startsWith('data:image/jpeg')) ? 'ok  ' : 'FAIL'} Workers AI got ${sent?.model} with the photo as an image_url part`);
 computer = 'fast';   await row('computer resting after a miss', call('/v1/look', { image: IMG }), (s, j) => j.tier === 'cloud' && j.fallback === 'resting' && !seen.includes('computer'));
 await new Promise(r => setTimeout(r, 2600));
 await row('rest over: computer tried again', call('/v1/look', { image: IMG }, { ip: '1.1.1.1' }), (s, j) => j.tier === 'computer');
 computer = 'broken'; await row('computer errors', call('/v1/look', { image: IMG }, { ip: '1.1.1.1' }), (s, j) => j.tier === 'cloud' && j.fallback === 'error');
 await new Promise(r => setTimeout(r, 2600)); computer = 'fast';
-await row('plate check on the computer', call('/v1/plate', { image: IMG, cands: CANDS }, { ip: '1.1.1.1' }), (s, j) => j.tier === 'computer' && j.choice === '84535NG');
+await row('plate check on the computer', call('/v1/plate', { image: IMG, cands: CANDS }, { ip: '1.1.1.1' }), (s, j) => j.tier === 'computer' && j.choice === 'TST8535');
 mf = make({ ...base, LOCAL_URL: '' }); ai = 'ok';
-await row('plate: free model reads the same', call('/v1/plate', { image: IMG, cands: CANDS }), (s, j) => j.choice === '84535NG' && j.p === 0.9 && j.fallback === 'off');
-ai = 'misread';      await row('plate: free model reads something else', call('/v1/plate', { image: IMG, cands: CANDS }), (s, j) => j.choice === 'none' && j.read === 'B4535NG');
+await row('plate: free model reads the same', call('/v1/plate', { image: IMG, cands: CANDS }), (s, j) => j.choice === 'TST8535' && j.p === 0.9 && j.fallback === 'off');
+ai = 'misread';      await row('plate: free model reads something else', call('/v1/plate', { image: IMG, cands: CANDS }), (s, j) => j.choice === 'none' && j.read === 'TSTB535');
 ai = 'allowance';    await row('free allowance used up, no backup', call('/v1/look', { image: IMG }, { ip: '2.2.2.2' }), s => s === 429);
 ai = 'paid';         await row('model needs paid plan, no backup', call('/v1/look', { image: IMG }, { ip: '2.2.2.2' }), s => s === 503);
 ai = 'garbage';      await row('free model answers nonsense, no backup', call('/v1/look', { image: IMG }, { ip: '2.2.2.3' }), s => s === 502);
 mf = make({ ...base, LOCAL_URL: '', OPENROUTER_KEY: 'sk-or-test' }); ai = 'allowance';
 await row('allowance used up -> Jev on the owner\'s key', call('/v1/look', { image: IMG }), (s, j) => j.label === 'Jev' && j.cost > 0);
-await row('plate: allowance used up -> Jev', call('/v1/plate', { image: IMG, cands: CANDS }), (s, j) => j.label === 'Jev' && j.choice === '84S35NG');
+await row('plate: allowance used up -> Jev', call('/v1/plate', { image: IMG, cands: CANDS }), (s, j) => j.label === 'Jev' && j.choice === 'TST8S35');
 or = 'broke';        await row('...and OpenRouter out of credit', call('/v1/look', { image: IMG }), s => s === 503);
 or = 'ok'; ai = 'ok';
 await row('4th cloud answer for one person (cap 4)', call('/v1/look', { image: IMG }), s => s === 200);
