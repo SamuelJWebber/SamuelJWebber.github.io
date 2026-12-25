@@ -77,6 +77,13 @@ test('one tap, clock: the tap, the photo and every frame time use the monotonic 
   assert.match(tap, /r\.sentAt = new Date\(\)\.toISOString\(\)/, 'the time stored is the wall clock');
 });
 
+test('one report\'s slow answers: the code that reads, looks up and opens works on its own report, never on "whatever is on the screen"', () => {
+  for (const name of ['async function readShot(', 'async function locateLater(', 'async function sharedAssist(', 'async function applyAI(']) {
+    const bare = cut(name).split('\n').filter(l => !/^\s*\/\//.test(l)).filter(l => /\bdraft\.|\bObject\.assign\(draft\b|\blastShot\b/.test(l)); // "draft === d" only asks
+    assert.deepEqual(bare, [], `${name}: writes on the report on the screen`);
+  }
+});
+
 // ---------- the reader worker: dies or hangs, restarts once, then stops and says so ----------
 function readerSandbox() {
   const workers = [], timers = [], note = { textContent: '' }, bar = { hidden: false, firstElementChild: { style: {} } };

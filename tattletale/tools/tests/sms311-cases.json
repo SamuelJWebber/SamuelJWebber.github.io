@@ -1,0 +1,29 @@
+{
+  "note": "Invented texts, written by hand: what 311-692 might send and what must never be read as a 311 number. The real wording has never been seen (HANDOFF). lib/sms311.js and the Android helper's SrParser both run every case. Keep a copy in sync at tattletale-android-test sms-helper/app/src/test/resources/sms311-cases.json.",
+  "cases": [
+    { "from": "311692", "text": "NYC311: Your Service Request number is 311-12345678. Thank you for contacting NYC311.", "numbers": ["12345678"], "closed": false },
+    { "from": "311692", "text": "Your SR # 311 – 23456789 has been submitted to NYPD.", "numbers": ["23456789"], "closed": false },
+    { "from": "311692", "text": "Service request #34567890 was created for Illegal Parking at 520 Broadway.", "numbers": ["34567890"], "closed": false },
+    { "from": "311692", "text": "Thank you for texting NYC311. A representative will reply shortly.", "numbers": [], "closed": false },
+    { "from": "311692", "text": "What is the cross street? You can also call 212-639-9675 or text 311-692.", "numbers": [], "closed": false },
+    { "from": "311692", "text": "Your request was logged as 31145678901.", "numbers": ["45678901"], "closed": false },
+    { "from": "311692", "text": "Your complaint about plate TST1234 at 123 Main St is SR 311-56789012.", "numbers": ["56789012"], "closed": false },
+    { "from": "311692", "text": "Two requests: 311-11111111 and 311-22222222.", "numbers": ["11111111", "22222222"], "closed": false },
+    { "from": "311692", "text": "NYC311: Service Request 311-12345678 has been closed. The Police Department responded to the complaint.", "numbers": ["12345678"], "closed": true },
+    { "from": "311692", "text": "Ref: 12345678.", "numbers": ["12345678"], "closed": false },
+    { "from": "311692", "text": "reference 2126399675", "numbers": [], "closed": false },
+    { "from": "311692", "text": "Seen: 12/16/2026 10:41 AM, plate 12345678 parked at the hydrant", "numbers": [], "closed": false },
+    { "from": "311692", "text": "311 complaint: Illegal Parking - Blocked Bike Lane\nWhere: 520 BROADWAY, between SPRING ST and BROOME ST, Manhattan\nVehicle: plate TST1234 (NY), parked in the bike lane\nSeen: Nov 20, 10:00 AM\nPlease file this with NYPD. Photo taken, available on request.", "numbers": [], "closed": false },
+    { "from": "+1 (212) 555-0123", "text": "my number was 311-12345678 lol", "numbers": [], "closed": false },
+    { "from": "+12125550123", "text": "Fwd: NYC311: Your Service Request number is 311-87654321.", "numbers": ["87654321"], "closed": false },
+    { "from": "", "text": "Your Service Request number is 311-24681357.", "numbers": ["24681357"], "closed": false }
+  ],
+  "senders": [
+    { "from": "311692", "is311": true },
+    { "from": "311-692", "is311": true },
+    { "from": "+1311692", "is311": true },
+    { "from": "2123111692", "is311": false },
+    { "from": "+12125550123", "is311": false },
+    { "from": "", "is311": false }
+  ]
+}

@@ -6,7 +6,7 @@
 //                              [--burst N] [--synth ny|nj] [--make-labels]
 //   node tools/bench/bench.mjs --selftest            (drawn TST plates only; checks the harness, not accuracy)
 //
-// Run from tattletale/ after `npm install` in tools/tests (it uses that folder's Playwright).
+// Run from the repository's root after `npm install` in tools/tests (it uses that folder's Playwright).
 // Photos of real cars and real plates never go in this repository: the harness refuses a photos or output
 // folder inside it. Nothing is uploaded: every request that is not to this machine is aborted.
 import { createRequire } from 'node:module';

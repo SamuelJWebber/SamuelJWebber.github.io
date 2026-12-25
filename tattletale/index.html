@@ -16,32 +16,37 @@
 /* Layout idea: phone-first single column; viewfinder on top, violation buttons as big street-sign green targets below. */
 :root {
   --paper: #f4f5f1; --card: #ffffff; --ink: #1b2420; --muted: #5c6862; --line: #d8ddd8;
-  --sign: #0c6b3e; --sign-ink: #ffffff; --lane: #3f9b5d;
-  --warn: #b7791f; --warn-bg: #fff4dc; --bad: #b42318; --bad-bg: #fde8e6; --ok: #1f7a46; --ok-bg: #e3f4ea; --plate-bg: #fdfcf6;
+  --sign: #0c6b3e; --sign-ink: #ffffff; --lane: #3f9b5d; --main: #3f9b5d; --link: #0c6b3e;
+  --warn: #8f5b10; --warn-bg: #fff4dc; --bad: #b42318; --bad-bg: #fde8e6; --ok: #1f7a46; --ok-bg: #e3f4ea; --plate-bg: #fdfcf6;
   --font-display: "Overpass", "Arial Narrow", system-ui, sans-serif;
   --font-body: "Public Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "Overpass Mono", ui-monospace, Menlo, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --paper: #121715; --card: #1a211e; --ink: #e8ede9; --muted: #9aa7a0; --line: #2d3833; --sign: #1d8a54; --lane: #5fbf7f;
+  :root { --paper: #121715; --card: #1a211e; --ink: #e8ede9; --muted: #9aa7a0; --line: #2d3833; --sign: #167044; --lane: #5fbf7f; --main: #2f7f4a; --link: #6fd39a;
     --warn: #f0b44c; --warn-bg: #3a2e14; --bad: #ff8a7a; --bad-bg: #3d1d19; --ok: #6fd39a; --ok-bg: #16331f; --plate-bg: #22292a; color-scheme: dark; }
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
-body { background: var(--paper); color: var(--ink); font: 15px/1.5 var(--font-body); -webkit-text-size-adjust: 100%; padding-bottom: env(safe-area-inset-bottom); }
+body { background: var(--paper); color: var(--ink); font: 15px/1.5 var(--font-body); -webkit-text-size-adjust: 100%; overflow-wrap: break-word; padding-bottom: env(safe-area-inset-bottom); }
 h1, h2, h3 { font-family: var(--font-display); font-weight: 800; line-height: 1.15; margin: 0; text-wrap: balance; }
 h2 { font-size: 1.25rem; }
 h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 600; }
-a { color: var(--sign); }
+a { color: var(--link); }
 button, input, select, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 3px solid var(--lane); outline-offset: 2px; }
+/* a heading or a screen the app moves the focus to (focusOn in app.js) is not a control: no ring */
+[tabindex="-1"]:focus { outline: none; }
 .top { background: var(--sign); color: var(--sign-ink); padding: calc(10px + env(safe-area-inset-top)) 16px 0; position: sticky; top: 0; z-index: 5; }
-.brand { display: flex; align-items: baseline; gap: 10px; }
+/* large text or a zoomed page: a header taller than a third of the screen scrolls away instead of covering it (app.js) */
+.top.free { position: static; }
+.top :focus-visible { outline-color: var(--sign-ink); outline-offset: -3px; }
+.brand { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
 .brand h1 { font-size: 1.25rem; text-transform: uppercase; letter-spacing: .04em; }
 .brand span { font-size: .78rem; opacity: .85; }
 nav { display: flex; flex-wrap: wrap; gap: 0 2px; margin-top: 6px; }
-nav a { color: var(--sign-ink); text-decoration: none; padding: 8px 8px 10px; font-weight: 600; opacity: .8; border-bottom: 3px solid transparent; white-space: nowrap; font-size: .92rem; }
+nav a { color: var(--sign-ink); text-decoration: none; padding: 8px 8px 10px; font-weight: 600; opacity: .85; border-bottom: 3px solid transparent; white-space: nowrap; font-size: .92rem; }
 nav a[aria-current="page"] { opacity: 1; border-bottom-color: var(--sign-ink); }
 main { max-width: 640px; margin: 0 auto; padding: 12px 16px 24px; display: grid; gap: 14px; }
 main > *, .card > *, .grid2 > *, .grid3 > * { min-width: 0; }
@@ -58,7 +63,11 @@ main > *, .card > *, .grid2 > *, .grid3 > * { min-width: 0; }
 .viewfinder { position: relative; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 3 / 4; max-height: 44vh; width: 100%; margin: 0 auto; }
 .viewfinder video, .viewfinder canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
 .viewfinder .overlay { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
-.viewfinder .start { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: #fff; gap: 12px; align-content: center; }
+.viewfinder .start { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; text-align: center; color: #fff; gap: 12px; align-content: center; align-content: safe center; overflow: auto; }
+/* with large text the start screen grows until its button is on it */
+#view-report:not(:has(> #sent-bar)) .viewfinder:has(> .start:not([hidden])) { display: grid; aspect-ratio: auto; max-height: none; min-height: 44vh; }
+#view-report:not(:has(> #sent-bar)) .viewfinder:has(> .start:not([hidden])) .start { position: relative; }
+#view-report:not(:has(> #sent-bar)) .viewfinder:has(> .start:not([hidden])) video { position: absolute; inset: 0; }
 .viewfinder .start p { margin: 0; font-size: .9rem; opacity: .9; }
 .vchip { background: rgba(0,0,0,.62); color: #fff; font-size: .8rem; font-weight: 600; padding: 4px 9px; border-radius: 999px; max-width: 100%; overflow-wrap: anywhere; }
 .vchip.ok { background: rgba(31,122,70,.9); }
@@ -83,7 +92,7 @@ main > *, .card > *, .grid2 > *, .grid3 > * { min-width: 0; }
 .vchip.mono { font-family: var(--font-mono); letter-spacing: .06em; }
 .vgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .vbtn { min-height: 58px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font-weight: 700; font-family: var(--font-display); font-size: 1rem; cursor: pointer; padding: 8px 10px; line-height: 1.15; color: var(--ink); }
-.vbtn.main { grid-column: 1 / -1; background: var(--lane); color: #fff; border-color: var(--lane); min-height: 70px; font-size: 1.25rem; }
+.vbtn.main { grid-column: 1 / -1; background: var(--main); color: #fff; border-color: var(--main); min-height: 70px; font-size: 1.25rem; }
 .vbtn:active { transform: scale(.98); }
 .vbtn[aria-busy="true"] { opacity: .7; }
 /* what a tap does right now, under the camera; the bar after a text opens; the check screen's send button stays in reach */
@@ -94,7 +103,7 @@ main > *, .card > *, .grid2 > *, .grid3 > * { min-width: 0; }
 .sentbar p { margin: 0; }
 /* while the bar is up the camera gives back its room, so the next car's button stays on a short screen (470 px: the
    header on two rows, the bar on three lines, the line under the camera and the first button) */
-#view-report:has(> #sent-bar) .viewfinder { max-height: min(44vh, max(160px, calc(100vh - 470px))); max-height: min(44vh, max(160px, calc(100svh - 470px))); }
+#view-report:has(> .sentbar) .viewfinder { max-height: min(44vh, max(160px, calc(100vh - 470px))); max-height: min(44vh, max(160px, calc(100svh - 470px))); }
 #view-result { display: grid; gap: 12px; }
 .sendbar { position: sticky; bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 4; display: grid; }
 .sendbar.loose { position: static; }
@@ -108,11 +117,21 @@ main > *, .card > *, .grid2 > *, .grid3 > * { min-width: 0; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .grid3 { display: grid; grid-template-columns: 1fr 2fr 1.2fr; gap: 10px; }
 @media (max-width: 420px) { .grid3 { grid-template-columns: 1fr 2fr; } .grid3 > :last-child { grid-column: 1 / -1; } }
-label.f { display: grid; gap: 4px; font-size: .8rem; font-weight: 600; color: var(--muted); }
-label.f input, label.f select, label.f textarea { width: 100%; padding: 9px 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font-weight: 400; font-size: 16px; }
+label.f { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: .8rem; font-weight: 600; color: var(--muted); }
+label.f input, label.f select, label.f textarea { width: 100%; min-width: 0; padding: 9px 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font-weight: 400; font-size: 16px; }
 label.f textarea { min-height: 120px; resize: vertical; }
-label.cb { display: flex; gap: 8px; align-items: flex-start; font-size: .9rem; }
+label.cb { display: flex; gap: 8px; align-items: flex-start; font-size: .9rem; padding: 10px 0; }
 label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
+/* the idling report's questions: the answers under each, as wide as the card, so either thumb reaches them */
+.ask { border-top: 1px solid var(--line); padding-top: 10px; }
+.ask p { margin: 0 0 6px; }
+.ask.open > p b::before { content: "• "; color: var(--bad); }
+.ask label.cb { padding: 9px 0; align-items: center; } .ask label.cb input { margin-top: 0; width: 22px; height: 22px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.seg .btn { min-height: 48px; min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+.offers { display: grid; gap: 8px; } .offers .btn { min-height: 48px; justify-content: flex-start; text-align: left; }
+.seg .btn.on { background: var(--sign); color: var(--sign-ink); border-color: var(--sign); }
+.seg .btn.on::before { content: "✓ "; }
 .mono { font-family: var(--font-mono); }
 .photo { position: relative; border-radius: 10px; overflow: hidden; background: #000; }
 .photo img { width: 100%; display: block; }
@@ -137,10 +156,10 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
 .checks li { display: grid; grid-template-columns: 22px 1fr; gap: 6px; font-size: .9rem; }
 .checks .i { font-weight: 800; text-align: center; }
 .checks .ok .i { color: var(--ok); } .checks .warn .i { color: var(--warn); } .checks .bad .i { color: var(--bad); }
-.fields { display: grid; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.fields .fr { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; padding: 8px 10px; border-top: 1px solid var(--line); }
+.fields { display: grid; grid-template-columns: minmax(0, 1fr); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.fields .fr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 8px 10px; border-top: 1px solid var(--line); }
 .fields .fr:first-child { border-top: 0; }
-.fields .k { font-size: .75rem; color: var(--muted); font-weight: 600; }
+.fields .k { overflow-wrap: anywhere; font-size: .75rem; color: var(--muted); font-weight: 600; }
 .fields .v { overflow-wrap: anywhere; }
 .fields .sec { background: var(--paper); font: 600 .75rem var(--font-body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 6px 10px; border-top: 1px solid var(--line); }
 .notice { border-radius: 8px; padding: 10px 12px; font-size: .9rem; }
@@ -158,7 +177,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
 .bar .fill.warn { background: var(--warn); } .bar .fill.bad { background: var(--bad); }
 .bar b { font-variant-numeric: tabular-nums; text-align: right; }
 .list { display: grid; gap: 8px; }
-.item { display: grid; grid-template-columns: 60px 1fr; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px; text-align: left; width: 100%; cursor: pointer; }
+.item { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px; text-align: left; width: 100%; cursor: pointer; }
 .item img, .item .ph { width: 60px; height: 60px; object-fit: cover; border-radius: 6px; background: var(--paper); }
 /* a car in the photo queue: thumbnail and text side by side, its buttons underneath (not the 60 px grid of My reports) */
 .item.q { grid-template-columns: 1fr; cursor: default; }
@@ -170,12 +189,28 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
 .toast { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 10px 14px; border-radius: 8px; font-size: .9rem; opacity: 0; pointer-events: none; transition: opacity .2s; max-width: calc(100% - 32px); z-index: 30; }
 .toast.show { opacity: 1; }
 .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: grid; place-items: center; padding: 16px; z-index: 20; }
+.modal, .fu-zoom { outline: none; }
 .modal .card { width: 100%; max-width: 560px; max-height: 90%; overflow: auto; }
 .progress { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
 .progress span { display: block; height: 100%; background: var(--lane); width: 0; transition: width .2s; }
 [hidden] { display: none !important; }
+ul.plain { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .muted { color: var(--muted); } .small { font-size: .82rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* larger text: Chrome on Android zooms the page, so at 200% a 412 px phone is 206 px wide. The header scrolls away there,
+   and pairs of boxes stack. On a screen that small, or on its side, the start words get the room they need. */
+@media (max-width: 300px) {
+  .top { position: static; } .brand span { display: none; }
+  .seg { grid-auto-flow: row; } /* three answers side by side ran off a screen this narrow */
+  .fields .fr { grid-template-columns: minmax(0, 1fr); } .fields .fr .btn { justify-self: start; }
+  .vgrid, .grid2, .grid3, .stat { grid-template-columns: minmax(0, 1fr); } .bar { grid-template-columns: minmax(0, 44%) 1fr 48px; overflow-wrap: anywhere; }
+}
+@media (max-width: 300px), (max-height: 400px) {
+  .viewfinder:has(> .start:not([hidden])) { aspect-ratio: auto; max-height: none; }
+  .viewfinder:has(> .start:not([hidden])) > video { position: absolute; inset: 0; }
+  .viewfinder > .start:not([hidden]) { position: relative; }
+}
 </style>
 </head>
 <body>
@@ -191,7 +226,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
   </nav>
 </header>
 <main>
-  <section id="view-report">
+  <section id="view-report" aria-label="Report a car">
     <div class="viewfinder" id="vf">
       <video id="cam" playsinline muted autoplay></video>
       <div class="vbox" id="vf-box" hidden></div>
@@ -199,7 +234,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
       <div class="vtop" id="vf-top"><div class="vtools" id="vf-tools"></div><div id="fu-offer" hidden></div></div>
       <div class="start" id="vf-start">
         <h2>Point at the car, tap what it's doing</h2>
-        <p>TattleTale reads the plate and the block on your phone, then opens a text to 311 with everything filled in. You press Send.</p>
+        <p>TattleTale reads the plate and the block on your phone, then opens a text to 311 with the complaint written out. You press Send.</p>
         <button class="btn primary big" id="btn-start" type="button">Turn on camera and location</button>
       </div>
       <div class="overlay" id="vf-overlay" hidden>
@@ -216,7 +251,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
       <input id="in-video-any" type="file" accept="video/*" hidden>
       <label class="cb small" for="set-review"><input type="checkbox" id="set-review"><span>Let me check before texting</span></label>
     </div>
-    <div class="progress" id="ocr-progress" hidden aria-label="Plate reader download"><span></span></div>
+    <div class="progress" id="ocr-progress" hidden role="progressbar" aria-label="Plate reader download"><span></span></div>
     <p class="tip" id="ocr-note"></p>
   </section>
   <section id="view-result" hidden></section>
@@ -227,9 +262,9 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
   <section id="view-about" hidden>
     <div class="card">
       <h2>How it works</h2>
-      <p>Open the app, point your camera at the car, and tap the button that matches the problem. A box appears round the plate when the reader finds it; if the plate is small or far, pinch or use the 2× and 3× buttons. When it is dark the Light button is ringed in yellow: tap it, or tap Phone camera to take the picture with your phone's own camera app, which has its night mode and every lens, and come straight back with it. Anti-blur, on phones that offer it, shortens the exposure so a moving phone smears the plate less. TattleTale reads the license plate and works out the block from your GPS, using the city's own street map stored in the app. It then opens a text message to NYC 311's text line (311-692) with the complaint written out. You press Send. A live 311 agent answers: they may ask questions, file it and text back a 311 number, or point you to the website.</p>
+      <p>Open the app, point your camera at the car, and tap the button that matches the problem. A box appears round the plate when the reader finds it; if the plate is small or far, pinch or use the 2× and 3× buttons. When it is dark the Light button is ringed in yellow: tap it, or tap Phone camera to take the picture with your phone's own camera app, which has its night mode and every lens, and come straight back with it. Anti-blur, on phones that offer it, shortens the exposure so a moving phone smears the plate less. TattleTale reads the license plate and works out the block from your GPS, using the city's own street map stored in the app. It then opens a text message to NYC 311's text line (311-692) with the complaint written out. You press Send. A live 311 agent answers: they may ask questions, file it and text back a 311 number, or point you to the website. Whether 311 takes a parking complaint by text is not known: if no 311 number comes back, report it on the website.</p>
       <p>Photos you took earlier work too. "Choose photos" reads the time and GPS the camera saved in each photo. Pick several and they wait in a queue: you step through the cars, one text and one Send each. On Android it opens the Files picker, because Android's Photo Picker removes the location before a web app sees it. Fastest: install TattleTale (Chrome menu, Install app), then share a photo to it straight from the camera or gallery and tap what's wrong; the text to 311 opens. Sharing keeps the time. If Android removed the location, TattleTale uses where you are now for a photo taken in the last 15 minutes, or reads the street signs in the photo.</p>
-      <p>If you prefer the 311 website, turn on "Let me check before texting" and choose the website option. Every report is saved on your phone under My reports so you can track what happened.</p>
+      <p>If you prefer the 311 website, turn on "Let me check before texting" and choose the website option. Every report is saved on your phone under My reports so you can track what happened. The app cannot see whether police came: it shows what the city wrote about the complaint.</p>
       <p>One tap opens the text only when the plate is sure and the place is sure; nothing goes to 311 until you press Send. The plate: two different readers on your phone read the same characters clearly in two frames, and the plate is read again after the photo, in a frame the camera took after it (a read already under way when you tapped does not count), so the plate of the car before cannot go out with this car's photo. A plate texted in the last 30 minutes, or one a character off it texted from within 40 m, stops on the check screen too. On your first visit the second reader is still downloading for a while after the camera starts reading; until it is in, every plate stops on the check screen. The place: the phone's GPS is within 25 m, less than 15 seconds old, and on a mapped street. Otherwise the report stops on the check screen so you can confirm the plate or the block. If the plate there is wrong or missing, "Bad read" keeps that picture on your phone so the reader can be tested on it later. Each report keeps a full-size photo with the plate, block and time printed under it; "Save photo" in My reports shares or downloads it. A report shows as "opened" until you paste the 311 number or tap "I sent it", because the app can't see you press Send.</p>
     </div>
     <div class="card" id="ai-card">
@@ -239,7 +274,7 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
       <div class="row"><button class="btn small" id="ai-test" type="button">Test</button></div>
       <p class="small" id="ai-status"></p>
       <details id="ai-adv"><summary class="small">Advanced: your own model key or computer</summary>
-      <p class="small">For trying models. OpenRouter models run on your own key, cost a fraction of a cent per photo, and the key stays on this phone; set a spending limit on it. Every answer is saved next to what you sent, so My reports doubles as a test set.</p>
+      <p class="small">For trying models. OpenRouter models run on your own key, cost a fraction of a cent per photo, and every photo you choose or share is sent. The key is kept on this phone unencrypted, so set a spending limit on it. Every answer is saved next to what you sent, so My reports doubles as a test set.</p>
       <label class="f" for="ai-model">Model<select id="ai-model">
         <option value="shared">TattleTale's AI (free for you, with a daily limit)</option>
         <option value="jev">Jev 1.14, TypeSafe (closed, via OpenRouter)</option>
@@ -256,12 +291,22 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
     </div>
     <div class="card">
       <h3>Privacy</h3>
-      <p>Without AI assist, the photo and the plate reading never leave your phone, and the block is looked up on the phone. Four things do go out. The text you choose to send. Questions to NYC Open Data: complaint counts near a point (to about 10 meters) on the check screen and the Stats page; in My reports, the place and time of a report you sent, to find the city's record of it (a 311 number is not in the city's data, so it is never sent), and for a closed one, two counts for its precinct. When you take a second photo of a reported car, a request to this website for its time, to check the phone's clock. And the page's fonts, which load from Google Fonts. Besides these, the app's own files come from this website, the street map among them in pieces about 3 km across, each fetched the first time you use the app in it: the website's host can tell from that roughly which part of the city you were in.</p>
+      <p>Without AI assist, the app sends no photo and no plate by itself. They leave your phone only in what you send, copy, save or share: the text to 311, the description copied for the 311 website, a saved photo (the plate is printed under it and is in its file name), a spreadsheet, a saved copy, a file of bad reads. The block is looked up on the phone.</p>
+      <p>These requests go out by themselves:</p>
+      <ul class="plain">
+        <li>To NYC Open Data, as soon as the check screen opens, even for a photo you never send: complaint counts near the spot (to about 10 meters). The Stats page asks the same near where you are.</li>
+        <li>To NYC Open Data, when you open My reports or the phone comes back online: the place (to about 1 meter) and time of a report you sent, to find the city's record of it. For a closed one that you open: its precinct, kind of complaint and closing time, to compare it with others. A 311 number is not in the city's data, so it is never sent.</li>
+        <li>To this website: the app's own files. The street map is among them, in pieces about 3 km across, each fetched the first time you use the app in it, so the website's host can tell roughly which part of the city you were in. With a second photo of a reported car the app also asks this website for its time, to check the phone's clock.</li>
+        <li>To Google Fonts, when the app opens: the page's fonts. Google sees your internet address and that this website asked.</li>
+        <li>To GitHub, only if you open the Model lab (AI assist, Advanced): its test photos.</li>
+      </ul>
+      <p>A reply from 311 that the app can't put on a report by itself stays on this phone (its text, its number, its time and who sent it) until you choose the report or delete it. It goes nowhere else, and it is not in the saved copy. On a report the app keeps the number and, if 311 later texts that the request was closed, that text; both are in the saved copy.</p>
       <p>A record of "closed, and still there" is made on your phone, with every plate and face it finds covered, and leaves it only when you share or save it.</p>
-      <p>AI assist is on by default when this copy of the app has TattleTale's AI. Even then a photo leaves your phone only when the phone can't tell what's wrong or can't read the plate for sure. It goes to the app owner's computer, or to an open model on Cloudflare (Workers AI) if that computer doesn't answer in 10 seconds. The service keeps no photos, and counts daily use without storing IP addresses. Turn AI assist off above.</p>
+      <p>AI assist only ever gets photos you choose or share to the app, never the live camera's. With your own OpenRouter key or your own computer, every such photo is sent there as soon as you open it. The key is kept on this phone unencrypted and goes to OpenRouter with each photo. OpenRouter and the model's maker have their own rules on what they keep. TattleTale's AI is in this copy only if the AI assist card above says so. Where it is, it is on until you turn it off, and a photo goes to it unless you have already tapped what is wrong and the phone is sure of the plate: to the app owner's computer, then to a model on Cloudflare (Workers AI), then, if the owner set it up, to OpenRouter. The service itself keeps no photos. To limit daily use it keeps a code made from your internet address, and clears it at the first request of a later day. Turn AI assist off above.</p>
       <h3>Where your reports are kept</h3>
       <p class="small" id="storage-note"></p>
-      <p class="small">A copy is one .zip file with every report, its full-size photos and a spreadsheet. Save one to keep your reports safe, or to move them to another phone, another browser or a new web address. Bringing a copy in adds what is missing and never deletes anything. The copy holds plates, places and times, so keep it somewhere private.</p>
+      <p class="small">Deleting a report removes it and its photos from the app. It does not remove a "Bad read" picture of the same car (delete those below), a 311 reply that is on no report, the street-map pieces of places you were in, or anything you sent, saved or shared. To remove everything, clear this website's data in your browser's settings.</p>
+      <p class="small">A copy is one .zip file with every report, its full-size photos and a spreadsheet. Save one to keep your reports safe, or to move them to another phone, another browser or a new web address. A report still on the check screen, not sent or saved, is not in it. Bringing a copy in adds what is missing and never deletes anything. The copy holds plates, places and times, so keep it somewhere private.</p>
       <div class="row"><button class="btn small" type="button" id="bk-export">Save a copy of everything</button><button class="btn small" type="button" id="bk-import">Bring in a saved copy</button><input id="bk-file" type="file" accept=".zip,application/zip" hidden></div>
       <p class="small" id="bk-status" role="status"></p>
       <h3>The plate reader</h3>
@@ -280,23 +325,27 @@ label.cb input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
   <section id="view-check" hidden></section>
 </main>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="said" id="said" role="status"></div>
 <div id="modal-root"></div>
-<script src="lib/exifr.lite.umd.js"></script>
-<script src="lib/geocode.js"></script>
-<script src="lib/mp4meta.js"></script>
-<script src="config.js"></script>
-<script src="lib/ai.js"></script>
-<script src="lib/report.js"></script>
-<script src="lib/capture.js"></script>
-<script src="lib/store.js"></script>
-<script src="lib/queue.js"></script>
-<script src="lib/backup.js"></script>
-<script src="lib/misses.js"></script>
-<script src="lib/followup.js"></script>
-<script src="lib/redact.js"></script>
-<script src="lib/record.js"></script>
-<script src="lib/followup-ui.js"></script>
-<script src="lib/phonecheck.js"></script>
-<script src="app.js"></script>
+<!-- ?v= the release: the browser may keep a script for ten minutes, and this page must never run with another release's scripts -->
+<script src="lib/exifr.lite.umd.js?v=tt-v21"></script>
+<script src="lib/geocode.js?v=tt-v21"></script>
+<script src="lib/mp4meta.js?v=tt-v21"></script>
+<script src="config.js?v=tt-v21"></script>
+<script src="lib/ai.js?v=tt-v21"></script>
+<script src="lib/report.js?v=tt-v21"></script>
+<script src="lib/idling.js?v=tt-v21"></script>
+<script src="lib/sms311.js?v=tt-v21"></script>
+<script src="lib/capture.js?v=tt-v21"></script>
+<script src="lib/store.js?v=tt-v21"></script>
+<script src="lib/queue.js?v=tt-v21"></script>
+<script src="lib/backup.js?v=tt-v21"></script>
+<script src="lib/misses.js?v=tt-v21"></script>
+<script src="lib/followup.js?v=tt-v21"></script>
+<script src="lib/redact.js?v=tt-v21"></script>
+<script src="lib/record.js?v=tt-v21"></script>
+<script src="lib/followup-ui.js?v=tt-v21"></script>
+<script src="lib/phonecheck.js?v=tt-v21"></script>
+<script src="app.js?v=tt-v21"></script>
 </body>
 </html>

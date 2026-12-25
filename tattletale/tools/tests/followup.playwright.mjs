@@ -1,5 +1,5 @@
 // "Closed, and still there", end to end in headless Chromium, on the real app (lib/followup-ui.js as app.js wires it):
-//   node tools/tests/followup.playwright.mjs [--sizes 375x812,412x915] [--shots <folder>]     (from tattletale/)
+//   node tools/tests/followup.playwright.mjs [--sizes 375x812,412x915] [--shots <folder>]     (from the repository's root)
 // The app is served from this process. Every request that is not to this machine is aborted, and NYC Open Data is
 // answered here from hand-written rows shaped like the city's, chosen by the point each report was sent from: nothing
 // reaches 311 or NYC Open Data. Synthetic only: invented TST plates on drawn cars, and a public-domain painting as the
@@ -94,11 +94,22 @@ function base(id, i, sentH, extra = {}) {
 // a later look at the spot, h hours from now (negative: in the past), dLat degrees north of the report
 const look = (r, h, o = {}) => ({ at: iso(T0 + h * H), phoneAt: iso(T0 + h * H + 6e3), exifAt: iso(T0 + h * H), timeSource: 'exif', lat: r.lat + (o.dLat || 0.00004), lon: r.lon, acc: 6, locSource: 'exif', plate: 'TST1234', plateSure: true, seen: 'there', clock: { offsetMs: 400, rttMs: 90, at: iso(T0 + h * H + 8e3), via: 'test' }, thumb: '', photo: '', ...o });
 const rowFor = (r, o = {}) => cityRow({ key: o.key || String(61234500 + Math.floor(Math.random() * 99)), created: Date.parse(r.sentAt) + 3 * M, lat: r.lat + 0.00002, lon: r.lon + 0.00002, ...o });
+// --l1-hour <0 to 23>: the first report was sent at about that New York hour, a day or two ago, instead of 26 hours ago
+const L1_HOUR = arg('--l1-hour', '');
+const L1_AGE = () => { if (L1_HOUR === '') return 26; let h = 21; while (+ny(T0 - h * H).slice(11, 13) !== +L1_HOUR) h++; return h; };
+// the search window as the panel must word it, from 15 minutes before the text was opened to 6 hours after, worked out
+// here from the report's own time: one date when it stays inside a New York day, both dates when it crosses midnight
+const nyWords = o => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', ...o });
+const DAY = { weekday: 'short', month: 'short', day: 'numeric' }, CLOCK = { hour: 'numeric', minute: '2-digit' }, plainSpaces = s => s.replace(/\u202f/g, ' ');
+function windowSays(sentAt) {
+  const a = Date.parse(sentAt) - 15 * M, b = Date.parse(sentAt) + 6 * H, day = t => nyWords(DAY).format(t).replace(',', ''), clock = t => nyWords(CLOCK).format(t);
+  return plainSpaces(ny(a).slice(0, 10) === ny(b).slice(0, 10) ? `between ${clock(a)} and ${clock(b)} on ${day(a)}` : `between ${day(a)}, ${clock(a)} and ${day(b)}, ${clock(b)}`);
+}
 function seedSet() {
   T0 = Date.now(); cityRows.clear(); RIDER_CLOSED = Math.floor((T0 - 30 * M) / M) * M;
   const S = {};
   // looked up by the app itself on this visit (due: sent 26 hours ago, never looked at)
-  S.L1 = base('fuL1', 1, 26); cityRows.set(S.L1.lat.toFixed(5), [rowFor(S.L1, { key: '61230001' })]);
+  S.L1 = base('fuL1', 1, L1_AGE()); cityRows.set(S.L1.lat.toFixed(5), [rowFor(S.L1, { key: '61230001' })]);
   S.L2 = base('fuL2', 2, 26); cityRows.set(S.L2.lat.toFixed(5), [rowFor(S.L2, { key: '61230002', closed: Date.parse(S.L2.sentAt) + 40 * M }), rowFor(S.L2, { key: '61230003', created: Date.parse(S.L2.sentAt) + 70 * M, closed: Date.parse(S.L2.sentAt) + 75 * M, descriptor: 'Blocked Hydrant', address: '540 BROADWAY', lat: S.L2.lat + 0.0009 })]);
   S.L3 = base('fuL3', 3, 26); cityRows.set(S.L3.lat.toFixed(5), []);
   // seeded as the app would have left them (each looked at half an hour ago, so none is due again)
@@ -271,7 +282,8 @@ try {
       assert.ok(cityAsked.some(u => /within_circle\(location,40\.72460,/.test(u) && /complaint_type='Illegal Parking' AND created_date between/.test(u)), 'the search is by place and time, any descriptor');
       await openReport(page, 'fuL1'); const t = await panelText(page, 'fuL1');
       assert.equal(await stateOf(page, 'fuL1'), 'open');
-      assert.match(t, /Possible match, not confirmed: city row 61230001 is the only illegal-parking complaint the city logged within 150 m between \d+:\d\d [AP]M and \d+:\d\d [AP]M on \w{3} \w{3} \d+, 3 minutes after you sent it, \d m away\./);
+      const says = `Possible match, not confirmed: city row 61230001 is the only illegal-parking complaint the city logged within 150 m ${windowSays(S.L1.sentAt)}, 3 minutes after you sent it, `;
+      assert.ok(plainSpaces(t).includes(says), `the panel does not say: ${says}\n${t.slice(0, 600)}`); assert.match(plainSpaces(t).split(says)[1], /^\d m away\./);
       // a match by time and place is a warning, never a tick, and says whose it may be
       assert.match(t, /so it cannot be certain\. It may be someone else's complaint about the same place\./);
       assert.equal(await page.locator('[data-fu-panel="fuL1"] ul.checks li.ok:has-text("Possible match")').count(), 0); assert.equal(await page.locator('[data-fu-panel="fuL1"] ul.checks li.warn:has-text("Possible match")').count(), 1);
@@ -384,7 +396,7 @@ try {
       await shot(page, 'said-late', card('fuLT'));
     });
     await step('one row, two reports: the one that picks it holds it alone, "What happened" is filled in, Stats counts one ticket', async () => {
-      const ticketed = async () => { await page.evaluate(() => { location.hash = 'stats'; }); await page.waitForSelector('#view-stats .tile'); const v = await page.evaluate(() => { const t = [...document.querySelectorAll('#view-stats .tile')].find(x => /ticketed/.test(x.textContent)); return t ? +t.querySelector('b').textContent : null; }); await page.evaluate(() => { location.hash = 'log'; }); return v; };
+      const ticketed = async () => { await page.evaluate(() => { location.hash = 'stats'; }); await page.waitForSelector('#view-stats .tile'); const v = await page.evaluate(() => { const own = [...document.querySelectorAll('#view-stats .card')].find(c => c.querySelector('h3')?.textContent === 'Your reports'), t = [...own.querySelectorAll('.tile')].find(x => /ticketed/.test(x.textContent)); return t ? +t.querySelector('b').textContent : null; }); await page.evaluate(() => { location.hash = 'log'; }); return v; };
       const before = await ticketed(); assert.notEqual(before, null);
       await openReport(page, 'fuS1'); assert.match(await panelText(page, 'fuS1'), /City row 61230051 is also the match of your report of/, 'both matched automatically: said on both');
       await page.click('[data-fu="pick"][data-id="fuS1"][data-key="61230051"]'); await page.waitForFunction(() => store.get('fuS1').city.match === 'rider');

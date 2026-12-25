@@ -1,6 +1,6 @@
 // Try this copy of TattleTale on a real phone WITHOUT publishing it.
 //
-//   node tools/phone-preview.mjs            (from tattletale/; Ctrl+C stops it)
+//   node tools/phone-preview.mjs            (from the repository's root; Ctrl+C stops it)
 //
 // It serves this folder at http://localhost:8377/tattletale/ on this computer only (127.0.0.1: nothing on the network
 // can reach it). An Android phone on a USB cable, with USB debugging on, can be given the same address:

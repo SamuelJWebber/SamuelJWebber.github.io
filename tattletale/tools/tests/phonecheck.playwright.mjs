@@ -1,4 +1,4 @@
-// "Check this phone" in headless Chromium: node tools/tests/phonecheck.playwright.mjs (from tattletale/).
+// "Check this phone" in headless Chromium: node tools/tests/phonecheck.playwright.mjs (from the repository's root).
 // Opens #check from About, runs every check on the laptop (the real reader on the shipped test plate TST4567, the
 // fake camera Chromium offers, the real cover worker on a picture drawn in the page), sees the results card and the
 // copied summary, and checks that no request left the machine. The figures are a laptop's, not a phone's.

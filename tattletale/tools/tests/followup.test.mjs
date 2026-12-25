@@ -115,6 +115,53 @@ test('candidates are filtered on the phone: only rows in the search window (15 m
   assert.match(decodeURIComponent(F.queryUrl(report())), /created_date between '2026-11-20T09:45:05' and '2026-11-20T16:00:05'/, 'the same window as the query');
 });
 
+// The clocks went back on 2026-11-01 at 2:00 AM: 1:00 to 1:59 AM came twice, first in daylight time (05:00 to 05:59 UTC),
+// then in standard time (06:00 to 06:59 UTC). The city's times carry no offset, so a time in that hour has two readings.
+test('the repeated hour when daylight time ends: the rider\'s own row is found, read at the time nearer the report', () => {
+  // sent at 1:20 AM the second time; the row, logged 4 minutes later, used to be read as 1:24 the first time, 56 minutes
+  // before the text was opened, and dropped
+  const r = report({ createdAt: '2026-11-01T06:19:50.000Z', sentAt: '2026-11-01T06:20:00.000Z', observedAt: '2026-11-01T01:19:48' });
+  const mine = row({ created_date: '2026-11-01T01:24:00.000', closed_date: '2026-11-01T01:50:00.000' });
+  F.applyCheck(r, [mine], '2026-11-02T08:00:00.000Z');
+  assert.equal(r.follow.checks[0].n, 1, 'the row logged 4 minutes after the send is a candidate');
+  assert.equal(r.city.mins, 4); assert.equal(F.ms(r.city.created), Date.parse('2026-11-01T06:24:00Z')); assert.equal(F.ms(r.city.closed), Date.parse('2026-11-01T06:50:00Z'), 'a closing is never read as before the logging');
+  const e = F.evaluate(r, { now: '2026-11-02T09:00:00.000Z' });
+  assert.match(text(e), /NYPD closed it Sun Nov 1, 1:50 AM, 26 minutes after 311 logged it/);
+  // which of the two hours it was is not in the data: never "strong", and the panel says so
+  assert.equal(F.matchOf(r).strong, false); assert.match(text(e), /clocks went back that night, so 1:00 to 1:59 AM came twice/);
+  assert.equal(R.toCSV([r]).split('\n')[1].includes('NaN'), false); assert.match(R.toCSV([r]), /,2026-11-01T01:24:00-05:00,2026-11-01T01:50:00-05:00,26,/);
+  // sent at 1:20 the first time: the same row is 4 minutes later in the first hour, as before
+  const first = report({ createdAt: '2026-11-01T05:19:50.000Z', sentAt: '2026-11-01T05:20:00.000Z' });
+  const c1 = F.candidates([mine], first)[0]; assert.equal(c1.mins, 4); assert.equal(c1.created, '2026-11-01T01:24:00'); assert.equal(c1.closed, '2026-11-01T01:50:00');
+  // logged at 1:40 the first time and closed at 1:10: that can only be the second 1:10, 30 minutes later
+  const across = F.candidates([row({ created_date: '2026-11-01T01:40:00.000', closed_date: '2026-11-01T01:10:00.000' })], first)[0];
+  assert.equal(F.minsBetween(across.created, across.closed), 30);
+  // any other night, and any other hour of that night, is read as before and says nothing about clocks
+  const plain = F.candidates([row({ created_date: '2026-11-01T00:50:00.000', closed_date: '2026-11-01T03:00:00.000' })], report({ createdAt: '2026-11-01T04:45:00.000Z', sentAt: '2026-11-01T04:45:00.000Z' }))[0];
+  assert.equal(plain.created, '2026-11-01T00:50:00'); assert.equal(plain.twice, undefined);
+  assert.doesNotMatch(text(ev(readyReport(), 27)), /clocks went back/);
+});
+
+test('the repeated hour: the city is asked for every clock time the search window can hold', () => {
+  const asked = sentAt => (decodeURIComponent(F.queryUrl(report({ createdAt: sentAt, sentAt }))).match(/created_date between '([^']*)' and '([^']*)'/) || []).slice(1);
+  // sent 1:50 AM the first time: a row logged 15 minutes later reads 1:05, earlier on the clock than the window's start
+  assert.deepEqual(asked('2026-11-01T05:50:00.000Z'), ['2026-11-01T01:00:00', '2026-11-01T06:50:00']);
+  // sent 8:30 PM the evening before: the window ends at 1:30 the second time, after the first 1:59
+  assert.deepEqual(asked('2026-11-01T00:30:00.000Z'), ['2026-10-31T20:15:00', '2026-11-01T01:59:59']);
+  assert.deepEqual(asked('2026-11-01T06:20:00.000Z'), ['2026-11-01T01:05:00', '2026-11-01T07:20:00'], 'the window starts after the change: nothing to widen');
+  // an ordinary day, the two times the app knows a fraction of a second apart: the window is not touched
+  const late = report({ status: 'texted', follow: { v: 1, saidSentAt: '2026-11-20T15:10:00.900Z' } });
+  assert.match(decodeURIComponent(F.queryUrl(late)), /between '2026-11-20T09:45:05' and '2026-11-20T16:10:00'/);
+  assert.deepEqual(asked('2026-03-08T06:30:00.000Z'), ['2026-03-08T01:15:00', '2026-03-08T08:30:00'], 'the clocks going forward: no hour comes twice');
+});
+
+test('a 311 number on a saved-only report: it is followed from then on, the search running from when the number came', () => {
+  const r = report({ status: 'logged', sentAt: undefined, channel: undefined }), was = r.status;
+  R.confirmSent(r); F.noteSaidSent(r, was, after(1));
+  assert.equal(r.status, 'texted'); assert.equal(r.follow.saidSentAt, after(1));
+  assert.notEqual(ev(r, 3).id, 'not-sent'); assert.match(decodeURIComponent(F.queryUrl(r)), /between '2026-11-20T09:44:50' and '2026-11-20T17:00:05'/);
+});
+
 test('logged, still open: how long after logging a look saw the car, or would', () => {
   const r = report(); checked(r, [openRow()], 21);
   let e = ev(r, 22); assert.equal(e.id, 'open');
@@ -852,7 +899,7 @@ test('the app version the follow-up stamps on pooled rows is the service worker\
   // the old path is gone: one way to the city's data, by time and place
   for (const dead of ['function cityLookup', 'function cityLines', 'function cityChip', 'function recheck(', 'srQueryUrl(']) assert.ok(!app.includes(dead), dead);
   const html = fs.readFileSync(path.join(APP, 'index.html'), 'utf8'), order = ['lib/report.js', 'lib/backup.js', 'lib/followup.js', 'lib/redact.js', 'lib/record.js', 'lib/followup-ui.js', 'app.js'];
-  for (let i = 1; i < order.length; i++) assert.ok(html.indexOf(`src="${order[i - 1]}"`) < html.indexOf(`src="${order[i]}"`), `${order[i - 1]} loads before ${order[i]}`);
+  assert.deepEqual([...html.matchAll(/<script src="([^"?]+)/g)].map(m => m[1]).filter(f => order.includes(f)), order, 'each script loads after the ones it uses');
   const sw = fs.readFileSync(path.join(APP, 'sw.js'), 'utf8');
   assert.ok(sw.includes("'redact-worker.js'"), 'the record worker is kept for offline use');
   assert.match(sw, /const FACE = 'models\/face-det\.onnx'/); assert.ok(new RegExp(sw.match(/const BIG = \/(.+)\/;/)[1]).test('/tattletale/models/face-det.onnx'), 'served from the models cache');
@@ -1128,4 +1175,19 @@ test('a look saved by tt-v15 that came back with 20 rows is "at least 20", never
   assert.match(t, /The city logged at least 20 illegal-parking complaints within 150 m of here/); assert.doesNotMatch(t, /The city logged 20 /);
   assert.match(t, /The city returned 20 complaints, the most the app asked for: there may be more complaints here than the app looked at/);
   const few = JSON.parse(JSON.stringify(old)); few.follow.checks[0].n = 12; assert.match(text(ev(few, 27)), /The city logged 12 illegal-parking complaints/);
+});
+
+test("what the rider pasted from 311's message stays on the phone: only a standard closing phrase goes on the record and the rows", () => {
+  const paste = 'Service Request 311-61234567 for TST1234 at 520 Broadway is closed. ';
+  const made = (words, kind) => { const r = report({ ref: '' }); F.riderClosed(r, '2026-11-20T10:35', words, kind, after(1)); r.rechecks = [look()]; return r; };
+  for (const [r, says] of [[made(paste + 'NYPD observed no criminal violation upon their arrival.', ''), /observed no criminal violation upon their arrival/], [made(paste + 'Nothing found.', 'Police saw no criminal violation'), /311's words stay on the phone/]]) {
+    const e = ev(r, 2.7), out = JSON.stringify([F.recordFacts(r, e, { reads: {} }), F.poolRows([r], { now: after(2.7) }), e.lines, e.headline]);
+    assert.equal(e.record, true); assert.match(out, says); assert.doesNotMatch(out, /61234567|TST1234/);
+    assert.match(r.follow.riderClosed.text, /311-61234567/, 'kept as pasted on the phone');
+  }
+  // no standard phrase, but words the app can sort: the record says the app read them, not that the rider chose a kind
+  const says = r => JSON.stringify(F.recordFacts(r, ev(r, 2.7), { reads: {} })), read = made(paste + 'Officers called a tow truck to remove the car.', ''), chosen = made(paste + 'Nothing found.', 'Police saw no criminal violation');
+  assert.equal(read.follow.riderClosed.result, 'Towed'); assert.match(says(chosen), /chosen from the app's list: police saw no criminal violation/);
+  assert.doesNotMatch(JSON.stringify(F.poolRows([read], { now: after(2.7) })), /tow truck|61234567|TST1234/); if (ev(read, 2.7).record) assert.match(says(read), /read by the app as: towed/);
+  assert.match(F.saidAs(F.closingOf(read)), /read by the app as: towed; 311's words stay on the phone/);
 });

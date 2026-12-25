@@ -49,6 +49,7 @@
 .fu-offer p { margin: 0; min-width: 0; grid-column: 1 / -1; }
 .fu-offer .btn { padding: 6px 12px; }
 .fu-offer .btn:first-of-type { grid-column: 2; }
+@media (max-width: 16em) { .fu-offer { display: flex; flex-wrap: wrap; } }
 .fu-offer .x { min-width: 44px; padding: 0; }
 /* when a look now is likely to fall (TTFollow.offerNote): in the free cell left of the buttons, so the line grows no taller */
 .fu-offer .fu-when { grid-column: 1; grid-row: 2; min-width: 0; font-size: .72rem; line-height: 1.2; color: var(--muted); }
@@ -67,7 +68,8 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
 .fu-zoom { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; background: #000; }
 .fu-zoom .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; background: var(--card); flex: none; }
 .fu-zoom .bar p { margin: 0; flex: 1 1 100%; font-size: .85rem; }
-.fu-zoom .pan { flex: 1 1 auto; min-height: 0; overflow: auto; touch-action: pan-x pan-y pinch-zoom; overscroll-behavior: contain; }
+.fu-ring { position: absolute; border: 3px solid #ffd400; box-shadow: 0 0 0 2px #000; pointer-events: none; }
+.fu-zoom .pan { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; touch-action: pan-x pan-y pinch-zoom; overscroll-behavior: contain; }
 .fu-zoom canvas { display: block; max-width: none; height: auto; cursor: crosshair; }
 .fu-pics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 @media (max-width: 420px) { .fu-pics { grid-template-columns: 1fr; } }
@@ -164,7 +166,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const opts = [...F.NO_TICKET, ...F.DONE, 'Other'];
     return `<div class="fu-form" data-fu-form="${esc(r.id)}">
       <label class="f" for="fu-cl-at">When 311's message said it was closed (New York time)<input type="datetime-local" id="fu-cl-at" value=""></label>
-      <label class="f" for="fu-cl-label">What it said<select id="fu-cl-label"><option value="" selected>Choose...</option>${opts.map(o => `<option>${esc(o)}</option>`).join('')}</select></label>
+      <label class="f" for="fu-cl-label">What it said<select id="fu-cl-label"><option value="" selected>Choose...</option>${opts.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}</select></label>
       <label class="f" for="fu-cl-text">311's words, if you paste them (optional)<textarea id="fu-cl-text" rows="3"></textarea></label>
       <p class="tip">Kept as your note, and marked so everywhere, until the city publishes its own closing time, which then replaces it.</p>
       <p class="notice warn small" id="fu-cl-why" role="status" hidden></p>
@@ -284,9 +286,11 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const k = { at: at.toISOString(), phoneAt: phoneAt.toISOString(), exifAt: exif ? exif.toISOString() : '', timeSource: exif ? 'exif' : 'phone',
       lat: pos ? pos.lat : null, lon: pos ? pos.lon : null, acc: pos ? pos.acc : null, locSource: pos ? pos.src : '',
       plate, plateSure: sure, seen, clock: ck, thumb: c ? D.canvasFrom(c, 240).toDataURL('image/jpeg', 0.6) : '', photo: kept ? key : '' };
-    r.rechecks = [...(r.rechecks || []), k];
-    await D.store.save(r);
-    const ev = F.evaluate(r, ctx());
+    // the report as it is now, not as it was before the photo was kept: 311's number can have arrived in between
+    const now2 = D.store.get(id); if (!now2) return;
+    now2.rechecks = [...(now2.rechecks || []), k];
+    await D.store.save(now2);
+    const ev = F.evaluate(now2, ctx());
     D.toast(seen === 'gone' ? `Noted: gone at ${F.fmtAt(at)}` : seen === 'unsure' ? `Noted: couldn't tell, ${F.fmtAt(at)}` : ev && ev.id === 'ready' ? `${ev.title}: the record can be made` : plate && F.normPlate(plate) === F.normPlate(r.plate) ? `Same plate read, ${F.fmtAt(at)}` : plate ? `Read another plate, ${F.fmtAt(at)}` : `Saved, ${F.fmtAt(at)}; the plate could not be read`);
     if (test()) test().look = { id, k: { ...k, thumb: !!k.thumb } };
     D.redraw(); offer(true);
@@ -490,7 +494,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
         // the second way back, and the way to take it back
         const np = p.canvas && ((!g[s].in && g[s].why === 'unchecked') || g[s].noPlate) ? `<div class="row">${btn('rec-noplate', job.id, job.noPlate[s] ? 'Take that back: a plate may show' : esc(F.NO_PLATE), '', ` data-slot="${s}"`)}</div>` : '';
         // the label first: at 375 px the pictures stack, and a label under its picture reads as the next one's heading
-        h += `<div class="fu-pic" data-fu-pic="${s}"><span class="fu-pic-label">${label}</span>${p.canvas ? `<canvas data-fu-slot="${s}" aria-label="${label}, covered. Tap to see it full size; drag to cover."></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}${note}${out}${np}</div>`;
+        h += `<div class="fu-pic" data-fu-pic="${s}"><span class="fu-pic-label">${label}</span>${p.canvas ? `<canvas data-fu-slot="${s}" role="button" tabindex="0" aria-label="${label}, covered. Tap to see it full size; drag to cover."></canvas>` : `<div class="notice warn small">${esc(p.why)}</div>`}${note}${out}${np}</div>`;
       }
       h += `</div><div class="row">${btn('rec-undo', job.id, 'Undo my last cover', '', job.stack.length ? '' : ' disabled')}<span class="small muted" id="fu-rec-count">${coverCount()}</span></div>`;
       if (needTick()) h += `<label class="cb fu-tick" for="fu-rec-ok"><input type="checkbox" id="fu-rec-ok"><span>${esc(F.TICK)}</span></label>`;
@@ -499,7 +503,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     h += `<div class="row">${btn('rec-make', job.id, job.fail ? 'Make the text-only record' : 'Make the record', 'primary')}</div><div class="fu-out" id="fu-rec-out"></div>`;
     h += `<div><h3>How strong it is</h3><span class="fu-grade ${esc(facts.grade)}" id="fu-rec-grade">Strength: ${esc(facts.grade)}</span><ul class="fu-reasons" id="fu-rec-reasons">${facts.reasons.map(x => `<li class="${x.level}"><span class="i">${x.level === 'ok' ? '✓' : x.level === 'major' ? '✕' : '!'}</span><span>${esc(x.text)}</span></li>`).join('')}</ul></div>`;
     h += `<div class="fu-ctx" id="fu-rec-lines"><p>${esc(facts.shows)}</p><p>${esc(facts.restsOn)}</p><p>${esc(facts.notShown)}</p></div>`;
-    body.innerHTML = h;
+    if (D.draw) D.draw(body, h); else body.innerHTML = h; // draw keeps the keyboard on the button just pressed
     status(job.fail ? 'Text only: the reason is below.' : `Covered: ${coverCount()}. Ready ${(job.times.ready / 1000).toFixed(1)} s after you tapped.`);
     $('#fu-rec-ref').onchange = e => { job.withRef = e.target.checked; if (job.out) makeRecord(); };
     // a tick or untick makes the picture again (it says who checked): Share is off at once until the new one is made
@@ -530,6 +534,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
       const box = X.dragRect(from[0], from[1], x, y, W, H, Math.max(12, Math.round(W / 60))); from = null;
       addCover(s, box, W, H);
     };
+    cv.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openZoom(cv.dataset.fuSlot); } });
     cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', () => { from = null; paintPreview(cv); });
   }
   function undoCover() { if (!job || !job.stack.length) return; const s = job.stack.pop(); job.rider[s].pop(); drawRecordBody(); }
@@ -542,13 +547,21 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
     const p = job && job.pics[s], root2 = $('#modal-root'); if (!p || !p.canvas || !root2) return;
     const z = document.createElement('div'); z.className = 'fu-zoom'; z.id = 'fu-zoom'; z.dataset.slot = s;
     z.setAttribute('role', 'dialog'); z.setAttribute('aria-modal', 'true'); z.setAttribute('aria-label', `${s === 'first' ? 'First' : 'Second'} photo at full size`);
-    z.innerHTML = `<div class="bar">${btn('zoom-close', job.id, 'Back to the record', 'primary')}${btn('rec-undo', job.id, 'Undo my last cover')}<p>${s === 'first' ? 'First' : 'Second'} photo, full size. Move around it with a finger. Tap anything the app missed to cover it.</p></div><div class="pan"><canvas aria-label="The photo at full size, covered. Tap to cover."></canvas></div>`;
+    z.innerHTML = `<div class="bar">${btn('zoom-close', job.id, 'Back to the record', 'primary')}${btn('rec-undo', job.id, 'Undo my last cover')}<p>${s === 'first' ? 'First' : 'Second'} photo, full size. Move around it with a finger. Tap anything the app missed to cover it.</p></div><div class="pan"><canvas role="button" tabindex="0" aria-label="The photo at full size, covered. Tap to cover. On a keyboard the arrow keys move a ring and Enter covers what is in it."></canvas><div class="fu-ring" hidden></div></div>`;
     root2.appendChild(z);
     const cv = z.querySelector('canvas');
-    cv.addEventListener('click', e => {
-      if (!job) return; const b = cv.getBoundingClientRect(), x = (e.clientX - b.left) * cv.width / b.width, y = (e.clientY - b.top) * cv.height / b.height;
-      const half = Math.max(20, Math.round(Math.min(cv.width, cv.height) / 40));
-      addCover(s, X.dragRect(x - half, y - half, x + half, y + half, cv.width, cv.height), cv.width, cv.height);
+    const half = () => Math.max(20, Math.round(Math.min(cv.width, cv.height) / 40));
+    const coverAt = (x, y) => addCover(s, X.dragRect(x - half(), y - half(), x + half(), y + half(), cv.width, cv.height), cv.width, cv.height);
+    cv.addEventListener('click', e => { if (!job) return; const b = cv.getBoundingClientRect(); coverAt((e.clientX - b.left) * cv.width / b.width, (e.clientY - b.top) * cv.height / b.height); });
+    // the same without a finger: the arrow keys move a ring, half its width at a time, and Enter covers what is in it
+    const ring = z.querySelector('.fu-ring'); let at = null;
+    cv.addEventListener('keydown', e => {
+      const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!job || (!d && e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault(); const h = half(), k = cv.clientWidth / cv.width;
+      if (at && !d) coverAt(...at);
+      at = at ? [0, 1].map(i => Math.max(h, Math.min((i ? cv.height : cv.width) - h, at[i] + (d ? d[i] * h : 0)))) : [cv.width / 2, cv.height / 2];
+      Object.assign(ring.style, { left: `${(at[0] - h) * k}px`, top: `${(at[1] - h) * k}px`, width: `${2 * h * k}px`, height: `${2 * h * k}px` }); ring.hidden = false;
+      ring.scrollIntoView({ block: 'center', inline: 'center' });
     });
     paintZoom();
   }
@@ -563,7 +576,7 @@ label.fu-tick input { width: 24px; height: 24px; margin-top: 0; }
   function closeZoom(quiet) {
     const z = $('#fu-zoom'); if (!z) return; const s = z.dataset.slot; z.remove();
     if (test()) test().zoom = null;
-    if (!quiet) { const cv = document.querySelector(`canvas[data-fu-slot="${s}"]`); if (cv) cv.scrollIntoView({ block: 'center' }); }
+    if (!quiet) { const cv = document.querySelector(`canvas[data-fu-slot="${s}"]`); if (cv) { cv.closest('.modal').inert = false; cv.scrollIntoView({ block: 'center' }); cv.focus({ preventScroll: true }); } }
   }
 
   // the Share button and the reason it is off, from the tick

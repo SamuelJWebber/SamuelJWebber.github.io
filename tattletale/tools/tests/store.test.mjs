@@ -82,6 +82,13 @@ test('photos: a photo with no report (an abandoned draft) is dropped at a start-
   assert.equal(ls.getItem(S.ORPHANS), null, 'nothing left to watch');
 });
 
+test('photos: the photo of an unsent report that waits on the check screen outlives any clean-up, and goes once the report is discarded', async () => {
+  const ls = new MemLS(), s = make({ localStorage: ls }); await s.init();
+  await s.putPhoto('w1', new Blob(['x'])); const t0 = Date.UTC(2026, 11, 15, 12);
+  for (const days of [0, 1, 5]) assert.equal(await s.dropOrphanPhotos(t0 + days * S.GRACE, 'w1'), 0);
+  assert.ok(await s.getPhoto('w1')); await s.dropOrphanPhotos(t0 + 6 * S.GRACE); assert.equal(await s.dropOrphanPhotos(t0 + 7 * S.GRACE), 1);
+});
+
 test('photos: a draft open in another tab keeps its photo through this tab\'s start-up, and its report is then saved with it', async () => {
   const idb = new IDBFactory(), ls = new MemLS(), b = new Blob(['photo']);
   const tab1 = make({ indexedDB: idb, localStorage: ls }); await tab1.init();

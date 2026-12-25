@@ -70,7 +70,7 @@ function initText() {
   textPart ||= (async () => {
     await runtime(tick(WASM));
     const [keys, detBuf, recBuf] = await Promise.all([fetch('models/keys.txt').then(r => { if (!r.ok) throw new Error('Could not load models/keys.txt'); return r.text(); }), fetchWithProgress('models/det.onnx', tick('models/det.onnx')), fetchWithProgress('models/rec.onnx', tick('models/rec.onnx'))]);
-    CHARS = ['', ...keys.split('\n'), ' '];
+    CHARS = ['', ...keys.split(/\r?\n/), ' '];
     ALLOWED = [0]; CHARS.forEach((c, i) => { if (/^[A-Z0-9]$/.test(c)) ALLOWED.push(i); });
     det = await ort.InferenceSession.create(detBuf, SESSION_OPTS);
     rec = await ort.InferenceSession.create(recBuf, SESSION_OPTS); textOK = true;

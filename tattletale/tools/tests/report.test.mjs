@@ -91,6 +91,22 @@ test('status: old "texted" rows become "opened" unless they carry an SR number',
   assert.equal(R.isSent(report({ status: 'web' })), true);
   assert.equal(R.confirmSent(report({ status: 'opened', channel: 'sms' })).status, 'texted');
   assert.equal(R.confirmSent(report({ status: 'opened', channel: 'web' })).status, 'web');
+  // a 311 number put on a saved-only report ("The one you tap counts as sent to 311"): it went, whatever was said before
+  assert.equal(R.confirmSent(report({ status: 'logged', channel: 'sms' })).status, 'texted');
+  assert.equal(R.confirmSent(report({ status: 'logged', channel: undefined })).status, 'texted');
+  assert.equal(R.confirmSent(report({ status: 'logged', channel: 'web' })).status, 'web');
+});
+
+test('a text the rider changed by hand: a corrected plate or address reaches the lines they left alone, their own words stay', () => {
+  const was = report({ plate: 'TST4444', plateState: 'NY' }), now = { ...was, plate: 'TST9999' }, body = R.smsBody(was);
+  const typed = `${body}\nThe driver is sitting in it.`;
+  assert.equal(R.followEdit(typed, body, R.smsBody(now)), `${R.smsBody(now)}\nThe driver is sitting in it.`);
+  const moved = { ...now, street: 'MERCER ST', violation: 'hydrant' };
+  assert.equal(R.followEdit(typed, body, R.smsBody(moved)), `${R.smsBody(moved)}\nThe driver is sitting in it.`);
+  // a line they wrote themselves is theirs, also when the app's line under it changes
+  const own = body.replace(/^Vehicle:.*$/m, 'A white van, TST4444, on the bike lane'), kept = R.followEdit(own, body, R.smsBody(moved));
+  assert.match(kept, /^A white van, TST4444, on the bike lane$/m); assert.match(kept, /^Where: .*Mercer St/m); assert.doesNotMatch(kept, /TST9999/);
+  assert.equal(R.followEdit('Only my words', body, R.smsBody(moved)), 'Only my words');
 });
 
 test('SR number: "311-12345678", spaces and bare digits all give the 8 digits', () => {
@@ -364,4 +380,11 @@ test('same car twice: when either report has no GPS, a plate a misread away on t
   assert.equal(R.sentBefore([prev({ lat: null, lon: null, street: '' })], { ...now, street: '' }, NOW), null, 'no street on either: nothing to compare');
   // both with GPS: the 40 m rule alone, the street is not enough
   assert.equal(R.sentBefore([prev({ lat: BROADWAY.lat + 200 / 111320, lon: BROADWAY.lon })], now, NOW), null, 'both with GPS, 200 m apart on the same street');
+});
+
+test('a report already sent: what the rider changed since is named; opening it again changes nothing, not even with a text worded by another release', () => {
+  const sent = report({ id: 'a', plate: 'TST4444', message: 'the words of an older release' }), same = { ...sent, message: 'the words of this release' };
+  assert.deepEqual(R.changedSinceSent(sent, same), []); assert.deepEqual(R.changedSinceSent(sent, { ...same, vehicleDesc: undefined, notes: 'mine', outcome: 'Ticketed' }), [], 'notes and the outcome were never sent');
+  assert.deepEqual(R.changedSinceSent(sent, { ...same, plate: 'TST4445' }), ['plate']);
+  assert.deepEqual(R.changedSinceSent(sent, { ...same, msgTouched: true, message: 'typed by hand' }), ['message']);
 });

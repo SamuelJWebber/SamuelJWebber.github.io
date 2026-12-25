@@ -1,6 +1,6 @@
 // "After 311" once against the real city data: the real screen, NYC Open Data's real rows. RUN BY HAND ONLY, rarely.
 // It is not part of any routine test (node --test, followup.playwright.mjs, the flow test, CI) and must never be.
-//   node tools/tests/live-followup.playwright.mjs --shots <folder outside the repository>        (from tattletale/)
+//   node tools/tests/live-followup.playwright.mjs --shots <folder outside the repository>        (from the repository's root)
 // (--out works too, but not through PowerShell, which takes it for its own -OutVariable)
 // What leaves this machine: at most 6 GET requests to NYC Open Data's 311 table (erm2-nwe9), each made from Node with
 // User-Agent "tattletale-nyc" (never a browser's), 3.5 s apart; a seventh is refused. At the first 403 or 429 it stops

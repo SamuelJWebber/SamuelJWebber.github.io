@@ -109,7 +109,7 @@ boxes from 0.3 up whatever the glass floor, so rule 1, switched on, never saw a 
 the glass floor when rule 1 is on (`faceFloor`, unit-tested), and at 0.3 as before when it is off.
 
 ### The one held-out scoring (to be run once, after this commit; baseline and choice from the same run)
-From `tattletale/`, with `PHOTOS` the held-out photo folder, `LABELS` the rater's finished label file and `OUT` a
+From the repository's root, with `PHOTOS` the held-out photo folder, `LABELS` the rater's finished label file and `OUT` a
 folder outside the repository. The first command opens a browser:
 
     node tools/bench/hiding-measure.mjs PHOTOS OUT/glass-choice.jsonl --tune tools/bench/glass-choice-tune.json --save-covered OUT/covered-choice

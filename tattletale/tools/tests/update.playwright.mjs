@@ -1,13 +1,15 @@
 // The update a rider's phone makes when this branch replaces the live release, in headless Chromium:
-//   node tools/tests/update.playwright.mjs [--old <a folder holding the old release's tattletale/ files>] [--ref origin/main]
-// (from tattletale/; through the browser lock script on the shared laptop).
+//   node tools/tests/update.playwright.mjs [--old <a folder holding the old release's files>] [--ref <commit, or v14>]
+// (from the repository's root). --ref is the live release's commit in this repository, by default LIVE below; v14 is the
+// release before it, which a phone that has not opened the app since 2026-12-23 still has. Run both before a release.
 // One server, one address (http://localhost:<port>/tattletale/, as GitHub Pages serves it, max-age=600), one browser
 // profile kept on disk, like a phone. The old release (git archive of --ref) is served first; data is made through its
 // own code (reports with photos, a second look, a queue of 12 drafts with 1-3 MB photos, bad reads, settings, a photo
 // shared in); then the served folder is switched to this worktree and the page is reloaded the way a phone reloads.
 // Every field, every photo's SHA-256, the queue order, the bad reads, the settings and the caches are compared.
 // Also: an update whose download fails half-way, two tabs across the update, and going back to the old release.
-// Synthetic only: TST plates, pictures of noise. Every request that is not to this machine is aborted.
+// Synthetic only: TST plates, pictures of noise. No name but this machine's is found, so nothing leaves it. (Not by
+// Playwright's route(): that switches the browser's own cache off, and step (e) then tests nothing.)
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -21,20 +23,26 @@ const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
 const NEW = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
-const REF = arg('--ref', 'origin/main');
+// tt-v16, live since 2026-12-24 (site commit 2076409): the commit here whose files are the ones served. Change it when a
+// release is published, and MARK to a name only the newer code has.
+const LIVE = '978ba4af011d7deb204586de0a3fab974371ec86';
+const V14 = '6d508d6812b4a38532ff7054a5f2a85e41b96e78';
+const REF = arg('--ref', LIVE) === 'v14' ? V14 : arg('--ref', LIVE);
+const MARK = 'TTSms', MARK_FILE = 'lib/sms311.js'; // tells the new code from the old in a running page
 const results = [], notes = [];
-const step = async (name, fn) => { const t = Date.now(); try { await fn(); results.push(['ok', name, Date.now() - t]); } catch (e) { results.push(['FAIL', name, Date.now() - t, String(e.message).slice(0, 900)]); } };
+let now = ''; // the step a page error came in
+const step = async (name, fn) => { const t = Date.now(); now = name.slice(0, 60); try { await fn(); results.push(['ok', name, Date.now() - t]); } catch (e) { results.push(['FAIL', name, Date.now() - t, String(e.message).slice(0, 900)]); } };
 
 // ---------- the old release, as a folder ----------
 function oldRelease() {
   if (arg('--old')) return path.resolve(arg('--old'));
-  const repo = path.resolve(NEW, '..');
+  const repo = NEW;
   const sha = spawnSync('git', ['rev-parse', '--short', REF], { cwd: repo, encoding: 'utf8' }).stdout.trim();
   if (!sha) throw new Error(`cannot find ${REF}`);
   const dir = path.join(os.tmpdir(), `tt-update-old-${sha}`), app = path.join(dir, 'tattletale');
   if (fs.existsSync(path.join(app, 'sw.js'))) return app;
   fs.mkdirSync(dir, { recursive: true });
-  const a = spawnSync('git', ['archive', '-o', path.join(dir, 'old.tar'), REF, 'tattletale'], { cwd: repo, encoding: 'utf8' });
+  const a = spawnSync('git', ['archive', '--prefix=tattletale/', '-o', path.join(dir, 'old.tar'), REF], { cwd: repo, encoding: 'utf8' });
   if (a.status) throw new Error('git archive failed: ' + a.stderr);
   const x = spawnSync('tar', ['-xf', 'old.tar'], { cwd: dir, encoding: 'utf8' }); // a relative name: no drive letter for tar to misread
   if (x.status) throw new Error('tar failed: ' + x.stderr);
@@ -42,6 +50,7 @@ function oldRelease() {
   return app;
 }
 const OLD = oldRelease();
+if (fs.existsSync(path.join(OLD, MARK_FILE))) throw new Error(`the old release has ${MARK_FILE} too: choose another MARK`);
 const verOf = dir => fs.readFileSync(path.join(dir, 'sw.js'), 'utf8').match(/const VERSION = '([^']+)'/)[1];
 const V_OLD = verOf(OLD), V_DISK = verOf(NEW), BUMPED = V_DISK !== V_OLD;
 // Unbumped, the branch is served as the bumped copy would be (sw.js and app.js with the next version), and the last
@@ -136,11 +145,10 @@ function sameData(a, b, label) {
 // ---------- the browser: a profile on disk, like the phone's ----------
 const PROFILE = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-update-profile-'));
 const { defaultBrowserType, ...PIXEL } = devices['Pixel 7']; void defaultBrowserType;
-const ctx = await chromium.launchPersistentContext(PROFILE, { ...PIXEL, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], geolocation: { latitude: 40.7226, longitude: -73.9982, accuracy: 8 }, permissions: ['geolocation', 'camera'] });
+const ctx = await chromium.launchPersistentContext(PROFILE, { ...PIXEL, args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], geolocation: { latitude: 40.7226, longitude: -73.9982, accuracy: 8 }, permissions: ['geolocation', 'camera'] });
 const errors = [];
-const watch = (p, label) => { p.on('pageerror', e => errors.push(`${label}: ${e.message}`)); return p; };
+const watch = (p, label) => { p.on('pageerror', e => errors.push(`${label}: ${e.message} (in "${now}")`)); return p; };
 try {
-  await ctx.route(u => !/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(u.href), r => r.abort());
   await ctx.addInitScript(() => {
     window.__curbTest = {};
     // pictures of noise (they compress badly, so a photo is big), with a TST label
@@ -160,6 +168,17 @@ try {
   const until = async (p, fn, a, what, ms = 60000) => { const t = Date.now(); for (;;) { const v = await p.evaluate(fn, a).catch(() => null); if (v) return v; if (Date.now() - t > ms) throw new Error(`waited ${ms / 1000} s for ${what}`); await p.waitForTimeout(250); } };
   // the release `name` is in charge: its cache is filled and the cache of `gone` was dropped
   const waitCache = (p, name, gone) => until(p, async ([n, g]) => { const k = await caches.keys(); return k.includes(n) && !k.includes(g) && (await (await caches.open(n)).keys()).length > 0 && k; }, [name, gone], `${name} to take over from ${gone}`);
+  // Which release's scripts a page runs, by the text of its functions: 'old', 'new', or a mix, with the first few that do
+  // not belong. A page of one release with a script of another is a fault even when nothing throws.
+  const release = dir => ['app.js', ...fs.readdirSync(path.join(dir, 'lib')).filter(f => f.endsWith('.js')).map(f => 'lib/' + f)].map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n').split(`'${V_OLD}'`).join('V').split(`'${V_NEW}'`).join('V');
+  const TEXTS = { old: release(OLD), new: release(NEW) };
+  const runs = async p => {
+    const fns = (await p.evaluate(() => Object.getOwnPropertyNames(window).filter(k => !k.startsWith('__') && typeof window[k] === 'function').map(k => [k, String(window[k])]))).filter(([, t]) => /^(async )?function/.test(t) && !/\[native code\]/.test(t)).map(([k, t]) => [k, t.split(`'${V_OLD}'`).join('V').split(`'${V_NEW}'`).join('V')]);
+    if (fns.length < 100) return `only ${fns.length} functions: app.js did not run`;
+    const alien = Object.fromEntries(Object.entries(TEXTS).map(([r, text]) => [r, fns.filter(([, t]) => !text.includes(t)).map(x => x[0])]));
+    const page = await p.evaluate(m => !!document.querySelector(`script[src^="${m}"]`), MARK_FILE) ? 'new' : 'old';
+    return !alien[page].length ? page : `the ${page} page with other scripts (${alien[page].slice(0, 5).join(', ')})`;
+  };
   const page = watch(ctx.pages()[0], 'tab 1');
 
   // ---------- 1. the live release, as the rider has it ----------
@@ -176,7 +195,7 @@ try {
   });
 
   await step('old release: its own code makes 4 reports with photos (2 sent, 1 opened, 1 saved), a second look, 12 queued drafts of 1-3 MB, 2 bad reads, settings, a shared photo', async () => {
-    ids = await page.evaluate(async () => {
+    ids = await page.evaluate(async version => {
       const noise = window.__noise, jpeg = window.__jpeg;
       // a JPEG between 1 and 3 MB
       const sized = async (seed, label) => { let w = 1400; for (;;) { const c = noise(w, Math.round(w * 0.75), seed, label); for (const q of [0.9, 0.8, 0.7, 0.6, 0.5, 0.4]) { const b = await jpeg(c, q); if (b.size <= 3e6 && b.size >= 1e6) return b; if (b.size < 1e6) break; } w = Math.round(w * 1.15); if (w > 3000) throw new Error('no size fits'); } };
@@ -192,11 +211,19 @@ try {
         return r.id;
       };
       out.sent = [await mk(0, 'texted'), await mk(1, 'texted'), await mk(2, 'opened'), await mk(3, 'logged')];
-      // a second look, through the old release's own recheck(): its photo is kept as "<id>#k1"
+      // a second look, through the old release's own code (v14: recheck(); since v15 the "Still there: take a photo"
+      // button of After 311): its photo is kept as "<id>#k1"
       const look = new File([await jpeg(noise(1200, 900, 777, 'TST100 LOOK'), 0.8)], 'look.jpg', { type: 'image/jpeg', lastModified: Date.now() });
-      inRecheck.click = () => { const dt = new DataTransfer(); dt.items.add(look); inRecheck.files = dt.files; inRecheck.onchange(); };
-      await recheck(store.get(out.sent[0]));
-      for (let t = 0; t < 100 && !(store.get(out.sent[0]).rechecks || []).length; t++) await new Promise(r => setTimeout(r, 100));
+      const give = input => { const dt = new DataTransfer(); dt.items.add(look); input.files = dt.files; };
+      if (typeof inRecheck !== 'undefined') {
+        inRecheck.click = () => { give(inRecheck); inRecheck.onchange(); };
+        await recheck(store.get(out.sent[0]));
+      } else {
+        const input = document.querySelector('#fu-photo-in'), b = document.createElement('button');
+        input.click = () => { give(input); input.dispatchEvent(new Event('change')); };
+        b.dataset.fu = 'photo'; b.dataset.id = out.sent[0]; document.body.append(b); b.click(); b.remove();
+      }
+      for (let t = 0; t < 400 && !(store.get(out.sent[0]).rechecks || []).length; t++) await new Promise(r => setTimeout(r, 100));
       // twelve photos into the queue, through the old release's queueFiles()
       window.__curbTest.readPlate = f => 'TSTQ' + f.name.slice(1, 3);
       const files = [], sizes = [];
@@ -206,7 +233,7 @@ try {
       // two bad reads, one with the plate the rider typed
       for (const i of [1, 2]) {
         const c = noise(640, 200, 900 + i, 'TSTM0' + i), blob = await jpeg(c, 0.9);
-        out.misses.push(await misses.add({ blob, w: 640, h: 200, read: { plate: 'TSTM0' + i, via: 'live' }, shown: 'TSTM0' + i, truth: '', truthState: '', camera: null, source: 'camera', app: 'tt-v14' }));
+        out.misses.push(await misses.add({ blob, w: 640, h: 200, read: { plate: 'TSTM0' + i, via: 'live' }, shown: 'TSTM0' + i, truth: '', truthState: '', camera: null, source: 'camera', app: version }));
       }
       await misses.setTruth(out.misses[0], 'TSTM1X', 'NJ');
       settings.still = false; settings.autoLight = true; settings.review = true; saveSettings();
@@ -214,7 +241,7 @@ try {
       await sc.put('shared-media-0', new Response(await jpeg(noise(800, 600, 55, 'TST SHARE'), 0.8), { headers: { 'content-type': 'image/jpeg', 'x-name': 'shared.jpg', 'x-modified': '1765000000000' } }));
       await new Promise(r => setTimeout(r, 500));
       return out;
-    });
+    }, V_OLD);
     before = await snap(page);
     assert.deepEqual(ids.queueOut, { added: 12, merged: 0, failed: 0 });
     assert.ok(ids.inSizes.every(n => n >= 1e6 && n <= 3e6), `queued photo sizes ${ids.inSizes}`);
@@ -237,13 +264,13 @@ try {
     await until(page, () => navigator.serviceWorker.getRegistration().then(r => r && !r.installing && !r.waiting), null, 'the failed install to settle', 30000);
     const c = await cachesNow(page);
     assert.ok(c.includes(V_OLD), `the old cache is gone after a failed install: ${c}`);
-    const app = await page.evaluate(() => ({ n: store.all().length, backend: store.backend, follow: typeof TTFollowUI }));
+    const app = await page.evaluate(m => ({ n: store.all().length, backend: store.backend, follow: typeof window[m] }), MARK);
     assert.equal(app.n, before.reports.length); assert.equal(app.backend, 'indexeddb');
     notes.push(`(a) first load after the merge ran ${app.follow === 'object' ? 'the NEW app code' : 'the OLD app code'} under the old worker (its fetch is network-first); caches then: ${c.join(', ')}`);
   });
   await step('(a) offline right after the failed install: the old worker still opens the app with every report', async () => {
     await ctx.setOffline(true);
-    try { await page.reload(); await ready(page); assert.equal(await page.evaluate(() => store.all().length), before.reports.length); }
+    try { await page.reload(); await ready(page); assert.equal(await page.evaluate(() => store.all().length), before.reports.length); assert.match(await runs(page), /^(old|new)$/, 'a page and scripts of two releases'); }
     finally { await ctx.setOffline(false); }
   });
   await step(`(a) the next visit recovers: ${V_NEW} installs, takes over and drops ${V_OLD}; reload again`, async () => {
@@ -303,7 +330,7 @@ try {
     await page.reload(); await ready(page);
     await waitCache(page, V_OLD, V_NEW);
     await page.reload(); await ready(page);
-    const n = await page.evaluate(() => (typeof TTFollowUI === 'undefined' ? store.all().length : -1));
+    const n = await page.evaluate(m => (typeof window[m] === 'undefined' ? store.all().length : -1), MARK);
     assert.equal(n, mid.reports.length, 'the old app is not the one running, or it lists a different number of reports');
     await page.evaluate(() => go('log')); await page.waitForSelector('#view-log:not([hidden]) [data-open]');
     await page.click(`[data-open="${ids.sent[0]}"]`); await page.waitForTimeout(300);
@@ -329,7 +356,7 @@ try {
     ROOT = NEW; await hoursLater();
     const tab2 = watch(await ctx.newPage(), 'tab 2');
     await tab2.goto(BASE); await ready(tab2);
-    assert.equal(await tab2.evaluate(() => typeof TTFollowUI), 'object', 'tab 2 is not running the new code');
+    assert.equal(await tab2.evaluate(m => typeof window[m], MARK), 'object', 'tab 2 is not running the new code');
     await tab2.waitForTimeout(1500); // start-up: store.init, then dropOrphanPhotos
     const still = await tab2.evaluate(async id => !!(await store.getPhoto(id)), draftId);
     await waitCache(tab2, V_NEW, V_OLD);
@@ -343,7 +370,7 @@ try {
     assert.ok(/photo/i.test(r.message || ''), 'the text sent from tab 1 does not mention the photo');
     await tab2.close();
     await page.reload(); await ready(page);
-    assert.equal(await page.evaluate(() => typeof TTFollowUI), 'object');
+    assert.equal(await page.evaluate(m => typeof window[m], MARK), 'object');
   });
 
   // ---------- 5. a full phone: the quota forced just above what is stored ----------
@@ -352,24 +379,24 @@ try {
     const origin = new URL(BASE).origin;
     const { usage } = await page.evaluate(() => navigator.storage.estimate());
     // Chromium enforces an overridden quota on writes but does not show it in estimate(), and its own count of what is
-    // used is not estimate()'s: so the quota is searched for, until a 1.2 MB write is refused and a 30 KB one is not.
+    // used is not estimate()'s: so the quota is searched for, until a 100 KB write is refused and a 30 KB one is not.
     // The probe's database is made before the quota is lowered (making one needs room too). Chromium enforces an
     // overridden quota on connections opened after it (an open connection keeps the room it was told of), and
-    // estimate() does not show it: so each probe opens afresh, the quota is searched for until a 1.2 MB write is
-    // refused and a 30 KB one is not, and the app is reloaded so its own connections are opened under it.
+    // estimate() does not show it: so each probe opens afresh, and the app is reloaded so its own connections are
+    // opened under it. Every photo below is bigger than 100 KB, so none may fit; with 1.2 MB of room left some did (once,
+    // on 2026-12-24). The probe's database stays until the end: deleting it earlier would make room again.
     await page.evaluate(() => new Promise(ok => { const r = indexedDB.open('tt-quota-probe', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onsuccess = () => { r.result.close(); ok(); }; r.onerror = () => ok(); }));
     const fits = n => page.evaluate(n => new Promise(ok => { const o = indexedDB.open('tt-quota-probe', 1); o.onerror = () => ok(false); o.onsuccess = () => { const db = o.result, tx = db.transaction('s', 'readwrite'); tx.objectStore('s').put(new Blob([new Uint8Array(n).fill(7)]), 'k'); tx.oncomplete = () => { const t2 = db.transaction('s', 'readwrite'); t2.objectStore('s').clear(); t2.oncomplete = () => { db.close(); ok(true); }; }; tx.onabort = () => { db.close(); ok(false); }; }; }), n);
     let how = 'the browser\'s quota, forced low';
     try {
       let lo = 0, hi = usage + 400e3, quota = 0;
-      for (let i = 0; i < 6; i++) { await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: hi }); if (await fits(1.2e6)) break; lo = hi; hi += 20e6; }
+      for (let i = 0; i < 6; i++) { await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: hi }); if (await fits(100e3)) break; lo = hi; hi += 20e6; }
       for (let i = 0; i < 30 && !quota; i++) {
         const mid = Math.round((lo + hi) / 2); await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: mid });
-        if (await fits(1.2e6)) hi = mid; else if (!(await fits(30e3))) lo = mid; else quota = mid;
+        if (await fits(100e3)) hi = mid; else if (!(await fits(30e3))) lo = mid; else quota = mid;
       }
-      await page.evaluate(() => new Promise(ok => { const r = indexedDB.deleteDatabase('tt-quota-probe'); r.onsuccess = r.onerror = r.onblocked = () => ok(); }));
-      if (quota) { await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: quota }); await page.reload(); await ready(page); }
-      else {
+      if (quota) { await cdp.send('Storage.overrideQuotaForOrigin', { origin, quotaSize: quota }); await page.reload(); await ready(page); if (await fits(100e3)) quota = 0; }
+      if (!quota) {
         // stand-in: the same refusal the browser gives, for any write of a picture over 100 KB (fixture-proven only)
         await cdp.send('Storage.overrideQuotaForOrigin', { origin });
         how = 'a stand-in refusing every picture over 100 KB (the forced quota did not bite)';
@@ -410,7 +437,10 @@ try {
       const stray = Object.keys(s.photos).filter(k => !pre.photos[k]);
       assert.deepEqual(stray, [], 'photos were written although the storage was full');
       sameData(pre, { ...s, reports: s.reports.filter(r => pre.reports.some(p => p.id === r.id)) }, 'full phone (what was there before)');
-    } finally { await cdp.send('Storage.overrideQuotaForOrigin', { origin }); }
+    } finally {
+      await cdp.send('Storage.overrideQuotaForOrigin', { origin });
+      await page.evaluate(() => new Promise(ok => { const r = indexedDB.deleteDatabase('tt-quota-probe'); r.onsuccess = r.onerror = r.onblocked = () => ok(); })).catch(() => {});
+    }
   });
 
   // ---------- 6. a tab killed mid-save ----------
@@ -441,7 +471,11 @@ try {
     ROOT = OLD; await hoursLater(); await page.reload(); await ready(page); await waitCache(page, V_OLD, V_NEW);
     await page.reload(); await ready(page); // every old file is now fresh in the HTTP cache
     ROOT = NEW; // no hoursLater(): the merge, minutes later
-    await page.reload(); await ready(page); await waitCache(page, V_NEW, V_OLD);
+    const n = (await snap(page)).reports.length, e0 = errors.length;
+    await page.reload(); await ready(page);
+    // the very first opening, still under the old worker: the new page with the new scripts, never with the remembered ones
+    assert.deepEqual([await runs(page), await page.evaluate(() => store.all().length)], ['new', n], 'the first opening after the release');
+    assert.deepEqual(errors.slice(e0), []); await waitCache(page, V_NEW, V_OLD);
     const kept = await page.evaluate(async files => {
       const c = await caches.open(files.v), out = {};
       for (const f of files.list) { const r = await c.match(new URL(f, location.href).href); out[f] = r ? await r.text() : null; }
@@ -450,6 +484,14 @@ try {
     const served = f => { const b = fs.readFileSync(path.join(NEW, f), 'utf8'); return !BUMPED && f === 'app.js' ? b.split(`'${V_OLD}'`).join(`'${V_NEW}'`) : b; };
     const stale = Object.keys(kept).filter(f => kept[f] !== served(f));
     assert.deepEqual(stale, [], `${V_NEW} keeps the old release's copy of ${stale.join(', ')}: offline, the phone would run those`);
+  });
+
+  await step(`(f) back to ${V_OLD} within the same 10 minutes: the first opening runs its own scripts, lists every report, and so it does with no signal`, async () => {
+    const n = (await snap(page)).reports.length, e0 = errors.length; ROOT = OLD; // no hoursLater()
+    const looks = async when => { await ready(page); assert.deepEqual([await runs(page), await page.evaluate(() => store.all().length)], ['old', n], when); assert.deepEqual(errors.slice(e0), [], when); };
+    await page.reload(); await looks('first opening'); await waitCache(page, V_OLD, V_NEW);
+    await page.reload(); await looks('second opening');
+    await ctx.setOffline(true); try { await page.reload(); await looks('no signal'); } finally { await ctx.setOffline(false); }
   });
 
   await step(`(d) the release is bumped: sw.js says ${V_DISK}, the live release ${V_OLD}`, async () => {

@@ -21,7 +21,8 @@
   function nyParts(d) { return Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); }
   function toLocalInput(d) { if (!d || isNaN(d)) return ''; const p = nyParts(d); return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`; }
   function fromLocalInput(s) {
-    if (!s) return null; const [date, time = '00:00:00'] = String(s).split('T'); const [y, m, d] = date.split('-').map(Number); const [hh, mm, ss = 0] = time.split(':').map(Number);
+    if (!s) return null; if (/T.*[+-]\d\d:\d\d$/.test(s)) return new Date(s); // a city time with its offset (TTFollow.candidates)
+    const [date, time = '00:00:00'] = String(s).split('T'); const [y, m, d] = date.split('-').map(Number); const [hh, mm, ss = 0] = time.split(':').map(Number);
     const guess = new Date(Date.UTC(y, m - 1, d, hh, mm, ss));
     for (let i = 0; i < 2; i++) { const p = nyParts(guess); guess.setTime(guess.getTime() - (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Date.UTC(y, m - 1, d, hh, mm, ss))); }
     return guess;
@@ -83,6 +84,14 @@
     return String(msg || '').replace(/I have a photo\./g, 'Photo not kept.');
   }
 
+  // A detail corrected after the rider changed the text by hand. was, now: the app's own text before and after. The lines
+  // the rider left as the app wrote them follow; every other word of the message is theirs and stays.
+  function followEdit(msg, was, now) {
+    const lines = String(msg || '').split('\n'), a = String(was).split('\n'), b = String(now).split('\n');
+    a.forEach((l, i) => { const at = b[i] === l ? -1 : lines.indexOf(l); if (at >= 0) lines[at] = b[i]; });
+    return lines.join('\n');
+  }
+
   // ---------- the location gate ----------
   // One tap (or a quick pick from a photo) sends without review only on a fix that is accurate, fresh and on a street.
   const GATE = { accM: 25, ageMs: 15000, matchM: 40 };
@@ -132,6 +141,14 @@
   const SENT = ['texted', 'web'];
   const isSent = r => SENT.includes(r && r.status);
   const isTracked = r => isSent(r) || (r && r.status === 'opened');
+  // What a report already texted or filed told 311, against the same report after the rider changed it: the names of the
+  // details that differ. The text itself counts only when the rider changed it by hand: the app words it anew in each release.
+  const TOLD = ['violation', 'plate', 'plateState', 'vehicleDesc', 'houseNumber', 'street', 'borough', 'crossFrom', 'crossTo', 'where', 'observedAt'];
+  function changedSinceSent(was, now) {
+    const v = x => String(x ?? '').trim(), out = TOLD.filter(k => v(was[k]) !== v(now[k]));
+    if (now.msgTouched && v(was.message) !== v(now.message)) out.push('message');
+    return out;
+  }
   function srDigits(ref) {
     let d = String(ref || '').trim().replace(/^311\s*[-–]\s*/, '').replace(/\D/g, '');
     if (/^311\d{8}$/.test(d)) d = d.slice(3);
@@ -185,7 +202,8 @@
     }
     return null;
   }
-  function confirmSent(r) { if (r.status === 'opened') r.status = r.channel === 'web' ? 'web' : 'texted'; r.confirmedAt = r.confirmedAt || new Date().toISOString(); return r; }
+  // also a report kept as saved only: 311's number is proof it went, whatever was tapped before
+  function confirmSent(r) { if (r.status === 'opened' || r.status === 'logged') r.status = r.channel === 'web' ? 'web' : 'texted'; r.confirmedAt = r.confirmedAt || new Date().toISOString(); return r; }
   // reports saved by the old app: "texted" meant Messages opened, so only a pasted SR number proves a send
   function migrateReport(r) {
     const out = { ...r };
@@ -368,7 +386,7 @@
   }
 
   const api = { VIOLATIONS, VMAP, GATE, MISMATCH_M, SODA, SECS_SQL, STATION_M, atStations, stationsNear, statsScope, statsUrl, timingUrl, parseStats, parseTiming, pctText, timingSentences, outcomeSentence, nyParts, toLocalInput, fromLocalInput, fmtShort, fmtDate, fmtTime, titleCase, metersBetween, minsBetween,
-    where, streetName, weakPlace, smsBody, webDescription, fixPhotoClaim, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, readAfterShot, isSent, isTracked, DUP_MS, DUP_NEAR_M, oneCharOff, plateEdits, nearPlate, offWords, sentBefore, srDigits, confirmSent, migrateReport,
+    where, crossesOf, streetName, weakPlace, smsBody, webDescription, fixPhotoClaim, followEdit, sendGate, fixOf, PLATE_MIN_SCORE, PLATE_CLEAR_SCORE, plateAccepted, plateSureAlone, plateUnsureLive, readAfterShot, isSent, isTracked, changedSinceSent, DUP_MS, DUP_NEAR_M, oneCharOff, plateEdits, nearPlate, offWords, sentBefore, srDigits, confirmSent, migrateReport,
     bucket, NO_CRIME, CORRECTED, OLD_LABELS, labelOf, srQueryUrl, nearestQueryUrl, cityRecord, pickNearest, cityMismatch, toCSV, CSV_COLS };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TTReport = api;

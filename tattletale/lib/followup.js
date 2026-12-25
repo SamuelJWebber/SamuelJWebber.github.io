@@ -33,6 +33,7 @@
   const MATCH = { strongMin: 30, strongM: 60, spanMin: 60, beforeMin: 15 };
   const OLD_LIMIT = 20; // the rows tt-v15 asked for
   const MAYBE_OTHER = "It may be someone else's complaint about the same place.";
+  const TWICE = "The clocks went back that night, so 1:00 to 1:59 AM came twice, and the city's data does not say which one a time means. The app took the one nearer to your report.";
   // the same spot: two GPS points no further apart than their two accuracies added, at least 15 m, at most 50 m
   const SPOT = { floorM: 15, capM: 50, unknownAccM: 25 };
   // a later look counts against the closing when it is after it, and at most 3 hours after (within 1 hour is best)
@@ -90,11 +91,10 @@
     const w = first.split(' ').filter(Boolean);
     return w.length > n ? w.slice(0, n).join(' ') + '…' : first;
   }
+  const standardPhrase = words => { const w = flat(words).toLowerCase(); return (w && PHRASES.find(p => w.includes(p.toLowerCase()))) || ''; };
   function closingPhrase(label, words) {
     const w = flat(words); if (!w) return '';
-    const lw = w.toLowerCase();
-    for (const p of PHRASES) if (lw.includes(p.toLowerCase())) return p;
-    return shortQuote(w);
+    return standardPhrase(w) || shortQuote(w);
   }
   // 'as "issued a summons"', or "with no closing words" when the city gave none
   const closedAs = (label, words) => { const p = closingPhrase(label, words); return p ? `as "${p}"` : 'with no closing words'; };
@@ -102,7 +102,7 @@
   // label, never in quotation marks. A report saved by tt-v14 kept the app's label of a city closing, not its words:
   // the kind of closing it recorded is named as the app names it today.
   function wordless(cl) {
-    if (cl.src === 'rider') return { why: "311's words were not entered", label: cl.label ? `chosen from the app's list: ${R.labelOf(cl.label).toLowerCase()}` : '' };
+    if (cl.src === 'rider') return { why: cl.pasted ? "311's words stay on the phone" : "311's words were not entered", label: cl.label ? `${cl.sorted ? 'read by the app as' : "chosen from the app's list"}: ${R.labelOf(cl.label).toLowerCase()}` : '' };
     if (cl.unkept) return { why: "the city's words were not kept by the older version of the app that looked it up", label: `the kind of closing that version recorded: ${String(R.labelOf(cl.label)).toLowerCase()}` };
     return { why: 'the city gave no closing words', label: '' };
   }
@@ -122,6 +122,10 @@
     if (/(Z|[+-]\d\d:?\d\d)$/i.test(s)) return Date.parse(s);
     return /^\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d)?)?/.test(s) ? +R.fromLocalInput(s.slice(0, 19)) : NaN;
   };
+  // The night the clocks go back, 1:00 to 1:59 AM comes twice, and the city's times do not say which one they mean.
+  // -> the instants a time can be: [first] or, in that hour, [first, second]. The second is written with its offset.
+  const readings = x => { const a = ms(x), b = a + 36e5; return isFinite(a) && R.toLocalInput(new Date(a)) === R.toLocalInput(new Date(b)) ? [a, b] : [a]; };
+  const SECOND = '-05:00';
   const iso = t => new Date(ms(t)).toISOString();
   const NY = o => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', ...o });
   const F_AT = NY({ weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -169,7 +173,7 @@
   // called when the rider confirms a send ("I sent it", or a 311 number pasted): `was` is the status before. Only a
   // confirmation that moves the report from opened to sent records the time; a number pasted later does not move it.
   function noteSaidSent(r, was, at) {
-    if (r && was === 'opened' && R.isSent(r)) { r.follow = r.follow && typeof r.follow === 'object' ? r.follow : { v: VERSION }; r.follow.saidSentAt = iso(at == null ? Date.now() : at); }
+    if (r && ['opened', 'logged'].includes(was) && R.isSent(r)) { r.follow = r.follow && typeof r.follow === 'object' ? r.follow : { v: VERSION }; r.follow.saidSentAt = iso(at == null ? Date.now() : at); }
     return r;
   }
 
@@ -227,11 +231,15 @@
   // Whatever the server returned, a row logged outside the search's own window (windowOf) or farther than its radius
   // is never offered, so "within 150 m in that time" is true by construction. A row with no point stays, marked
   // noPoint (its distance cannot be said). c.mins: minutes after the text was opened (negative: before).
+  // A row logged in the hour that comes twice (c.twice) is read at the time nearer those two times, and its closing as
+  // never before its logging.
   function candidates(rows, r) {
     const s = sentMs(r), w = windowOf(r), span = (lateMs(r) - s) / 60e3, lead = (s - earlyMs(r)) / 60e3;
     const tdist = c => (c.mins < -lead ? -lead - c.mins : c.mins > span ? c.mins - span : 0);
     return (rows || []).filter(x => x && x.unique_key).map(x => {
-      const c = R.cityRecord(x, 'time-place'), m = metres(r, c);
+      const c = R.cityRecord(x, 'time-place'), m = metres(r, c), at = readings(c.created);
+      if (at.length > 1) { c.twice = true; const [d1, d2] = at.map(t => tdist({ mins: (t - s) / 60e3 })); if (d2 < d1) c.created += SECOND; }
+      if (c.closed && readings(c.closed).length > 1 && ms(c.closed) < ms(c.created)) c.closed += SECOND;
       c.mins = Math.round((ms(c.created) - s) / 6e3) / 10; c.m = m == null ? null : Math.round(m);
       if (m == null) c.noPoint = true;
       return c;
@@ -306,7 +314,7 @@
       const n = checked ? cands.length : null, mins = minsAfterSend(r, c), m = metres(r, c), span = (lateMs(r) - sentMs(r)) / 60e3;
       // strong: the only row, the search not cut off, within 60 m, logged after the text was opened and within 30
       // minutes of the later time the app knows, and the two times within an hour of each other (MATCH)
-      const strong = n === 1 && !follow(r).capped && !follow(r).more && mins != null && mins >= 0 && mins - span <= MATCH.strongMin && spanMin(r) <= MATCH.spanMin && m != null && m <= MATCH.strongM;
+      const strong = n === 1 && !c.twice && !follow(r).capped && !follow(r).more && mins != null && mins >= 0 && mins - span <= MATCH.strongMin && spanMin(r) <= MATCH.spanMin && m != null && m <= MATCH.strongM;
       return { kind: 'time-place', n, cand: c, strong, mins, m: m == null ? null : Math.round(m) };
     }
     if (cands.length > 1) return { kind: 'ambiguous', n: cands.length, cands };
@@ -352,6 +360,9 @@
   }
   // the closing the app uses: the city's; or, until it arrives, the one the rider entered from 311's message.
   // Its label is today's (TTReport.labelOf), whatever label the report was saved with.
+  // What the rider pasted from 311's message can name the plate, the 311 number, the address or the rider, and these
+  // words go on the shared record, in its text and in "Save my records as a file". So only a standard closing phrase
+  // found in it (PHRASES) is passed on; the pasted text itself stays in follow.riderClosed, on the phone.
   function closingOf(r) {
     const c = r.city, rc = follow(r).riderClosed;
     if (c && c.closed) {
@@ -363,7 +374,7 @@
       }
       return out;
     }
-    if (rc && rc.at && isFinite(ms(rc.at))) return { at: ms(rc.at), src: 'rider', label: R.labelOf(rc.result || (rc.text ? R.bucket(rc.text, 'Closed') : 'Closed, no detail')), words: rc.text || '', key: c ? c.key : '' };
+    if (rc && rc.at && isFinite(ms(rc.at))) return { at: ms(rc.at), src: 'rider', label: R.labelOf(rc.result || (rc.text ? R.bucket(rc.text, 'Closed') : 'Closed, no detail')), words: standardPhrase(rc.text), pasted: !!flat(rc.text), sorted: !!flat(rc.text) && R.bucket(rc.text, 'Closed') !== 'Other', key: c ? c.key : '' };
     return null;
   }
   // a rider's note of 311's closing message: the time they entered (New York time) and, if pasted, 311's words.
@@ -405,7 +416,12 @@
   function queryUrl(r) {
     const base = R.nearestQueryUrl(r, { anyDescriptor: true, radius: CITY.radiusM }), w = windowOf(r);
     if (!base || !isFinite(w.from) || !isFinite(w.to)) return base;
-    const where = decodeURIComponent((base.match(/\$where=([^&]*)/) || ['', ''])[1]).replace(/created_date between '[^']*' and '[^']*'/, `created_date between '${R.toLocalInput(new Date(w.from))}' and '${R.toLocalInput(new Date(w.to))}'`);
+    let from = R.toLocalInput(new Date(w.from)), to = R.toLocalInput(new Date(w.to));
+    // the clocks go back inside the window: every clock time of the hour that comes twice can be in it (the window is
+    // under 19 hours, so the change is on the day it ends); candidates() drops the rows that are not
+    const wall = t => Date.parse(R.toLocalInput(new Date(t)) + 'Z') - t;
+    if (wall(w.from) - wall(w.to) > 18e5) { const day = to.slice(0, 10); if (`${day}T01:00:00` < from) from = `${day}T01:00:00`; if (`${day}T01:59:59` > to) to = `${day}T01:59:59`; }
+    const where = decodeURIComponent((base.match(/\$where=([^&]*)/) || ['', ''])[1]).replace(/created_date between '[^']*' and '[^']*'/, `created_date between '${from}' and '${to}'`);
     return base.replace(/\$where=[^&]*/, () => `$where=${encodeURIComponent(where)}`).replace(/\$limit=\d+/, () => `$limit=${CITY.limit}`);
   }
 
@@ -458,6 +474,7 @@
     if (shared.length) say('warn', sharedLine(c.key, shared));
     // the candidates another of the rider's reports holds as picked: { key: { id, at, plate, movable } }
     const fo = follow(r), taken = ev.taken = {};
+    if (c ? c.twice : (fo.cands || []).some(k => k.twice)) say('warn', TWICE);
     const note = (key, o) => { if (o) taken[String(key)] = { id: o.id, at: o.at, plate: o.plate, movable: o.match === 'rider' }; };
     for (const k of fo.cands || []) note(k.key, ownerIn(index, k.key, r.id));
     if (view.owner) note(view.key, view.owner);
@@ -861,7 +878,7 @@
     };
     const out = s => !!(extra.covers && extra.covers[s] === false), why = s => (extra.why && extra.why[s]) || 'detectors';
     const noPhotos = out('first') && out('second'), secondOut = out('second'), phrase = closingPhrase(cl.label, cl.words);
-    const closedTxt = phrase ? `closed by NYPD ${fmtAt(cl.at)} as "${phrase}"${cl.src === 'rider' ? " (by the rider's note)" : ''}` : cl.src === 'rider' ? `closed ${fmtAt(cl.at)} by the rider's note of 311's message (311's words not entered)` : `closed by NYPD ${fmtAt(cl.at)} ${saidAs(cl)}`;
+    const closedTxt = phrase ? `closed by NYPD ${fmtAt(cl.at)} as "${phrase}"${cl.src === 'rider' ? " (by the rider's note)" : ''}` : cl.src === 'rider' ? `closed ${fmtAt(cl.at)} by the rider's note of 311's message (${cl.pasted ? "311's words stay on the phone" : "311's words not entered"})` : `closed by NYPD ${fmtAt(cl.at)} ${saidAs(cl)}`;
     facts.shows = `Shows: ${key ? `city row ${key}` : 'a complaint'} ${closedTxt}, and ${secondOut ? 'the facts of ' : ''}a photo ${fmtMin(x.afterMin)} later of a car still parked at the same spot${n1 && n1 === n2 ? ', with the same plate read' : ''}${secondOut ? (why('second') === 'nophoto' ? ' (no copy of the photo was kept)' : ' (the photo itself stays on the phone)') : ''}.`;
     facts.restsOn = `Rests on: ${key ? `the city's public row (NYC Open Data, 311 Service Requests, unique key ${key})` : "the rider's note of 311's closing message"}; this phone's clock (${ck ? 'checked against a server' : 'not checked'}) and GPS; the app's plate read.`;
     facts.notShown = `Does not show: whether or when an officer came; whether the car left and came back between the closing and the photo; ${ev.match && ev.match.kind === 'rider' ? "that the city row is the rider's own (the rider chose it after comparing)" : ev.match && ev.match.sr ? "that the city row is the rider's own complaint (an older version of the app found it by 311 number, which is not the city's key)" : "that the city row is the rider's own complaint (it was matched by time and place)"}.`;

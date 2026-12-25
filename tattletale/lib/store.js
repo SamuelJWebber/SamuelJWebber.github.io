@@ -108,10 +108,11 @@
       // be open in another tab, of this release or an older one. So a photo is deleted only when an earlier start-up,
       // at least GRACE before, already found it with no report (the first sighting is noted in localStorage), and the
       // reports are read from the database, not from this tab's copy, which another tab may have outdated.
-      async dropOrphanPhotos(now = Date.now()) {
+      // waiting: the id of a report that is on the check screen and in no list yet (app.js, WAIT_KEY): its photo stays.
+      async dropOrphanPhotos(now = Date.now(), waiting = '') {
         if (legacy || !db) return 0;
         const reports = await req(db.transaction(REPORTS, 'readonly').objectStore(REPORTS).getAll());
-        const ids = new Set(reports.map(r => String(r.id))), refs = new Set();
+        const ids = new Set(reports.map(r => String(r.id))), refs = new Set(); if (waiting) ids.add(String(waiting));
         for (const r of reports) for (const k of Array.isArray(r.rechecks) ? r.rechecks : []) if (k && k.photo) refs.add(String(k.photo));
         const owned = k => ids.has(k) || refs.has(k) || (/#k\d+$/.test(k) && ids.has(k.replace(/#k\d+$/, '')));
         let seen = {}; try { seen = JSON.parse((ls && ls.getItem(ORPHANS)) || '{}') || {}; } catch { seen = {}; }

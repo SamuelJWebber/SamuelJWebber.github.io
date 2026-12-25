@@ -3,7 +3,7 @@
 //
 //   node tools/tests/rider.playwright.mjs [--app <folder>] [--size 375x812] [--out <folder>] [--only first,live,...]
 //
-// --app serves another copy of tattletale/ (the release before a change: the same walk gives the "before" pictures).
+// --app serves another copy of the app (the release before a change: the same walk gives the "before" pictures).
 // --out is where the screenshots (NN-screen-state-<width>.png) and rider-<width>.json go; without it, no pictures.
 // Parts: first, live, states, check, queue, log, stats, about, denied, offline, idling (all by default).
 //

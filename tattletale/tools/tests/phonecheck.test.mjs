@@ -147,11 +147,11 @@ test('the test text goes to nobody: no number in the link, the body says not to 
 // a full set of results, with things that must never reach the copy hidden where a careless builder would pick them up
 const LEAKY = {
   reader: { loaded: true, full: true, keptFiles: 5, keptBytes: 39.8e6, waitedMs: 0, firstMs: 2310, frameW: 540, frameH: 720, tapWaitMs: 1800,
-    reads: [640, 610, 655, 700, 630, 620, 680, 645, 600, 910].map((ms, i) => ({ ms, sure: true, correct: i !== 3, plate: i === 3 ? 'KZB4821' : 'TST4567' })), lastPlate: 'HJK7781' },
+    reads: [640, 610, 655, 700, 630, 620, 680, 645, 600, 910].map((ms, i) => ({ ms, sure: true, correct: i !== 3, plate: i === 3 ? 'TST9001' : 'TST4567' })), lastPlate: 'TST9002' },
   camera: { width: 3840, height: 2160, regionW: 1620, regionH: 2160, fps: 30, measuredFps: 29, rear: true, lenses: 3, openMs: 410, firstFrameMs: 120, asked: false, label: 'camera2 0, facing back', lat: 40.71234, lon: -73.99876 },
   cover: { w: 1920, h: 1080, loadMs: 2100, readMs: 1900, detectMs: 3200, coverMs: 140, plates: 1, faces: 0, error: false, message: 'plate ABC1234 at 40.7,-73.9' },
   storage: { usage: 3.2e6, quota: 2.1e9, persisted: false, reports: 4, photos: 5, misses: 1, lastReport: { plate: 'XYZ9876', lat: 40.7301, lon: -73.9902, street: 'BROADWAY' } },
-  messages: { tried: true, hid: true, filled: 'yes', body: 'Blocked bike lane at 520 BROADWAY, plate LMN2345' },
+  messages: { tried: true, hid: true, filled: 'yes', body: 'Blocked bike lane at 520 BROADWAY, plate TST9003' },
   browser: { ua: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36', memory: 8, cores: 8, standalone: false, online: true, isolated: false, dpr: 2.625, screenW: 412, screenH: 915, here: { lat: 40.72, lon: -73.99 } },
 };
 test('the copied summary: every check\'s figures and verdict, in plain lines', () => {
@@ -171,13 +171,13 @@ test('the copied summary holds no place, no plate but the test plate, no report 
   const s = P.summaryText(LEAKY, { version: 'tt-v16', date: '2026-12-22T09:15:00.000Z' });
   const plates = s.match(/\b[A-Z]{2,4}\d{3,5}\b/g) || [];
   assert.deepEqual([...new Set(plates)], ['TST4567'], `plates in the copy: ${plates}`);
-  for (const bad of ['Pixel 7', 'Linux;', 'Mozilla', '4 reports', '5 photos', 'bad reads', 'KZB4821', 'HJK7781', 'ABC1234', 'XYZ9876', 'LMN2345', 'BROADWAY', '520', 'camera2', 'facing back']) assert.ok(!s.includes(bad), `the copy holds ${bad}`);
+  for (const bad of ['Pixel 7', 'Linux;', 'Mozilla', '4 reports', '5 photos', 'bad reads', 'TST9001', 'TST9002', 'ABC1234', 'XYZ9876', 'TST9003', 'BROADWAY', '520', 'camera2', 'facing back']) assert.ok(!s.includes(bad), `the copy holds ${bad}`);
   assert.ok(!/-?\d{1,3}\.\d{3,}/.test(s), 'no coordinate-like number');
   assert.ok(!/40\.7|73\.9/.test(s), 'no New York coordinates');
   assert.ok(!s.includes('09:15'), 'the date only, not the time');
   // an error is named from a fixed list, never quoted
-  const e = P.summaryText({ camera: { error: 'Error: plate QRS5555 at 40.7' }, cover: { error: true, message: 'QRS5555' } });
-  assert.ok(!e.includes('QRS5555') && !e.includes('40.7'), e);
+  const e = P.summaryText({ camera: { error: 'Error: plate TST9004 at 40.7' }, cover: { error: true, message: 'TST9004' } });
+  assert.ok(!e.includes('TST9004') && !e.includes('40.7'), e);
   assert.match(e, /Camera: an error\./);
   assert.match(P.summaryText({ camera: { error: 'NotSupportedError' } }), /Camera: NotSupportedError\./, 'a known error is named (Chromium with no camera says this)');
   // nothing run: every line says so
@@ -189,7 +189,7 @@ test('the screen is wired: #check is a view, About links to it, the script loads
   assert.match(app, /const VIEWS = \[[^\]]*'check'[^\]]*\]/);
   assert.ok(html.includes('<section id="view-check" hidden></section>'));
   assert.ok(html.includes('href="#check"'), 'About links to the check');
-  assert.ok(html.indexOf('src="lib/phonecheck.js"') > 0 && html.indexOf('src="lib/phonecheck.js"') < html.indexOf('src="app.js"'));
+  assert.deepEqual([...html.matchAll(/<script src="([^"?]+)/g)].map(m => m[1]).filter(f => ['lib/phonecheck.js', 'app.js'].includes(f)), ['lib/phonecheck.js', 'app.js']);
   for (const f of ['lib/phonecheck.js', P.TEST_IMAGE]) assert.ok(sw.includes(`'${f}'`), `${f} is kept for offline use`);
   // the check makes no request of its own: the only fetch is the shipped test picture
   const src = text('lib/phonecheck.js');

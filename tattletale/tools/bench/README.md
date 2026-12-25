@@ -53,7 +53,7 @@ machine. No photo, plate or result is uploaded anywhere.
 
 ## Run it
 
-    cd tattletale/tools/tests && npm install && npm install --no-save playwright && npx playwright install chromium
+    cd tools/tests && npm install && npm install --no-save playwright && npx playwright install chromium
     cd ../.. 
     node tools/bench/bench.mjs --selftest                 # drawn TST plates: checks the harness only
     node tools/bench/bench.mjs D:/plates/ny-nj            # a folder of photos, anywhere outside the repo
